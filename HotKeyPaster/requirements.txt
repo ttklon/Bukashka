@@ -1,3 +1,2 @@
-# HotKeyPaster v4 не требует ни одной сторонней библиотеки.
-# Только Python 3.8+ на Windows (tkinter входит в стандартную поставку).
-# Для сборки .exe нужен PyInstaller — устанавливается автоматически в build.bat.
+# No third-party dependencies. Python 3.8+ on Windows only.
+# PyInstaller is installed automatically by build.bat when building EXE.
