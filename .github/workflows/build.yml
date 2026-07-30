@@ -15,27 +15,51 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
       - name: Install PyInstaller
         run: |
           python -m pip install --upgrade pip
           pip install pyinstaller
-      - name: Build EXE
+
+      - name: Build EXE (with version info)
         working-directory: HotKeyPaster
         run: |
-          pyinstaller --onefile --windowed --name HotKeyPaster --clean main.py
+          pyinstaller --onefile --windowed --name HotKeyPaster --clean --version-file version_info.txt main.py
           copy dist\HotKeyPaster.exe HotKeyPaster.exe
+
+      - name: Show build info
+        working-directory: HotKeyPaster
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "HotKeyPaster.exe")) { throw "EXE not built" }
+          $item = Get-Item HotKeyPaster.exe
+          Write-Host "File: $($item.FullName)"
+          Write-Host "Size: $($item.Length) bytes"
+
       - uses: actions/upload-artifact@v4
         with:
           name: HotKeyPaster-windows-exe
           path: HotKeyPaster/HotKeyPaster.exe
           retention-days: 90
-      - uses: softprops/action-gh-release@v2
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.1-latest
-          name: HotKeyPaster v4.1 (latest build)
-          body: Автоматическая сборка HotKeyPaster.exe. Скачайте файл ниже.
+          tag_name: v4.2-latest
+          name: HotKeyPaster v4.2 (latest build)
+          body: |
+            Автоматическая сборка HotKeyPaster.exe на Windows Server 2022.
+
+            **Как скачать:** нажмите на `HotKeyPaster.exe` ниже.
+            **Если ругается SmartScreen:** «Подробнее» → «Выполнить в любом случае».
+            **Первый запуск в Defender:** правый клик на .exe → Свойства →
+            галка «Разблокировать» → OK. После этого запускать как обычно.
+
+            Внутри — только чистый Python 3.12 + stdlib, никаких сторонних
+            библиотек. Исходники: /HotKeyPaster/ в этом репозитории.
           files: HotKeyPaster/HotKeyPaster.exe
           make_latest: true
