@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# PyInstaller
+build/
+dist/
+*.spec
+
+# Логи
+hotkey.log
+hotkey.log.bak
+
+# EXE (артефакт сборки)
+HotKeyPaster.exe
+
+# IDE
+.vscode/
+.idea/
+*.swp
