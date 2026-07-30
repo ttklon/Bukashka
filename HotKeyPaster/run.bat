@@ -1,12 +1,11 @@
 @echo off
-chcp 65001 > nul
-title HotKeyPaster v4
-echo Запуск HotKeyPaster (Python-режим)...
-echo Лог: hotkey.log
-echo.
-pythonw main.py
+rem HotKeyPaster v4.1 - run via Python (window mode)
+title HotKeyPaster
+where pythonw >nul 2>&1
 if errorlevel 1 (
-    echo.
-    echo Что-то пошло не так — смотрите hotkey.log
+    echo Python was not found in PATH.
+    echo Install Python 3.8+ from https://python.org and check "Add to PATH".
     pause
+    exit /b 1
 )
+pythonw "%~dp0main.py"
