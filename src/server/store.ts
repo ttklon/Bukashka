@@ -166,8 +166,7 @@ async function persistOnce() {
   const changes = takeDirty();
   const rows = pendingLedger.splice(0, pendingLedger.length);
   try {
-    if (dirtyCount(changes) > 0) await backend.save(snapshot(), changes);
-    if (rows.length > 0) await backend.appendLedger(rows);
+    await backend.save(snapshot(), changes, rows);
   } catch (error) {
     mergeDirty(dirty, changes);
     pendingLedger.unshift(...rows);

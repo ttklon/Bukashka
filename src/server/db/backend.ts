@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { AuditEntry, Battle, DropEvent, Invoice, SkinDeposit, Ticket, User } from '../../shared/types.ts';
 
@@ -92,10 +92,13 @@ export interface LedgerRow {
 export interface StoreBackend {
   kind: 'json' | 'postgres';
   load(): Promise<Partial<Persisted> | null>;
-  save(snapshot: Persisted, dirty: DirtyState): Promise<void>;
-  /** Append-only запись леджера. Повторная вставка того же id игнорируется. */
-  appendLedger(rows: LedgerRow[]): Promise<void>;
-  /** Сумма операций по пользователю: для сверки с балансами. */
+  /**
+   * Сохраняет изменённые документы и строки леджера. В Postgres — одной транзакцией:
+   * баланс и операция не могут разъехаться. В JSON — сначала леджер, потом состояние,
+   * повторная запись безопасна благодаря дедупликации по id.
+   */
+  save(snapshot: Persisted, dirty: DirtyState, ledger: LedgerRow[]): Promise<void>;
+  /** Сумма операций по пользователю (по уникальным id): для сверки с балансами. */
   ledgerTotals(): Promise<Record<string, number>>;
   close(): Promise<void>;
 }
@@ -116,27 +119,32 @@ export function createJsonBackend(path: string): StoreBackend {
         return null;
       }
     },
-    async save(snapshot) {
+    async save(snapshot, _dirty, ledger) {
       mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, JSON.stringify(snapshot));
-    },
-    async appendLedger(rows) {
-      if (rows.length === 0) return;
-      mkdirSync(dirname(ledgerPath), { recursive: true });
-      appendFileSync(ledgerPath, rows.map((row) => `${JSON.stringify(row)}\n`).join(''), 'utf8');
+      // Леджер — вперёд: если упадём на записи состояния, повтор допишет его, а дубли схлопнутся по id.
+      if (ledger.length > 0) {
+        appendFileSync(ledgerPath, ledger.map((row) => `${JSON.stringify(row)}\n`).join(''), 'utf8');
+      }
+      const temp = `${path}.tmp`;
+      writeFileSync(temp, JSON.stringify(snapshot));
+      renameSync(temp, path);
     },
     async ledgerTotals() {
       if (!existsSync(ledgerPath)) return {};
-      const totals: Record<string, number> = {};
+      const byId = new Map<string, LedgerRow>();
       for (const line of readFileSync(ledgerPath, 'utf8').split('\n')) {
         if (!line.trim()) continue;
         try {
           const row = JSON.parse(line) as LedgerRow;
-          if (!row.userId) continue;
-          totals[row.userId] = (totals[row.userId] ?? 0) + Number(row.amount ?? 0);
+          if (!row.id || !row.userId) continue;
+          byId.set(row.id, row);
         } catch {
           // оборванная последняя строка после падения процесса — читаем остальное
         }
+      }
+      const totals: Record<string, number> = {};
+      for (const row of byId.values()) {
+        totals[row.userId] = (totals[row.userId] ?? 0) + Number(row.amount ?? 0);
       }
       return totals;
     },
@@ -258,7 +266,7 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
       };
     },
 
-    async save(snapshot, dirty) {
+    async save(snapshot, dirty, ledger) {
       const client = await pool.connect();
       try {
         await client.query('begin');
@@ -301,6 +309,14 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
           const entry = snapshot.audit.find((item) => item.id === id);
           if (entry) await insertAudit(client, entry);
         }
+        for (const row of ledger) {
+          await client.query(
+            `insert into ledger_entries (id, user_id, kind, amount, balance_after, ref, note, created_at)
+             values ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+             on conflict (id) do nothing`,
+            [row.id, row.userId, row.kind, row.amount, row.balanceAfter, row.ref ?? null, row.note ?? null, row.at],
+          );
+        }
         await prune(client, 'feed_events', FEED_LIMIT);
         await prune(client, 'audit_log', AUDIT_LIMIT);
         await client.query('commit');
@@ -309,32 +325,6 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
           await client.query('rollback');
         } catch {
           /* соединение уже могло умереть */
-        }
-        throw error;
-      } finally {
-        client.release();
-      }
-    },
-
-    async appendLedger(rows) {
-      if (rows.length === 0) return;
-      const client = await pool.connect();
-      try {
-        await client.query('begin');
-        for (const row of rows) {
-          await client.query(
-            `insert into ledger_entries (id, user_id, kind, amount, balance_after, ref, note, created_at)
-             values ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
-             on conflict (id) do nothing`,
-            [row.id, row.userId, row.kind, row.amount, row.balanceAfter, row.ref ?? null, row.note ?? null, row.at],
-          );
-        }
-        await client.query('commit');
-      } catch (error) {
-        try {
-          await client.query('rollback');
-        } catch {
-          /* соединение могло умереть */
         }
         throw error;
       } finally {

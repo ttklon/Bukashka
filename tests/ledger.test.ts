@@ -8,13 +8,27 @@ import { newDb } from 'pg-mem';
 import {
   createJsonBackend,
   createPostgresBackend,
+  emptyDirty,
   type Connectable,
   type LedgerRow,
+  type Persisted,
 } from '../src/server/db/backend.ts';
 
 const migrations = readdirSync('migrations')
   .filter((name) => name.endsWith('.sql'))
   .sort();
+
+const emptySnapshot: Persisted = {
+  users: [],
+  sessions: {},
+  feed: [],
+  audit: [],
+  seeds: {},
+  invoices: [],
+  deposits: [],
+  tickets: [],
+  battles: [],
+};
 
 function row(id: string, userId: string, amount: number): LedgerRow {
   return {
@@ -33,8 +47,8 @@ test('Postgres-леджер: дописывает, игнорирует дубл
   const pg = db.adapters.createPg();
   const backend = createPostgresBackend(new pg.Pool() as unknown as Connectable);
 
-  await backend.appendLedger([row('l1', 'u1', 1000), row('l2', 'u1', -300), row('l3', 'u2', 50)]);
-  await backend.appendLedger([row('l2', 'u1', -300), row('l4', 'u1', 25)]);
+  await backend.save(emptySnapshot, emptyDirty(), [row('l1', 'u1', 1000), row('l2', 'u1', -300), row('l3', 'u2', 50)]);
+  await backend.save(emptySnapshot, emptyDirty(), [row('l2', 'u1', -300), row('l4', 'u1', 25)]);
 
   const totals = await backend.ledgerTotals();
   assert.equal(totals.u1, 725);
@@ -47,7 +61,7 @@ test('JSON-леджер: отдельный JSONL, оборванная стро
   try {
     const statePath = join(dir, 'state.json');
     const backend = createJsonBackend(statePath);
-    await backend.appendLedger([row('l1', 'u1', 500), row('l2', 'u2', -100)]);
+    await backend.save(emptySnapshot, emptyDirty(), [row('l1', 'u1', 500), row('l2', 'u2', -100)]);
     const ledgerPath = join(dir, 'state-ledger.jsonl');
     assert.ok(existsSync(ledgerPath));
     assert.equal(readFileSync(ledgerPath, 'utf8').trim().split('\n').length, 2);
@@ -62,12 +76,45 @@ test('JSON-леджер: отдельный JSONL, оборванная стро
   }
 });
 
-test('JSON-леджер: пустой файл — пустые суммы, повторные id не важны для сумм', async () => {
+test('Postgres: баланс и строка леджера пишутся одной транзакцией', async () => {
+  const db = newDb();
+  for (const name of migrations) db.public.none(readFileSync(`migrations/${name}`, 'utf8'));
+  const pg = db.adapters.createPg();
+  const backend = createPostgresBackend(new pg.Pool() as unknown as Connectable);
+
+  const user = (JSON.parse(readFileSync('var/state.json', 'utf8')) as Persisted).users[0];
+  assert.ok(user, 'в var/state.json должен быть хотя бы один профиль');
+  user.balance = 900;
+  const snapshot: Persisted = { ...emptySnapshot, users: [user] };
+  const dirty = emptyDirty();
+  dirty.users.add(user.id);
+  await backend.save(snapshot, dirty, [row('atomic-1', user.id, 900)]);
+
+  const loaded = await backend.load();
+  assert.equal(loaded?.users.find((entry) => entry.id === user.id)?.balance, 900);
+  assert.equal((await backend.ledgerTotals())[user.id], 900);
+  await backend.close();
+});
+
+test('JSON-леджер: дубль по id не удваивает сумму', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bubs-ledger-'));
+  try {
+    const backend = createJsonBackend(join(dir, 'state.json'));
+    const duplicate = row('same-id', 'u1', 300);
+    await backend.save(emptySnapshot, emptyDirty(), [duplicate]);
+    await backend.save(emptySnapshot, emptyDirty(), [duplicate]);
+    assert.equal((await backend.ledgerTotals()).u1, 300);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('JSON-леджер: пустой файл — пустые суммы', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bubs-ledger-'));
   try {
     const backend = createJsonBackend(join(dir, 'state.json'));
     assert.deepEqual(await backend.ledgerTotals(), {});
-    await backend.appendLedger([]);
+    await backend.save(emptySnapshot, emptyDirty(), []);
     assert.deepEqual(await backend.ledgerTotals(), {});
   } finally {
     rmSync(dir, { recursive: true, force: true });

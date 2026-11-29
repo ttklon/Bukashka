@@ -100,7 +100,7 @@ test('postgres-бэкенд сохраняет только изменённые
   dirty.sessions.add('tok-1');
   dirty.seeds.add(user.id);
   assert.equal(dirtyCount(dirty), 3);
-  await backend.save(snapshot, dirty);
+  await backend.save(snapshot, dirty, []);
   assert.equal(dirtyCount(emptyDirty()), 0);
 
   const loaded = await backend.load();
@@ -122,14 +122,14 @@ test('обновление пользователя перезаписывает
   const first = emptyDirty();
   first.users.add(user.id);
   first.sessions.add('tok-2');
-  await backend.save(snapshot, first);
+  await backend.save(snapshot, first, []);
 
   user.balance = 777;
   const second = emptyDirty();
   second.users.add(user.id);
   second.droppedSessions.add('tok-2');
   delete snapshot.sessions['tok-2'];
-  await backend.save(snapshot, second);
+  await backend.save(snapshot, second, []);
 
   const loaded = await backend.load();
   assert.ok(loaded);
@@ -173,7 +173,7 @@ test('лента и аудит обрезаются в базе до после�
     snapshot.audit.unshift(entry);
     dirty.audit.add(entry.id);
   }
-  await backend.save(snapshot, dirty);
+  await backend.save(snapshot, dirty, []);
 
   const feedCount = await pool.query('select count(*)::int as total from feed_events');
   const auditCount = await pool.query('select count(*)::int as total from audit_log');
