@@ -2421,6 +2421,9 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_contracts_total', 'Раскладки', 'counter', [['', counters.contracts]]);
   metric('bubs_battles_total', 'Проведённые баттлы', 'counter', [['', counters.battles]]);
   metric('bubs_battles_open', 'Открытые лобби баттлов', 'gauge', [['', allBattles().filter((battle) => battle.status === 'waiting').length]]);
+  metric('bubs_withdrawals_pending', 'Заявки на вывод в работе', 'gauge', [
+    ['', users.reduce((sum, user) => sum + user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length, 0)],
+  ]);
   metric('bubs_invoices_created_total', 'Созданные счета', 'counter', [['', counters.invoicesCreated]]);
   metric('bubs_invoices_paid_total', 'Оплаченные счета', 'counter', [['', counters.invoicesPaid]]);
   metric('bubs_deposits_created_total', 'Заявки на депозит скинов', 'counter', [['', counters.depositsCreated]]);

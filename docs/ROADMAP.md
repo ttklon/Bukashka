@@ -43,6 +43,7 @@
 | Глобальный поиск `Ctrl+K` | шапка, `/api/cases`, `/api/items` | готово |
 | Баттлы 2–4 игроков с общим сидом и SSE | `/battles`, `/api/battles*` | готово |
 | Синк цен Steam Market с resume | `tools/sync-prices.ts` | готово |
+| Prometheus + Alertmanager + Grafana | `deploy/monitoring/` | готово |
 
 Оценка того, что осталось до «можно включать реальные деньги»: **190–260 часов** (6–8 недель при 30–35 ч/нед).
 

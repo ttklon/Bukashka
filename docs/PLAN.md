@@ -62,7 +62,8 @@
 - [x] Синк цен Steam Market: `npm run sync-prices`, пауза, backoff, частичное сохранение и resume.
 - [x] Тесты (`node:test`): ролл, каталог, леджер, продажа, разбор цен; CI на GitHub Actions (`npm run verify`).
 - [x] Метрики `/metrics` (Prometheus), счётчики по играм, платежам, баттлам и очередям; токен `METRICS_TOKEN`.
-- [ ] (код) Алерты на ошибки 5xx и отказ провайдера (Grafana/Alertmanager).
+- [x] Алерты и дашборд: Prometheus + Alertmanager + Grafana в профиле `monitoring` (`deploy/monitoring/`).
+- [ ] (код) Алерт на отказ провайдера по коду ответа: сейчас виден только в логах и 5xx.
 - [x] Нагрузочный тест `npm run loadtest`: публичные чтения и каталог, p50/p95/p99 и exit 1 при ошибках.
 - [ ] (код) Нагрузочный профиль открытий: 50 открытий/с с записью в стор.
 

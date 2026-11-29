@@ -59,7 +59,7 @@ nano deploy/.env
 | `PUBLIC_URL` | `https://<домен>` — return_url после оплаты |
 | `YOOKASSA_SHOP_ID`, `YOOKASSA_SECRET_KEY` | ключи магазина ЮKassa |
 | `ADMIN_TOTP_SECRET` | Base32-секрет для 2FA админки (рекомендуется) |
-| `METRICS_TOKEN` | токен для `/metrics` (без него — только приватные IP) |
+| `METRICS_TOKEN` | токен для `/metrics` (без него агрегаты открыты) |
 | `DEV_LOGIN` | `off`: на проде роут всё равно не существует |
 
 Ключ для админки:
@@ -232,6 +232,43 @@ Callback: `https://<домен>/auth/steam/callback`. Отдельно реги�
 очереди, баланс и пользователей. Без `METRICS_TOKEN` эндпоинт открыт (в метриках нет персональных данных), с
 токеном — требует `Authorization: Bearer <token>` или `?token=`. Для публичного VPS токен лучше задать, а
 скрейп из docker-сети настраивать через внутренний адрес `app:3000`.
+
+### Prometheus, Alertmanager и Grafana
+
+В репозитории лежит готовый стек (профиль `monitoring`, наружу не публикуется):
+
+```bash
+cd deploy
+printf '%s' "$(grep '^METRICS_TOKEN=' .env | cut -d= -f2-)" > monitoring/metrics_token
+docker compose --profile monitoring up -d
+docker compose ps                     # app, caddy, prometheus, alertmanager, grafana
+```
+
+Что внутри:
+
+- `monitoring/prometheus.yml` — скрейп `app:3000/metrics` с Bearer-токеном из `monitoring/metrics_token`;
+  файл в `.gitignore`. Если токен пуст, положите пустую строку или уберите блок `authorization`.
+- `monitoring/alerts.yml` — 10 правил: недоступность, доля 5xx > 2 %, средний ответ > 400 мс, отсутствие трафика,
+  очереди депозитов/выводов/тикетов, отрицательный баланс, скачок баланса. Правила живут в Prometheus, алерты
+  уходят в Alertmanager.
+- `monitoring/alertmanager.yml` — по умолчанию алерты видны только в UI. Для Telegram раскомментируйте receiver и
+  вставьте `bot_token`/`chat_id`.
+- `monitoring/grafana/` — datasource и дашборд «BUBS DROP» (13 панелей: rps, 5xx, средний ответ, пользователи,
+  баланс, сессии, очереди, игры, платежи, лобби, uptime). Логин — `GRAFANA_USER` / `GRAFANA_PASSWORD` из `.env`.
+
+Доступ наружу сознательно закрыт. Смотрите с ноутбука через туннель:
+
+```bash
+ssh -L 9090:127.0.0.1:9090 -L 3001:127.0.0.1:3000 -L 9093:127.0.0.1:9093 root@<vps>
+# Prometheus http://127.0.0.1:9090 · Grafana http://127.0.0.1:3001 · Alertmanager http://127.0.0.1:9093
+```
+
+Проверка правил без ожидания:
+
+```bash
+docker compose exec prometheus promtool check rules /etc/prometheus/alerts.yml
+curl -s localhost:9090/api/v1/rules | head -c 400     # через туннель
+```
 
 ### Цены Steam Market
 
