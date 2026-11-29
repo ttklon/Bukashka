@@ -167,6 +167,8 @@ export interface User {
   regIp: string | null;
   lastIp: string | null;
   kyc: KycState;
+  /** Подтверждение 18+ при первом действии с деньгами; null — ещё не подтверждено. */
+  ageConfirmedAt: string | null;
 }
 
 export interface NotificationItem {

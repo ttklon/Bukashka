@@ -88,6 +88,7 @@ function normalizeUser(raw: User): User {
     regIp: raw.regIp ?? null,
     lastIp: raw.lastIp ?? raw.regIp ?? null,
     kyc: raw.kyc ?? { status: 'none' },
+    ageConfirmedAt: raw.ageConfirmedAt ?? null,
   };
 }
 
@@ -250,6 +251,7 @@ export function createUser(input: {
     regIp: input.regIp ?? null,
     lastIp: input.regIp ?? null,
     kyc: { status: 'none' },
+    ageConfirmedAt: null,
   };
   // Стартовый баланс (dev-вход) — тоже операция леджера, иначе сверка не сойдётся.
   const initial = Math.round(input.balance ?? 0);

@@ -118,6 +118,7 @@ const counters = {
   battles: 0,
   limitBlocks: { dailySpend: 0, dailyLoss: 0, selfExclusion: 0 },
   webhookRejected: { ip_not_allowed: 0, user_agent_missing: 0, user_agent_mismatch: 0 } as Record<string, number>,
+  ageBlocks: 0,
   providerErrors: {} as Record<string, number>,
 };
 
@@ -487,6 +488,35 @@ app.get('/api/me', async (req, reply) => {
   return { user: publicUser(user) };
 });
 
+/**
+ * Подтверждение возраста. Отказ — не ошибка: сессия закрывается, аккаунт остаётся,
+ * но играть и пополнять нельзя (все такие маршруты проверяют `ageConfirmedAt`).
+ */
+app.post('/api/me/age', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const adult = Boolean((req.body as { adult?: boolean } | null)?.adult);
+  if (!adult) {
+    const token = req.cookies?.[SESSION_COOKIE];
+    if (token) dropSession(token);
+    reply.clearCookie(SESSION_COOKIE, { path: '/' });
+    return { ok: true, adult: false };
+  }
+  if (!user.ageConfirmedAt) {
+    user.ageConfirmedAt = new Date().toISOString();
+    updateUser(user);
+    addAudit({
+      id: randomUUID(),
+      at: user.ageConfirmedAt,
+      actor: user.name,
+      action: 'age_confirmed',
+      target: user.id.slice(0, 8),
+      detail: 'подтверждение 18+',
+    });
+  }
+  return { ok: true, adult: true, ageConfirmedAt: user.ageConfirmedAt };
+});
+
 app.get('/api/me/export.csv', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
@@ -692,11 +722,23 @@ function spentToday(user: User): number {
   return dayTotals(user).spent;
 }
 
+/** Действия с деньгами и инвентарём доступны только после подтверждения 18+. */
+function requireAdult(
+  user: User,
+  reply: { status: (code: number) => { send: (body: unknown) => unknown } },
+): boolean {
+  if (user.ageConfirmedAt) return true;
+  counters.ageBlocks += 1;
+  reply.status(403).send({ error: 'Подтвердите, что вам есть 18 лет', code: 'age_unconfirmed' });
+  return false;
+}
+
 function guardPlay(
   user: User,
   reply: { status: (code: number) => { send: (body: unknown) => unknown } },
   price = 0,
 ): boolean {
+  if (!requireAdult(user, reply)) return false;
   if (selfExcluded(user)) {
     counters.limitBlocks.selfExclusion += 1;
     reply.status(403).send({
@@ -880,6 +922,7 @@ async function syncInvoice(invoiceId: string) {
 app.post('/api/wallet/invoices', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  if (!requireAdult(user, reply)) return;
   if (selfExcluded(user)) {
     return reply.status(403).send({ error: 'Пополнения выключены на время паузы', code: 'self_excluded' });
   }
@@ -1030,6 +1073,7 @@ app.get('/api/steam/inventory', async (req, reply) => {
 app.post('/api/deposits', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  if (!requireAdult(user, reply)) return;
   if (!user.steamId) return reply.status(409).send({ error: 'Нужен вход через Steam', code: 'steam_required' });
   if (selfExcluded(user)) {
     return reply.status(403).send({ error: 'На время паузы депозиты выключены', code: 'self_excluded' });
@@ -1525,6 +1569,7 @@ function returnWithdrawalItem(user: User, request: ActiveWithdrawal) {
 app.post('/api/inventory/:uid/withdraw', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  if (!requireAdult(user, reply)) return;
   const { uid } = req.params as { uid: string };
   const entry = user.inventory.find((item) => item.uid === uid);
   if (!entry) return reply.status(404).send({ error: 'Предмет не найден в инвентаре', code: 'not_found' });
@@ -2202,6 +2247,7 @@ app.get('/api/bonus', async (req, reply) => {
 app.post('/api/bonus/daily', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  if (!requireAdult(user, reply)) return;
   const next = nextDailyAt(user);
   if (Date.now() < new Date(next).getTime()) {
     return reply.status(409).send({ error: 'Бонус уже получен сегодня', code: 'already_claimed' });
@@ -2222,6 +2268,7 @@ app.post('/api/bonus/daily', async (req, reply) => {
 app.post('/api/bonus/promo', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  if (!requireAdult(user, reply)) return;
   const { code } = (req.body ?? {}) as { code?: string };
   const clean = (code ?? '').trim().toUpperCase();
   const amount = PROMO_CODES[clean];
@@ -3015,6 +3062,7 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_sessions', 'Активные сессии', 'gauge', [['', sessionCount()]]);
   metric('bubs_store_pending_writes', 'Изменений, ожидающих записи в хранилище', 'gauge', [['', pendingChanges()]]);
   metric('bubs_ledger_pending', 'Строк леджера, ожидающих записи', 'gauge', [['', ledgerPending()]]);
+  metric('bubs_age_blocks_total', 'Отказы без подтверждения 18+', 'counter', [['', counters.ageBlocks]]);
   metric('bubs_deposits_pending', 'Заявок на депозит в очереди', 'gauge', [['', allDeposits().filter((deposit) => deposit.status === 'pending').length]]);
   metric('bubs_tickets_open', 'Открытых обращений', 'gauge', [['', allTickets().filter((ticket) => ticket.status !== 'closed').length]]);
   reply.type('text/plain; version=0.0.4; charset=utf-8');

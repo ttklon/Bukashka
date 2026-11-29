@@ -56,6 +56,7 @@ function sampleUser(id: string, name: string): User {
     regIp: null,
     lastIp: null,
     kyc: { status: 'none' },
+    ageConfirmedAt: null,
   };
 }
 

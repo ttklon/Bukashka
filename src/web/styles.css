@@ -4356,6 +4356,48 @@ h3 {
   margin-block-start: 0.8rem;
 }
 
+.ageGate {
+  z-index: 90;
+}
+
+.ageGateCard {
+  max-width: 440px;
+  text-align: left;
+  display: grid;
+  gap: 0.7rem;
+}
+
+.ageGateMark {
+  display: inline-grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border: 2px solid var(--pink);
+  border-radius: 50%;
+  color: var(--pink);
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.ageGateCard h2 {
+  margin: 0;
+}
+
+.ageGateCard p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.ageGateActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block-start: 0.2rem;
+}
+
 .adminLedger {
   display: flex;
   flex-wrap: wrap;

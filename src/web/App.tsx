@@ -907,6 +907,53 @@ function Routes() {
   );
 }
 
+/** Один раз на профиль: без ответа нельзя ни играть, ни пополнять. */
+function AgeGate() {
+  const { user, refresh, toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  if (!user || user.ageConfirmedAt) return null;
+
+  const answer = async (adult: boolean) => {
+    setBusy(true);
+    try {
+      await api.post('/api/me/age', { adult });
+      await refresh();
+      if (!adult) toast('Вход закрыт: играть и пополнять можно только с 18 лет', 'info');
+    } catch {
+      toast('Не получилось сохранить ответ — попробуйте ещё раз', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="overlay ageGate" role="dialog" aria-modal="true" aria-labelledby="ageGateTitle">
+      <div className="modalCard ageGateCard">
+        <span className="ageGateMark" aria-hidden="true">
+          18+
+        </span>
+        <h2 id="ageGateTitle">Сколько вам лет?</h2>
+        <p>
+          BUBS DROP — сервис для совершеннолетних: здесь деньги и скины. Ответ нужен один раз и сохраняется в
+          профиле; солгать технически можно, но возвраты и споры решаются по правилам.
+        </p>
+        <div className="ageGateActions">
+          <button className="btn btnGreen" onClick={() => void answer(true)} disabled={busy}>
+            Мне есть 18
+          </button>
+          <button className="btn" onClick={() => void answer(false)} disabled={busy}>
+            Нет, мне меньше
+          </button>
+        </div>
+        <p className="modalNote">
+          Если вам нет 18 — закройте сайт и поговорите с близкими. Телефон доверия и правила — в{' '}
+          <Link to="/legal">правовой информации</Link>.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   const { user, toast } = useApp();
   useEffect(() => {
@@ -944,6 +991,7 @@ export function App() {
       <TabBar />
       <AuthModal />
       <DepositModal />
+      <AgeGate />
       <SettingsModal />
       <RealityCheck />
       <Toasts />
