@@ -31,6 +31,7 @@ interface BattleView {
   totalValue: number;
   seedHash: string;
   seed: string | null;
+  startsAt: string | null;
   visibility: 'public' | 'private';
   code: string | null;
   mine: boolean;
@@ -145,6 +146,7 @@ export function Battles() {
   const [joinPassword, setJoinPassword] = useState('');
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [tick, setTick] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     try {
@@ -179,6 +181,16 @@ export function Battles() {
     };
     return () => source.close();
   }, [load]);
+
+  const countdownActive = Boolean(payload?.open.some((battle) => battle.startsAt));
+  useEffect(() => {
+    if (!countdownActive) return;
+    const timer = setInterval(() => setTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [countdownActive]);
+
+  const secondsLeft = (battle: BattleView) =>
+    battle.startsAt ? Math.max(0, Math.ceil((new Date(battle.startsAt).getTime() - tick) / 1000)) : 0;
 
   const chosen = useMemo(() => cases.find((entry) => entry.id === caseId) ?? null, [cases, caseId]);
 
@@ -455,6 +467,9 @@ export function Battles() {
                     <span className="battleCardMeta">
                       {host ? `хост ${host.name}` : 'нет игроков'} · банк {money(battle.price * battle.players.length)} ₽
                     </span>
+                    {battle.startsAt && battle.status === 'waiting' && (
+                      <span className="battleStartBadge">старт через {secondsLeft(battle)} с</span>
+                    )}
                     {joined ? (
                       <button className="btn btnSm" onClick={() => leave(battle)} disabled={busy !== null}>
                         {creator ? 'Отменить' : 'Выйти'}

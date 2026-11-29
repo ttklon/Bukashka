@@ -231,6 +231,8 @@ export interface Battle {
   winnerId?: string;
   winnerName?: string;
   totalValue: number;
+  /** Если лобби заполнено, здесь время старта: даём участникам шанс передумать. */
+  startsAt?: string;
   /** Публичное лобби видно всем, приватное — только по коду и участникам. */
   visibility?: 'public' | 'private';
   /** Короткий код для приглашения (только у приватных лобби). */

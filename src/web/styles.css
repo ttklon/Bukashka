@@ -6987,6 +6987,26 @@ a.chip {
   letter-spacing: 0.22em;
 }
 
+.battleStartBadge {
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  background: rgb(134 223 90 / 0.14);
+  color: var(--mint);
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  animation: battlePulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes battlePulse {
+  from {
+    opacity: 0.65;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .battlePrivateChip {
   display: inline-block;
   margin-left: 0.45rem;

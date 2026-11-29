@@ -1644,7 +1644,9 @@ app.post('/api/withdrawals/:id/cancel', async (req, reply) => {
 const BATTLE_SEATS = [2, 3, 4] as const;
 const BATTLE_OPEN_LIMIT = 3;
 const BATTLE_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const BATTLE_COUNTDOWN_MS = Math.max(0, Number(process.env.BATTLE_COUNTDOWN_MS ?? 12_000));
 const battleRate = new Map<string, number[]>();
+const battleTimers = new Map<string, NodeJS.Timeout>();
 
 function newBattleCode(): string {
   let code = '';
@@ -1669,6 +1671,55 @@ function battlePasswordHash(battleId: string, password: string): string {
 
 function isBattleMember(battle: Battle, userId?: string): boolean {
   return Boolean(userId && battle.players.some((player) => player.userId === userId));
+}
+
+/**
+ * Лобби заполнилось — объявляем короткий старт вместо мгновенного открытия:
+ * у участников есть BATTLE_COUNTDOWN_MS, чтобы передумать. Таймер не держит процесс,
+ * а после рестарта состояние восстанавливается из `startsAt` (см. `resumeBattleTimers`).
+ */
+function scheduleBattleStart(battle: Battle) {
+  if (!battle.startsAt) return;
+  const existing = battleTimers.get(battle.id);
+  if (existing) clearTimeout(existing);
+  const delay = Math.max(0, new Date(battle.startsAt).getTime() - Date.now());
+  const timer = setTimeout(() => {
+    battleTimers.delete(battle.id);
+    const fresh = battleById(battle.id);
+    if (!fresh || fresh.status !== 'waiting' || !fresh.startsAt) return;
+    if (fresh.players.length < fresh.seats) {
+      fresh.startsAt = undefined;
+      saveBattle(fresh);
+      broadcast({ type: 'battle', battle: publicBattle(fresh) });
+      return;
+    }
+    settleBattle(fresh);
+  }, delay + 20);
+  timer.unref();
+  battleTimers.set(battle.id, timer);
+}
+
+function cancelBattleStart(battle: Battle) {
+  const timer = battleTimers.get(battle.id);
+  if (timer) clearTimeout(timer);
+  battleTimers.delete(battle.id);
+  if (battle.startsAt) {
+    battle.startsAt = undefined;
+    saveBattle(battle);
+  }
+}
+
+/** После рестарта досрочно завершаем просроченные старты и возвращаем таймеры в память. */
+function resumeBattleTimers() {
+  for (const battle of allBattles()) {
+    if (battle.status !== 'waiting' || !battle.startsAt) continue;
+    if (battle.players.length < battle.seats) {
+      battle.startsAt = undefined;
+      saveBattle(battle);
+      continue;
+    }
+    scheduleBattleStart(battle);
+  }
 }
 
 /** Приватное лобби показываем только участникам: в общих списках его нет. */
@@ -1703,6 +1754,7 @@ function publicBattle(battle: Battle, viewerId?: string) {
     totalValue: battle.totalValue,
     seedHash: battle.seedHash,
     seed: finished ? battle.seed ?? null : null,
+    startsAt: battle.startsAt ?? null,
     visibility: battle.visibility ?? 'public',
     // Код приглашения — секрет лобби, отдаём только участникам.
     code: isBattleMember(battle, viewerId) ? battle.code ?? null : null,
@@ -1939,7 +1991,16 @@ function joinBattle(user: User, battle: Battle, reply: FastifyReply) {
   saveBattle(battle);
   broadcast({ type: 'battle', battle: publicBattle(battle) });
 
-  if (battle.players.length >= battle.seats) settleBattle(battle);
+  if (battle.players.length >= battle.seats) {
+    if (BATTLE_COUNTDOWN_MS > 0) {
+      battle.startsAt = new Date(Date.now() + BATTLE_COUNTDOWN_MS).toISOString();
+      saveBattle(battle);
+      scheduleBattleStart(battle);
+      broadcast({ type: 'battle', battle: publicBattle(battle) });
+    } else {
+      settleBattle(battle);
+    }
+  }
 
   return { battle: publicBattle(battle, user.id), balance: user.balance };
 }
@@ -1990,9 +2051,11 @@ app.post('/api/battles/:id/leave', async (req, reply) => {
   if (index < 0) return reply.status(409).send({ error: 'Вы не участвуете', code: 'not_joined' });
 
   if (index === 0) {
+    cancelBattleStart(battle);
     refundBattle(battle, 'возврат за отменённый баттл');
     return { battle: publicBattle(battle, user.id), balance: user.balance };
   }
+  cancelBattleStart(battle);
   battle.players.splice(index, 1);
   applyBalance(user, battle.price, 'battle', `выход из баттла: ${battle.caseName}`);
   user.stats.spent = Math.max(0, user.stats.spent - battle.price);
@@ -3105,6 +3168,8 @@ app.get('/sitemap.xml', async (req) => {
     .join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
 });
+
+resumeBattleTimers();
 
 await app.listen({ port: PORT, host: HOST });
 app.log.info(
