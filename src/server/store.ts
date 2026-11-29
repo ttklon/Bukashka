@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { DropEvent, InventoryItem, User } from '../shared/types.ts';
+import type { DropEvent, HistoryEntry, InventoryItem, User } from '../shared/types.ts';
 import { newClientSeed, newServerSeed, hash256 } from '../shared/rng.ts';
 
 /**
@@ -60,12 +60,16 @@ export function createUser(input: { name?: string; steamId?: string; balance?: n
     name: input.name?.slice(0, 28) || `Гость ${id.slice(0, 4)}`,
     avatar: '',
     steamId: input.steamId ?? null,
+    tradeUrl: '',
     balance: input.balance ?? 5000,
     inventory: [],
-    stats: { opened: 0, spent: 0, won: 0, best: 0 },
+    history: [],
+    stats: { opened: 0, spent: 0, won: 0, best: 0, upgrades: 0 },
     clientSeed: newClientSeed(),
     serverSeedHash: hash256(serverSeed),
     nonce: 0,
+    dailyClaimedAt: null,
+    promos: [],
   };
   users.set(id, user);
   secrets.set(id, serverSeed);
@@ -113,6 +117,11 @@ export function userBySession(token?: string): User | null {
 export function dropSession(token?: string) {
   if (token) sessions.delete(token);
   flush();
+}
+
+export function addHistory(user: User, entry: HistoryEntry) {
+  user.history.unshift(entry);
+  if (user.history.length > 60) user.history.length = 60;
 }
 
 export function updateUser(user: User) {

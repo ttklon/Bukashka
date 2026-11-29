@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { CaseDetails, CaseItem, CaseSummary, Item, Rarity, Skin, Wear } from './types.ts';
 import { stableUnit } from './rng.ts';
@@ -15,6 +15,21 @@ interface RawCatalog {
 }
 
 const raw: RawCatalog = JSON.parse(readFileSync(catalogPath, 'utf8'));
+
+/**
+ * Снимок цен Steam Market (data/prices.json), который обновляет tools/sync-prices.ts
+ * на VPS. Пока файла нет — работает формула по редкости, честно помеченная как демо.
+ */
+const pricesPath = fileURLToPath(new URL('../../data/prices.json', import.meta.url));
+const priceSnapshot: { updatedAt?: string; source?: string; prices?: Record<string, number> } = existsSync(pricesPath)
+  ? JSON.parse(readFileSync(pricesPath, 'utf8'))
+  : {};
+export const priceOverrides: Record<string, number> = priceSnapshot.prices ?? {};
+export const priceSource = {
+  kind: Object.keys(priceOverrides).length ? 'steam' : 'estimate',
+  updatedAt: priceSnapshot.updatedAt ?? null,
+  source: priceSnapshot.source ?? 'оценка по редкости',
+};
 
 export const RARITY_COLOR: Record<Rarity, string> = {
   'Consumer Grade': '#b0c3d9',
@@ -88,6 +103,11 @@ export function wearFromFloat(float: number): Wear {
 
 /** Демо-цена: детерминированная, лог-равномерная внутри полосы редкости. */
 export function priceFor(skin: Skin, wear: Wear): number {
+  const market = priceOverrides[skin.id];
+  if (market && market > 0) {
+    const wearFactor = WEAR_FACTOR[wear] ?? 1;
+    return Math.max(1, Math.round(market * wearFactor));
+  }
   const [min, max] = TIER_BASE[skin.rarity] ?? TIER_BASE['Mil-Spec Grade'];
   const u = stableUnit(`${skin.id}:price`);
   const value = min * Math.pow(max / min, u) * (CATEGORY_FACTOR[skin.category] ?? 1) * WEAR_FACTOR[wear];
@@ -249,6 +269,71 @@ export function randomItemOf(c: CaseRecord): Item {
     float: Math.round(Math.random() * 1_000_000) / 1_000_000,
     price: priceFor(skin, wear),
   };
+}
+
+/** Канонический вид предмета для апгрейда: тот же float, что в кейсе. */
+export function canonicalItem(skin: Skin): Item {
+  const float = Math.round(stableUnit(`${skin.id}:float`) * 1_000_000) / 1_000_000;
+  const wear = wearFromFloat(float);
+  return {
+    id: skin.id,
+    name: skin.name,
+    image: skin.image,
+    rarity: skin.name.startsWith('★') ? 'Extraordinary' : skin.rarity,
+    category: skin.category,
+    wear,
+    float: Math.min(0.9999, Math.max(0.0001, float)),
+    price: priceFor(skin, wear),
+  };
+}
+
+let targetsCache: Item[] | null = null;
+
+/** Все предметы каталога для витрины апгрейда (без дублей по id). */
+export function allTargets(): Item[] {
+  if (!targetsCache) {
+    const seen = new Set<string>();
+    const items: Item[] = [];
+    for (const skin of skinsById.values()) {
+      if (seen.has(skin.id)) continue;
+      seen.add(skin.id);
+      items.push(canonicalItem(skin));
+    }
+    items.sort((a, b) => a.price - b.price);
+    targetsCache = items;
+  }
+  return targetsCache;
+}
+
+export function findTarget(id: string): Item | null {
+  const skin = skinsById.get(id);
+  return skin ? canonicalItem(skin) : null;
+}
+
+export function searchTargets(options: { q?: string; min?: number; max?: number; limit?: number; offset?: number }) {
+  const needle = (options.q ?? '').trim().toLowerCase();
+  const min = options.min ?? 0;
+  const max = options.max ?? Number.POSITIVE_INFINITY;
+  let list = allTargets().filter((item) => item.price >= min && item.price <= max);
+  if (needle) list = list.filter((item) => item.name.toLowerCase().includes(needle));
+  const offset = Math.max(0, options.offset ?? 0);
+  const limit = Math.min(120, Math.max(1, options.limit ?? 60));
+  return { total: list.length, items: list.slice(offset, offset + limit) };
+}
+
+export function nearestTarget(price: number): Item | null {
+  const list = allTargets();
+  if (list.length === 0) return null;
+  let best = list[0];
+  let bestDistance = Math.abs(best.price - price);
+  for (const item of list) {
+    const distance = Math.abs(item.price - price);
+    if (distance < bestDistance) {
+      best = item;
+      bestDistance = distance;
+    }
+  }
+  return best;
 }
 
 export function caseCount() {

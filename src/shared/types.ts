@@ -69,17 +69,31 @@ export interface InventoryItem {
   obtainedAt: string;
 }
 
+export interface HistoryEntry {
+  id: string;
+  kind: 'open' | 'upgrade' | 'sale' | 'bonus';
+  title: string;
+  item?: Item;
+  value: number;
+  at: string;
+  detail?: string;
+}
+
 export interface User {
   id: string;
   name: string;
   avatar: string;
   steamId: string | null;
+  tradeUrl: string;
   balance: number;
   inventory: InventoryItem[];
-  stats: { opened: number; spent: number; won: number; best: number };
+  history: HistoryEntry[];
+  stats: { opened: number; spent: number; won: number; best: number; upgrades: number };
   clientSeed: string;
   serverSeedHash: string;
   nonce: number;
+  dailyClaimedAt: string | null;
+  promos: string[];
 }
 
 export interface DropEvent {
@@ -90,6 +104,25 @@ export interface DropEvent {
   caseName: string;
   at: string;
   demo: boolean;
+}
+
+export interface UpgradeResult {
+  won: boolean;
+  chance: number;
+  roll: string;
+  nonce: number;
+  serverSeedHash: string;
+  balance: number;
+  removed: string[];
+  item?: InventoryItem;
+  target: Item;
+}
+
+export interface BonusState {
+  dailyAvailable: boolean;
+  nextDailyAt: string;
+  dailyAmount: number;
+  promos: string[];
 }
 
 export interface OpenResult {

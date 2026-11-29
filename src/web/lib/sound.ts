@@ -36,6 +36,24 @@ export function tick(strength = 1) {
   osc.stop(time + 0.05);
 }
 
+export function loseSound() {
+  const ctx = audio();
+  if (!ctx) return;
+  [392, 311.13, 233.08].forEach((freq, index) => {
+    const time = ctx.currentTime + index * 0.1;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.exponentialRampToValueAtTime(0.045, time + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.36);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(time);
+    osc.stop(time + 0.38);
+  });
+}
+
 export function winSound(rarity: string) {
   const ctx = audio();
   if (!ctx) return;

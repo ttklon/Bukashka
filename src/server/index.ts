@@ -4,10 +4,24 @@ import fastifyCookie from '@fastify/cookie';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { CaseDetails, DropEvent, OpenResult, User } from '../shared/types.ts';
-import { caseCount, drawItem, getCase, itemCount, listCases, randomItemOf, rawCase } from '../shared/catalog.ts';
+import type { CaseDetails, DropEvent, HistoryEntry, OpenResult, UpgradeResult, User } from '../shared/types.ts';
+import {
+  caseCount,
+  drawItem,
+  findTarget,
+  getCase,
+  itemCount,
+  listCases,
+  nearestTarget,
+  priceSource,
+  randomItemOf,
+  rawCase,
+  searchTargets,
+} from '../shared/catalog.ts';
+import { CURRENCY } from '../shared/currency.ts';
 import { hexToUnit, provableRoll } from '../shared/rng.ts';
 import {
+  addHistory,
   createSession,
   createUser,
   dropSession,
@@ -215,7 +229,33 @@ app.get('/api/stats', async () => ({
   items: itemCount(),
   drops: feedSnapshot(40).length,
   uptime: Math.round(process.uptime()),
+  prices: priceSource,
+  currency: CURRENCY,
 }));
+
+/* ─────────────────────────── витрина апгрейда ─────────────────────────── */
+
+app.get('/api/items', async (req) => {
+  const query = req.query as { q?: string; min?: string; max?: string; limit?: string; offset?: string };
+  const data = searchTargets({
+    q: query.q,
+    min: query.min ? Number(query.min) : undefined,
+    max: query.max ? Number(query.max) : undefined,
+    limit: query.limit ? Number(query.limit) : undefined,
+    offset: query.offset ? Number(query.offset) : undefined,
+  });
+  return { ...data, prices: priceSource };
+});
+
+app.get('/api/items/nearest', async (req, reply) => {
+  const { price } = req.query as { price?: string };
+  const value = Number(price);
+  if (!Number.isFinite(value) || value <= 0) {
+    return reply.status(400).send({ error: 'Нужна цена', code: 'bad_price' });
+  }
+  const item = nearestTarget(value);
+  return item ? { item } : reply.status(404).send({ error: 'Каталог пуст', code: 'empty' });
+});
 
 /* ─────────────────────────── пользователь ─────────────────────────── */
 
@@ -279,8 +319,9 @@ app.post('/api/cases/:id/open', async (req, reply) => {
   if (limited(user.id)) return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
 
   const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
-  if (idempotencyKey) {
-    const cached = idempotent.get(idempotencyKey);
+  const idempotencyId = idempotencyKey ? `${user.id}:${idempotencyKey}` : '';
+  if (idempotencyId) {
+    const cached = idempotent.get(idempotencyId);
     if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
   }
 
@@ -308,6 +349,15 @@ app.post('/api/cases/:id/open', async (req, reply) => {
   user.stats.opened += 1;
   user.stats.won += prize.price;
   user.stats.best = Math.max(user.stats.best, prize.price);
+  addHistory(user, {
+    id: inventoryItem.uid,
+    kind: 'open',
+    title: record.name,
+    item: prize,
+    value: prize.price,
+    at: inventoryItem.obtainedAt,
+    detail: `nonce ${user.nonce}`,
+  });
   updateUser(user);
 
   const drop: DropEvent = {
@@ -333,7 +383,7 @@ app.post('/api/cases/:id/open', async (req, reply) => {
     roll,
   };
 
-  if (idempotencyKey) idempotent.set(idempotencyKey, { at: Date.now(), payload });
+  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
   return payload;
 });
 
@@ -353,6 +403,194 @@ app.post('/api/inventory/:uid/withdraw', async (req, reply) => {
     error: 'Вывод в Steam подключим на этапе 3: нужен трейд-бот и проверка trade-lock.',
     code: 'not_implemented',
   });
+});
+
+/* ─────────────────────────── апгрейд ─────────────────────────── */
+
+const UPGRADE_MIN_CHANCE = 0.01;
+const UPGRADE_MAX_CHANCE = 0.9;
+
+app.post('/api/upgrade', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { stakeUids, targetId } = (req.body ?? {}) as { stakeUids?: string[]; targetId?: string };
+
+  const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
+  const idempotencyId = idempotencyKey ? `${user.id}:${idempotencyKey}` : '';
+  if (idempotencyId) {
+    const cached = idempotent.get(idempotencyId);
+    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+  }
+
+  if (!Array.isArray(stakeUids) || stakeUids.length < 1 || stakeUids.length > 4) {
+    return reply.status(400).send({ error: 'Нужно от 1 до 4 предметов', code: 'bad_stake' });
+  }
+  const unique = [...new Set(stakeUids)];
+  const stakes = unique
+    .map((uid) => user.inventory.find((entry) => entry.uid === uid))
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+  if (stakes.length !== unique.length) {
+    return reply.status(400).send({ error: 'Предмет не найден в инвентаре', code: 'missing_stake' });
+  }
+  const target = targetId ? findTarget(targetId) : null;
+  if (!target) return reply.status(404).send({ error: 'Целевой предмет не найден', code: 'not_found' });
+
+  const stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
+  const rawChance = stakeValue / target.price;
+  const chance = Math.min(UPGRADE_MAX_CHANCE, rawChance);
+  if (chance < UPGRADE_MIN_CHANCE) {
+    return reply.status(400).send({ error: 'Цель слишком дорогая для этого набора', code: 'chance_too_low' });
+  }
+  if (limited(user.id, 6, 3000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+
+  user.nonce += 1;
+  const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `upgrade:${target.id}`);
+  const won = hexToUnit(roll, 0) < chance;
+
+  const removed = new Set(unique);
+  user.inventory = user.inventory.filter((entry) => !removed.has(entry.uid));
+  user.stats.upgrades += 1;
+
+  let item;
+  if (won) {
+    item = {
+      uid: randomUUID(),
+      item: target,
+      caseId: 'upgrade',
+      caseName: 'Апгрейд',
+      obtainedAt: new Date().toISOString(),
+    };
+    user.inventory.unshift(item);
+    user.stats.won += target.price;
+    user.stats.best = Math.max(user.stats.best, target.price);
+  }
+
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'upgrade',
+    title: won ? `Апгрейд: ${target.name}` : 'Апгрейд не прошёл',
+    item: target,
+    value: won ? target.price : stakeValue,
+    at: new Date().toISOString(),
+    detail: `шанс ${(chance * 100).toFixed(1)}% · nonce ${user.nonce}`,
+  });
+  updateUser(user);
+
+  if (won && item) {
+    const drop: DropEvent = {
+      id: item.uid,
+      userName: user.name,
+      avatar: user.avatar,
+      item: target,
+      caseName: 'Апгрейд',
+      at: item.obtainedAt,
+      demo: false,
+    };
+    pushFeed(drop);
+    broadcast({ type: 'drop', drop });
+  }
+
+  const payload: UpgradeResult = {
+    won,
+    chance,
+    roll,
+    nonce: user.nonce,
+    serverSeedHash: user.serverSeedHash,
+    balance: user.balance,
+    removed: unique,
+    item,
+    target,
+  };
+
+  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  return payload;
+});
+
+/* ─────────────────────────── бонусы ─────────────────────────── */
+
+const DAILY_AMOUNT = 150;
+const PROMO_CODES: Record<string, number> = {
+  BUBS150: 150,
+  DROP500: 500,
+  KAPLYA1000: 1000,
+};
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function nextDailyAt(user: User): string {
+  if (!user.dailyClaimedAt) return new Date(0).toISOString();
+  return new Date(new Date(user.dailyClaimedAt).getTime() + DAY_MS).toISOString();
+}
+
+app.get('/api/bonus', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const next = nextDailyAt(user);
+  return {
+    dailyAvailable: Date.now() >= new Date(next).getTime(),
+    nextDailyAt: next,
+    dailyAmount: DAILY_AMOUNT,
+    promos: user.promos,
+  };
+});
+
+app.post('/api/bonus/daily', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const next = nextDailyAt(user);
+  if (Date.now() < new Date(next).getTime()) {
+    return reply.status(409).send({ error: 'Бонус уже получен сегодня', code: 'already_claimed' });
+  }
+  user.balance += DAILY_AMOUNT;
+  user.dailyClaimedAt = new Date().toISOString();
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'bonus',
+    title: 'Ежедневный бонус',
+    value: DAILY_AMOUNT,
+    at: new Date().toISOString(),
+  });
+  updateUser(user);
+  return { balance: user.balance, amount: DAILY_AMOUNT, nextDailyAt: nextDailyAt(user) };
+});
+
+app.post('/api/bonus/promo', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { code } = (req.body ?? {}) as { code?: string };
+  const clean = (code ?? '').trim().toUpperCase();
+  const amount = PROMO_CODES[clean];
+  if (!amount) return reply.status(404).send({ error: 'Такого промокода нет', code: 'unknown_promo' });
+  if (user.promos.includes(clean)) {
+    return reply.status(409).send({ error: 'Этот промокод уже использован', code: 'promo_used' });
+  }
+  user.promos.push(clean);
+  user.balance += amount;
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'bonus',
+    title: `Промокод ${clean}`,
+    value: amount,
+    at: new Date().toISOString(),
+  });
+  updateUser(user);
+  return { balance: user.balance, amount, code: clean };
+});
+
+/* ─────────────────────────── профиль ─────────────────────────── */
+
+app.post('/api/me/trade-url', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { tradeUrl } = (req.body ?? {}) as { tradeUrl?: string };
+  const clean = (tradeUrl ?? '').trim();
+  if (clean && !/^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/.test(clean)) {
+    return reply.status(400).send({ error: 'Ссылка должна быть trade-ссылкой Steam', code: 'bad_trade_url' });
+  }
+  user.tradeUrl = clean;
+  updateUser(user);
+  return { tradeUrl: user.tradeUrl };
 });
 
 /* ─────────────────────────── честность ─────────────────────────── */

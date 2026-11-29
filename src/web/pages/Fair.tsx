@@ -3,6 +3,13 @@ import { Check, Copy, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api, ApiError } from '../lib/api.ts';
 import { useApp } from '../state.tsx';
 
+const upgradeSnippet = `chance = clamp(stakeValue / target.price, 0.01, 0.9)
+roll   = HMAC_SHA256(serverSeed, clientSeed + ":" + nonce + ":upgrade:" + targetId)
+u      = int(roll[0..8], 16) / 2^32
+
+u < chance -> желаемый предмет падает в инвентарь
+иначе      -> предметы из набора списываются`;
+
 const snippet = `roll = HMAC_SHA256(serverSeed, clientSeed + ":" + nonce + ":" + caseId)
 u    = int(roll[0..8], 16) / 2^32
 
@@ -166,6 +173,38 @@ export function Fair() {
           </div>
         </div>
       </div>
+
+      <section className="section" aria-labelledby="upgrade-fair">
+        <div className="sectionHead">
+          <div>
+            <span className="eyebrow">Апгрейд</span>
+            <h2 className="sectionTitle" id="upgrade-fair">
+              Тот же сид, другой контекст
+            </h2>
+          </div>
+          <p className="sectionNote">
+            Апгрейд не отдельная лотерея: шанс выводится из цен рынка, а исход считается тем же HMAC. Контекст
+            <code> upgrade:targetId</code> не даёт переиспользовать ролл кейса.
+          </p>
+        </div>
+        <div className="panel">
+          <pre className="codeBlock">{upgradeSnippet}</pre>
+          <ul className="noteList">
+            <li>
+              <Check size={15} aria-hidden="true" />
+              Цена набора — сумма цен предметов в момент запуска, цена цели — снимок рынка на тот же момент.
+            </li>
+            <li>
+              <Check size={15} aria-hidden="true" />
+              nonce растёт на каждом апгрейде, как и на кейсах; повтор с тем же Idempotency-Key возвращает первый результат.
+            </li>
+            <li>
+              <Check size={15} aria-hidden="true" />
+              В профиле у результата видны chance, nonce и roll — их можно пересчитать после раскрытия сида.
+            </li>
+          </ul>
+        </div>
+      </section>
     </div>
   );
 }

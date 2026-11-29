@@ -117,6 +117,21 @@ export function Home() {
         </div>
       </section>
 
+      <section className="modeRail" aria-label="Режимы">
+        <Link className="modeCard modeCardMain" to="/upgrade">
+          <span className="modeKicker">апгрейд</span>
+          <b>Обменять несколько скинов на один дорогой</b>
+          <p>До четырёх предметов, шанс и множитель видны до запуска, ролл считает сервер.</p>
+          <span className="modeCta">Собрать набор</span>
+        </Link>
+        <Link className="modeCard" to="/bonus">
+          <span className="modeKicker">бонусы</span>
+          <b>Капля дня</b>
+          <p>Ежедневные капли и промокоды без условий по депозиту.</p>
+          <span className="modeCta">Забрать</span>
+        </Link>
+      </section>
+
       <section id="catalog" aria-label="Каталог кейсов">
         <div className="catalogBar">
           <label className="searchField">

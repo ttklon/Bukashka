@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Backpack, Boxes, Info, LogIn, Plus, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeftRight, Backpack, Boxes, Gift, LogIn, Plus, ShieldCheck, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api } from './lib/api.ts';
@@ -13,6 +13,8 @@ import { CasePage } from './pages/CasePage.tsx';
 import { Inventory } from './pages/Inventory.tsx';
 import { Fair } from './pages/Fair.tsx';
 import { HowItWorks } from './pages/HowItWorks.tsx';
+import { Upgrade } from './pages/Upgrade.tsx';
+import { Bonus } from './pages/Bonus.tsx';
 
 function initials(name: string) {
   return name
@@ -47,6 +49,12 @@ function Header() {
         <nav className="nav" aria-label="Основная навигация">
           <Link className="navLink" to="/" aria-current={isActive('/') ? 'page' : undefined}>
             Кейсы
+          </Link>
+          <Link className="navLink" to="/upgrade" aria-current={isActive('/upgrade') ? 'page' : undefined}>
+            Апгрейд
+          </Link>
+          <Link className="navLink" to="/bonus" aria-current={isActive('/bonus') ? 'page' : undefined}>
+            Бонусы
           </Link>
           <Link className="navLink" to="/inventory" aria-current={isActive('/inventory') ? 'page' : undefined}>
             Инвентарь
@@ -120,10 +128,11 @@ function FeedStrip() {
 function TabBar() {
   const path = usePath();
   const items = [
-    { to: '/', label: 'Кейсы', icon: <Boxes size={19} /> },
-    { to: '/inventory', label: 'Инвентарь', icon: <Backpack size={19} /> },
-    { to: '/fair', label: 'Честность', icon: <ShieldCheck size={19} /> },
-    { to: '/how', label: 'Как', icon: <Info size={19} /> },
+    { to: '/', label: 'Кейсы', icon: <Boxes size={18} /> },
+    { to: '/upgrade', label: 'Апгрейд', icon: <ArrowLeftRight size={18} /> },
+    { to: '/inventory', label: 'Инвентарь', icon: <Backpack size={18} /> },
+    { to: '/bonus', label: 'Бонусы', icon: <Gift size={18} /> },
+    { to: '/fair', label: 'Честность', icon: <ShieldCheck size={18} /> },
   ];
   return (
     <nav className="tabbar" aria-label="Навигация по разделам">
@@ -162,6 +171,8 @@ function Footer() {
             <nav aria-label="Каталог">
               <span>Каталог</span>
               <Link to="/">Все кейсы</Link>
+              <Link to="/upgrade">Апгрейд</Link>
+              <Link to="/bonus">Бонусы</Link>
               <Link to="/how">Как открыть</Link>
               <Link to="/fair">Проверка честности</Link>
             </nav>
@@ -328,6 +339,13 @@ function DepositModal() {
               <span aria-hidden="true">→</span>
               <Coins value={amount} size={13} />
             </div>
+            <p className="depositPromo">
+              Промокод? Он вводится в{' '}
+              <Link to="/bonus" onClick={() => setDepositOpen(false)}>
+                бонусах
+              </Link>{' '}
+              и зачисляется в капли, а не в рубли.
+            </p>
             <button className="btn btnGreen btnBlock" onClick={() => void submit()} disabled={busy || amount < 100}>
               {busy ? 'Зачисляем…' : `Пополнить на ${money(amount)}`}
             </button>
@@ -412,6 +430,8 @@ function Routes() {
   const caseMatch = path.match(/^\/case\/([^/]+)$/);
 
   if (caseMatch) return <CasePage id={decodeURIComponent(caseMatch[1])} />;
+  if (path === '/upgrade') return <Upgrade />;
+  if (path === '/bonus') return <Bonus />;
   if (path === '/inventory') return <Inventory />;
   if (path === '/fair') return <Fair />;
   if (path === '/how') return <HowItWorks />;

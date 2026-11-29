@@ -1,0 +1,507 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, Plus, Search, X } from 'lucide-react';
+import type { InventoryItem, Item, UpgradeResult } from '../../shared/types.ts';
+import { api, ApiError } from '../lib/api.ts';
+import { money, percent, RARITY_RU, RARITY_TINT, shortName, WEAR_RU } from '../lib/format.ts';
+import { Link } from '../lib/router.tsx';
+import { loseSound, tick, winSound } from '../lib/sound.ts';
+import { useApp } from '../state.tsx';
+import { Coins, DropGlyph } from '../components/Coins.tsx';
+
+const MIN_CHANCE = 0.01;
+const MAX_CHANCE = 0.9;
+const MULTIPLIERS = [1.5, 2, 5, 10, 50];
+
+function tintForChance(chance: number) {
+  if (chance >= 0.5) return 'var(--mint)';
+  if (chance >= 0.2) return 'var(--gold)';
+  return 'var(--pink)';
+}
+
+function ChanceDial({ chance, live }: { chance: number; live: boolean }) {
+  const radius = 54;
+  const circumference = 2 * Math.PI * radius;
+  const value = Math.min(1, Math.max(0, chance));
+  return (
+    <div className={`dial${live ? ' dialLive' : ''}`}>
+      <svg viewBox="0 0 140 140" aria-hidden="true">
+        <circle cx="70" cy="70" r={radius} className="dialTrack" />
+        <circle
+          cx="70"
+          cy="70"
+          r={radius}
+          className="dialValue"
+          style={{
+            stroke: tintForChance(value),
+            strokeDasharray: circumference,
+            strokeDashoffset: circumference * (1 - value),
+          }}
+        />
+      </svg>
+      <div className="dialCenter">
+        <b style={{ color: tintForChance(value) }}>{percent(value)}</b>
+        <span>шанс апгрейда</span>
+      </div>
+    </div>
+  );
+}
+
+function TargetPicker({
+  stakeValue,
+  onPick,
+  onClose,
+}: {
+  stakeValue: number;
+  onPick: (item: Item) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [items, setItems] = useState<Item[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [limit, setLimit] = useState(48);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (query.trim()) params.set('q', query.trim());
+      if (stakeValue > 0) {
+        params.set('min', String(Math.max(1, Math.round(stakeValue))));
+        params.set('max', String(Math.round(stakeValue * 80)));
+      }
+      void api
+        .get<{ items: Item[]; total: number }>(`/api/items?${params}`)
+        .then((data) => {
+          if (!alive) return;
+          setItems(data.items);
+          setTotal(data.total);
+        })
+        .catch(() => undefined)
+        .finally(() => alive && setLoading(false));
+    }, 220);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [query, limit, stakeValue]);
+
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-label="Выбор желаемого предмета" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) onClose();
+    }}>
+      <div className="pickerPanel">
+        <div className="pickerHead">
+          <div>
+            <h2>Желаемый предмет</h2>
+            <p>
+              {stakeValue > 0
+                ? `Показываем предметы от ${money(stakeValue)} до ${money(stakeValue * 80)} капель`
+                : 'Выберите предметы слева — список подстроится под их стоимость'}
+            </p>
+          </div>
+          <button className="closeBtn" onClick={onClose} aria-label="Закрыть">
+            <X size={17} />
+          </button>
+        </div>
+
+        <label className="searchField pickerSearch">
+          <Search size={16} aria-hidden="true" />
+          <span className="visually-hidden">Поиск предмета</span>
+          <input
+            type="search"
+            placeholder="AK-47, AWP, Karambit…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            autoFocus
+          />
+        </label>
+
+        <div className="pickerGrid">
+          {loading
+            ? Array.from({ length: 12 }).map((_, index) => <div className="skeletonRow" key={index} />)
+            : items.map((item) => (
+                <button
+                  className="lootCard pickerCard"
+                  key={item.id}
+                  style={{ ['--tier' as string]: RARITY_TINT[item.rarity] }}
+                  onClick={() => onPick(item)}
+                >
+                  <img src={item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                  <span className="lootName">{shortName(item.name)}</span>
+                  <Coins value={item.price} size={10} />
+                </button>
+              ))}
+        </div>
+
+        {!loading && items.length === 0 && (
+          <p className="pickerEmpty">Ничего не нашлось. Попробуйте другое название.</p>
+        )}
+
+        {!loading && items.length < total && (
+          <button className="btn btnSm pickerMore" onClick={() => setLimit((value) => value + 48)}>
+            Показать ещё ({total - items.length})
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function Upgrade() {
+  const { user, requireUser, refresh, toast, setAuthOpen } = useApp();
+  const [stake, setStake] = useState<InventoryItem[]>([]);
+  const [target, setTarget] = useState<Item | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [phase, setPhase] = useState<'idle' | 'rolling'>('idle');
+  const [displayChance, setDisplayChance] = useState(0);
+  const [result, setResult] = useState<UpgradeResult | null>(null);
+  const frameRef = useRef(0);
+
+  useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
+
+  const stakeValue = useMemo(() => stake.reduce((sum, entry) => sum + entry.item.price, 0), [stake]);
+  const rawChance = target && stakeValue > 0 ? stakeValue / target.price : 0;
+  const chance = rawChance > 0 ? Math.min(MAX_CHANCE, Math.max(MIN_CHANCE, rawChance)) : 0;
+  const targetTooPricey = rawChance > 0 && rawChance < MIN_CHANCE;
+
+  useEffect(() => {
+    setDisplayChance(chance);
+  }, [chance]);
+
+  const toggleStake = (entry: InventoryItem) => {
+    if (phase === 'rolling') return;
+    setStake((current) => {
+      if (current.some((item) => item.uid === entry.uid)) {
+        return current.filter((item) => item.uid !== entry.uid);
+      }
+      if (current.length >= 4) {
+        toast('В апгрейде участвуют максимум 4 предмета', 'error');
+        return current;
+      }
+      return [...current, entry];
+    });
+  };
+
+  const pickMultiplier = async (multiplier: number) => {
+    if (!stakeValue) {
+      toast('Сначала выберите предметы', 'error');
+      return;
+    }
+    try {
+      const data = await api.get<{ item: Item }>(`/api/items/nearest?price=${Math.round(stakeValue * multiplier)}`);
+      setTarget(data.item);
+    } catch {
+      toast('Не нашли подходящий предмет', 'error');
+    }
+  };
+
+  const animateTo = useCallback((to: number, onDone: () => void) => {
+    const from = 0;
+    const duration = 2100;
+    const start = performance.now();
+    let lastTick = 0;
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - progress, 2.4);
+      setDisplayChance(from + (to - from) * eased);
+      if (progress > 0.15 && now - lastTick > 90) {
+        lastTick = now;
+        tick(0.55);
+      }
+      if (progress < 1) frameRef.current = requestAnimationFrame(step);
+      else onDone();
+    };
+    frameRef.current = requestAnimationFrame(step);
+  }, []);
+
+  const runUpgrade = async () => {
+    if (!requireUser()) return;
+    if (!target || stake.length === 0) {
+      toast('Нужны предметы и цель', 'error');
+      return;
+    }
+    if (phase === 'rolling') return;
+    if (targetTooPricey) {
+      toast('Шанс ниже 1%: цель слишком дорогая', 'error');
+      return;
+    }
+
+    setPhase('rolling');
+    setResult(null);
+    setDisplayChance(0);
+    const reduced = document.documentElement.dataset.motion === 'reduced';
+
+    try {
+      const payload = await api.post<UpgradeResult>(
+        '/api/upgrade',
+        { stakeUids: stake.map((entry) => entry.uid), targetId: target.id },
+        { 'Idempotency-Key': crypto.randomUUID() },
+      );
+
+      const finish = () => {
+        setPhase('idle');
+        setDisplayChance(payload.chance);
+        setResult(payload);
+        setStake([]);
+        if (payload.won) winSound(payload.target.rarity);
+        else loseSound();
+        void refresh();
+      };
+
+      if (reduced) finish();
+      else animateTo(payload.chance, finish);
+    } catch (error) {
+      setPhase('idle');
+      const message = error instanceof ApiError ? error.message : 'Сервер не ответил';
+      toast(message, 'error');
+      if (error instanceof ApiError && error.code === 'unauthorized') {
+        setAuthOpen(true);
+        void refresh();
+      }
+    }
+  };
+
+  const inv = user?.inventory ?? [];
+
+  return (
+    <div className="container page upgradePage">
+      <div className="upgradeHead">
+        <div>
+          <span className="eyebrow">Апгрейд</span>
+          <h1>Обмен с шансом</h1>
+          <p>
+            Соберите до четырёх предметов и выберите цель. Шанс = стоимость набора ÷ цена цели, потолок — 90%.
+            Ролл считает сервер по вашему сиду.
+          </p>
+        </div>
+        <Link className="btn btnSm" to="/fair">
+          Как проверяется ролл
+        </Link>
+      </div>
+
+      {!user && (
+        <div className="noticeBar">
+          <span>Для апгрейда нужен профиль — предметы берутся из инвентаря.</span>
+          <button className="btn btnSm" onClick={() => setAuthOpen(true)}>
+            Войти
+          </button>
+        </div>
+      )}
+
+      <div className="upgradeBoard">
+        <section className="upgradeSide" aria-label="Ваши предметы">
+          <header className="upgradeSideHead">
+            <span>Ваши предметы</span>
+            <b>{stake.length}/4</b>
+          </header>
+          <div className="stakeSlots">
+            {[0, 1, 2, 3].map((index) => {
+              const entry = stake[index];
+              return entry ? (
+                <button
+                  key={entry.uid}
+                  className="stakeSlot filled"
+                  style={{ ['--tier' as string]: RARITY_TINT[entry.item.rarity] }}
+                  onClick={() => toggleStake(entry)}
+                  aria-label={`Убрать ${entry.item.name}`}
+                >
+                  <img src={entry.item.image} alt="" referrerPolicy="no-referrer" />
+                  <span>{shortName(entry.item.name)}</span>
+                  <Coins value={entry.item.price} size={10} />
+                  <i className="stakeRemove" aria-hidden="true">
+                    <X size={11} />
+                  </i>
+                </button>
+              ) : (
+                <div className="stakeSlot empty" key={`empty-${index}`} aria-hidden="true">
+                  <Plus size={18} />
+                </div>
+              );
+            })}
+          </div>
+          <div className="upgradeSumline">
+            <span>Стоимость набора</span>
+            <b>
+              <DropGlyph size={12} />
+              {money(stakeValue)}
+            </b>
+          </div>
+        </section>
+
+        <section className="upgradeCenter" aria-label="Шанс и запуск">
+          <ChanceDial chance={displayChance} live={phase === 'rolling'} />
+          <div className="multipliers" role="group" aria-label="Быстрый выбор цели">
+            {MULTIPLIERS.map((multiplier) => (
+              <button
+                key={multiplier}
+                className="multiplier"
+                onClick={() => void pickMultiplier(multiplier)}
+                disabled={!stakeValue || phase === 'rolling'}
+              >
+                ×{multiplier}
+              </button>
+            ))}
+          </div>
+          <button
+            className="btn btnPrimary btnBlock upgradeCta"
+            onClick={() => void runUpgrade()}
+            disabled={phase === 'rolling' || !target || stake.length === 0 || targetTooPricey}
+          >
+            {phase === 'rolling' ? 'Считаем…' : 'Апгрейд'}
+          </button>
+          <p className="upgradeHint">
+            {targetTooPricey
+              ? 'Цель дороже набора больше чем в 100 раз — шанс ниже 1%. Возьмите цель подешевле.'
+              : target
+                ? `Цель: ${shortName(target.name)} · ${money(target.price)} капель`
+                : 'Выберите цель справа или множитель'}
+          </p>
+        </section>
+
+        <section className="upgradeSide" aria-label="Желаемый предмет">
+          <header className="upgradeSideHead">
+            <span>Желаемый предмет</span>
+            {target && (
+              <button className="linkBtn" onClick={() => setTarget(null)}>
+                сбросить
+              </button>
+            )}
+          </header>
+          {target ? (
+            <div className="targetCard" style={{ ['--tier' as string]: RARITY_TINT[target.rarity] }}>
+              <img src={target.image} alt={target.name} referrerPolicy="no-referrer" />
+              <b>{shortName(target.name)}</b>
+              <span className="targetMeta">
+                {RARITY_RU[target.rarity]} · {WEAR_RU[target.wear] ?? target.wear}
+              </span>
+              <Coins value={target.price} size={12} />
+            </div>
+          ) : (
+            <div className="targetEmpty">
+              <ArrowRight size={20} aria-hidden="true" />
+              <p>Цель не выбрана</p>
+            </div>
+          )}
+          <button className="btn btnBlock" onClick={() => setPickerOpen(true)}>
+            {target ? 'Сменить цель' : 'Выбрать предмет'}
+          </button>
+        </section>
+      </div>
+
+      <div className="upgradePanels">
+        <section className="panel upgradePanel" aria-label="Инвентарь">
+          <div className="upgradePanelHead">
+            <h2>Инвентарь</h2>
+            <span>{inv.length} предметов</span>
+          </div>
+          {inv.length === 0 ? (
+            <div className="empty small">
+              <p>Пока пусто — откройте кейс, и предмет появится здесь.</p>
+              <Link className="btn btnSm" to="/">
+                В каталог
+              </Link>
+            </div>
+          ) : (
+            <div className="invPicker">
+              {inv.map((entry) => {
+                const active = stake.some((item) => item.uid === entry.uid);
+                return (
+                  <button
+                    key={entry.uid}
+                    className={`pickItem${active ? ' active' : ''}`}
+                    style={{ ['--tier' as string]: RARITY_TINT[entry.item.rarity] }}
+                    onClick={() => toggleStake(entry)}
+                    aria-pressed={active}
+                  >
+                    <img src={entry.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                    <span>{shortName(entry.item.name)}</span>
+                    <Coins value={entry.item.price} size={9} />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        <section className="panel upgradePanel" aria-label="Как это работает">
+          <div className="upgradePanelHead">
+            <h2>Как считается</h2>
+          </div>
+          <ol className="upgradeSteps">
+            <li>Берём стоимость ваших предметов по рынку и делим на цену цели.</li>
+            <li>Шанс ограничен 90%: цель дороже набора — шанс ниже.</li>
+            <li>Сервер бросает HMAC-SHA256 от сида, nonce и id цели — анимация только показывает результат.</li>
+            <li>Прошло — предмет в инвентаре. Нет — предметы уходят, как в кейсе.</li>
+          </ol>
+          <p className="upgradeNote">
+            Цены берутся из снимка рынка. Сейчас источник: демо-оценка по редкости; синк Steam Market включается на
+            VPS одной командой.
+          </p>
+        </section>
+      </div>
+
+      {pickerOpen && (
+        <TargetPicker
+          stakeValue={stakeValue}
+          onPick={(item) => {
+            setTarget(item);
+            setPickerOpen(false);
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
+
+      {result && (
+        <div className="overlay" role="dialog" aria-modal="true" aria-label="Результат апгрейда" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setResult(null);
+        }}>
+          <div className={`modalCard resultModal${result.won ? ' won' : ' lost'}`}>
+            <div className="modalHead">
+              <div>
+                <h2>{result.won ? 'Апгрейд прошёл' : 'Не прошло'}</h2>
+                <p className="modalSub">
+                  Шанс {percent(result.chance)} · nonce {result.nonce} · roll {result.roll.slice(0, 12)}…
+                </p>
+              </div>
+              <button className="closeBtn" onClick={() => setResult(null)} aria-label="Закрыть">
+                <X size={17} />
+              </button>
+            </div>
+
+            <div className={`resultItem${result.won ? '' : ' dimmed'}`} style={{ ['--tier' as string]: RARITY_TINT[result.target.rarity] }}>
+              <img src={result.target.image} alt={result.target.name} referrerPolicy="no-referrer" />
+              <div>
+                <span className="resultKicker">{RARITY_RU[result.target.rarity]}</span>
+                <b>{shortName(result.target.name)}</b>
+                <Coins value={result.target.price} size={12} />
+              </div>
+            </div>
+
+            <p className="modalNote">
+              {result.won
+                ? 'Предмет уже в инвентаре. Его можно продать или оставить на следующий апгрейд.'
+                : `Предметы ушли. В следующий раз поможет меньший множитель — шанс будет выше.`}
+            </p>
+
+            <div className="resultActions">
+              {result.won ? (
+                <Link className="btn btnGreen btnSm" to="/inventory" onClick={() => setResult(null)}>
+                  В инвентарь
+                </Link>
+              ) : (
+                <button className="btn btnPrimary btnSm" onClick={() => setResult(null)}>
+                  Понятно
+                </button>
+              )}
+              <Link className="btn btnSm" to="/" onClick={() => setResult(null)}>
+                Открыть кейс
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
