@@ -6919,6 +6919,88 @@ a.chip {
   align-items: flex-start;
 }
 
+.battleField input {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-lift);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.battleField input::placeholder {
+  color: var(--muted);
+}
+
+.battleField input:focus-visible {
+  outline: 2px solid var(--pink);
+  outline-offset: 1px;
+}
+
+.battlePasswordInput {
+  margin-top: 0.05rem;
+  max-width: 100%;
+}
+
+.battleJoinCode {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.8fr) minmax(140px, 0.8fr) auto;
+  align-items: end;
+  gap: 0.9rem;
+  padding: 0.9rem 1.1rem;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.battleInvite {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.8rem 1.1rem;
+  border: 1px solid rgb(255 61 110 / 0.35);
+  border-radius: var(--r-lg);
+  background: linear-gradient(100deg, rgb(255 61 110 / 0.12), transparent 70%);
+}
+
+.battleInvite > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-right: auto;
+}
+
+.battleInvite span {
+  font-size: 0.63rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.battleInvite b {
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  letter-spacing: 0.22em;
+}
+
+.battlePrivateChip {
+  display: inline-block;
+  margin-left: 0.45rem;
+  padding: 0.1rem 0.4rem;
+  border: 1px solid rgb(255 61 110 / 0.4);
+  border-radius: 999px;
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--pink);
+  vertical-align: middle;
+}
+
 .battleCost {
   display: inline-flex;
   align-items: center;
@@ -7315,6 +7397,14 @@ a.battleHint:hover {
     grid-template-columns: 1fr 1fr;
   }
 
+  .battleJoinCode {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .battleJoinCode > .btn {
+    grid-column: 1 / -1;
+  }
+
   .battleCreateBtn {
     grid-column: 1 / -1;
   }
@@ -7339,6 +7429,10 @@ a.battleHint:hover {
 
 @media (max-width: 640px) {
   .battleCreate {
+    grid-template-columns: 1fr;
+  }
+
+  .battleJoinCode {
     grid-template-columns: 1fr;
   }
 

@@ -231,6 +231,12 @@ export interface Battle {
   winnerId?: string;
   winnerName?: string;
   totalValue: number;
+  /** Публичное лобби видно всем, приватное — только по коду и участникам. */
+  visibility?: 'public' | 'private';
+  /** Короткий код для приглашения (только у приватных лобби). */
+  code?: string;
+  /** sha256(id:пароль); сам пароль не хранится и не отдаётся клиенту. */
+  passwordHash?: string;
   /** sha256(seed) публикуется сразу — до результата. */
   seedHash: string;
   /** Сам сид не уходит клиенту, пока баттл не завершён. */

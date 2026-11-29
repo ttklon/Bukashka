@@ -31,6 +31,8 @@ interface BattleView {
   totalValue: number;
   seedHash: string;
   seed: string | null;
+  visibility: 'public' | 'private';
+  code: string | null;
   mine: boolean;
   players: BattlePlayerView[];
 }
@@ -137,6 +139,12 @@ export function Battles() {
   const [seats, setSeats] = useState(2);
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<BattleView | null>(null);
+  const [mode, setMode] = useState<'public' | 'private'>('public');
+  const [lobbyPassword, setLobbyPassword] = useState('');
+  const [joinCode, setJoinCode] = useState(() => new URLSearchParams(window.location.search).get('code')?.toUpperCase() ?? '');
+  const [joinPassword, setJoinPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -180,10 +188,10 @@ export function Battles() {
       const response = await api.post<{ battle: BattleView }>(path, body);
       await Promise.all([load(), refresh()]);
       if (response.battle.status === 'finished') setResult(response.battle);
-      return true;
+      return response.battle;
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не получилось', 'error');
-      return false;
+      return null;
     } finally {
       setBusy(null);
     }
@@ -192,19 +200,56 @@ export function Battles() {
   const create = async () => {
     if (!user) return setAuthOpen(true);
     if (!chosen) return;
-    const ok = await act('create', '/api/battles', { caseId: chosen.id, seats });
-    if (ok) toast(`Лобби на ${seats} создано — зовите соперников`, 'ok');
+    const created = await act('create', '/api/battles', {
+      caseId: chosen.id,
+      seats,
+      visibility: mode,
+      password: mode === 'private' ? lobbyPassword : '',
+    });
+    if (!created) return;
+    if (created.visibility === 'private') {
+      setInviteCode(created.code);
+      setJoinCode(created.code ?? '');
+      setLobbyPassword('');
+      toast('Приватное лобби создано — отправьте другу код', 'ok');
+    } else {
+      toast(`Лобби на ${seats} создано — зовите соперников`, 'ok');
+    }
   };
 
   const join = async (battle: BattleView) => {
     if (!user) return setAuthOpen(true);
-    const ok = await act(battle.id, `/api/battles/${battle.id}/join`);
-    if (ok) toast('Ставка принята', 'ok');
+    const joined = await act(battle.id, `/api/battles/${battle.id}/join`, battle.visibility === 'private' ? { password: joinPassword } : undefined);
+    if (joined) toast('Ставка принята', 'ok');
   };
 
   const leave = async (battle: BattleView) => {
-    const ok = await act(battle.id, `/api/battles/${battle.id}/leave`);
-    if (ok) toast('Ставка возвращена на баланс', 'ok');
+    const left = await act(battle.id, `/api/battles/${battle.id}/leave`);
+    if (left) toast('Ставка возвращена на баланс', 'ok');
+  };
+
+  const joinByCode = async () => {
+    if (!user) return setAuthOpen(true);
+    if (!joinCode.trim()) return toast('Введите код лобби', 'error');
+    const joined = await act('joinCode', '/api/battles/join', { code: joinCode.trim().toUpperCase(), password: joinPassword });
+    if (joined) {
+      setJoinCode('');
+      setJoinPassword('');
+      setInviteCode(null);
+      toast('Вы в лобби — ждём остальных', 'ok');
+    }
+  };
+
+  const copyInvite = async () => {
+    if (!inviteCode) return;
+    const link = `${window.location.origin}/battles?code=${inviteCode}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast(`Код лобби: ${inviteCode}`, 'ok');
+    }
   };
 
   const openBattles = payload?.open ?? [];
@@ -269,6 +314,37 @@ export function Battles() {
           </div>
         </div>
 
+        <div className="battleField">
+          <span>Доступ</span>
+          <div className="battleSeatsPicker" role="group" aria-label="Кто может войти">
+            <button
+              className={`battleSeatBtn${mode === 'public' ? ' battleSeatBtnOn' : ''}`}
+              onClick={() => setMode('public')}
+              aria-pressed={mode === 'public'}
+            >
+              Все
+            </button>
+            <button
+              className={`battleSeatBtn${mode === 'private' ? ' battleSeatBtnOn' : ''}`}
+              onClick={() => setMode('private')}
+              aria-pressed={mode === 'private'}
+            >
+              По коду
+            </button>
+          </div>
+          {mode === 'private' && (
+            <input
+              className="battlePasswordInput"
+              type="password"
+              autoComplete="off"
+              maxLength={32}
+              placeholder="пароль, необязательно"
+              value={lobbyPassword}
+              onChange={(event) => setLobbyPassword(event.target.value)}
+            />
+          )}
+        </div>
+
         <div className="battleField battleCostField">
           <span>Ставка</span>
           <b className="battleCost">
@@ -279,6 +355,48 @@ export function Battles() {
 
         <button className="btn btnGreen battleCreateBtn" onClick={create} disabled={!chosen || busy !== null}>
           {user ? (busy === 'create' ? 'Создаём…' : 'Создать лобби') : (<><LogIn size={15} /> Войти</>)}
+        </button>
+      </section>
+
+      {inviteCode && (
+        <section className="battleInvite" aria-label="Код приватного лобби">
+          <div>
+            <span>Код вашего лобби</span>
+            <b>{inviteCode}</b>
+          </div>
+          <button className="btn btnSm" onClick={copyInvite}>
+            {copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}
+          </button>
+          <button className="iconBtn" onClick={() => setInviteCode(null)} aria-label="Скрыть код">
+            <X size={16} />
+          </button>
+        </section>
+      )}
+
+      <section className="battleJoinCode" aria-label="Войти по коду">
+        <label className="battleField">
+          <span>Код лобби</span>
+          <input
+            value={joinCode}
+            onChange={(event) => setJoinCode(event.target.value.toUpperCase())}
+            placeholder="ABC123"
+            maxLength={12}
+            autoComplete="off"
+          />
+        </label>
+        <label className="battleField">
+          <span>Пароль</span>
+          <input
+            type="password"
+            value={joinPassword}
+            onChange={(event) => setJoinPassword(event.target.value)}
+            placeholder="если задан"
+            maxLength={32}
+            autoComplete="off"
+          />
+        </label>
+        <button className="btn" onClick={joinByCode} disabled={busy !== null}>
+          {busy === 'joinCode' ? 'Входим…' : 'Войти по коду'}
         </button>
       </section>
 
@@ -303,9 +421,13 @@ export function Battles() {
                   <header>
                     <img src={battle.caseImage} alt="" loading="lazy" />
                     <div>
-                      <b>{battle.caseName}</b>
+                      <b>
+                        {battle.caseName}
+                        {battle.visibility === 'private' && <span className="battlePrivateChip">по коду</span>}
+                      </b>
                       <span>
                         {money(battle.price)} ₽ · {battle.seats} игрока
+                        {battle.code ? ` · ${battle.code}` : ''}
                       </span>
                     </div>
                   </header>

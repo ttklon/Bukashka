@@ -1,4 +1,4 @@
-import Fastify from 'fastify';
+import Fastify, { type FastifyReply } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyCookie from '@fastify/cookie';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -1643,7 +1643,38 @@ app.post('/api/withdrawals/:id/cancel', async (req, reply) => {
 
 const BATTLE_SEATS = [2, 3, 4] as const;
 const BATTLE_OPEN_LIMIT = 3;
+const BATTLE_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const battleRate = new Map<string, number[]>();
+
+function newBattleCode(): string {
+  let code = '';
+  for (let index = 0; index < 6; index += 1) {
+    code += BATTLE_CODE_ALPHABET[Math.floor(Math.random() * BATTLE_CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+function uniqueBattleCode(): string {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const code = newBattleCode();
+    const taken = allBattles().some((battle) => battle.status === 'waiting' && battle.code === code);
+    if (!taken) return code;
+  }
+  return randomUUID().slice(0, 6).toUpperCase();
+}
+
+function battlePasswordHash(battleId: string, password: string): string {
+  return hash256(`${battleId}:${password}`);
+}
+
+function isBattleMember(battle: Battle, userId?: string): boolean {
+  return Boolean(userId && battle.players.some((player) => player.userId === userId));
+}
+
+/** Приватное лобби показываем только участникам: в общих списках его нет. */
+function battleVisible(battle: Battle, viewerId?: string): boolean {
+  return battle.visibility !== 'private' || isBattleMember(battle, viewerId);
+}
 
 function battleLimited(userId: string, limit = 6, windowMs = 10_000): boolean {
   const now = Date.now();
@@ -1672,7 +1703,10 @@ function publicBattle(battle: Battle, viewerId?: string) {
     totalValue: battle.totalValue,
     seedHash: battle.seedHash,
     seed: finished ? battle.seed ?? null : null,
-    mine: viewerId ? battle.players.some((player) => player.userId === viewerId) : false,
+    visibility: battle.visibility ?? 'public',
+    // Код приглашения — секрет лобби, отдаём только участникам.
+    code: isBattleMember(battle, viewerId) ? battle.code ?? null : null,
+    mine: isBattleMember(battle, viewerId),
     players: battle.players.map((player) => ({
       userId: player.userId,
       name: player.name,
@@ -1790,8 +1824,12 @@ app.get('/api/battles', async (req) => {
   const viewer = userBySession(req.cookies?.bubs_sid);
   const { status } = req.query as { status?: string };
   const all = allBattles().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const open = all.filter((battle) => battle.status === 'waiting').slice(0, 30);
-  const recent = all.filter((battle) => battle.status === 'finished').slice(0, 24);
+  const open = all
+    .filter((battle) => battle.status === 'waiting' && battleVisible(battle, viewer?.id))
+    .slice(0, 30);
+  const recent = all
+    .filter((battle) => battle.status === 'finished' && battleVisible(battle, viewer?.id))
+    .slice(0, 24);
   return {
     open: open.map((battle) => publicBattle(battle, viewer?.id)),
     recent: recent.map((battle) => publicBattle(battle, viewer?.id)),
@@ -1820,12 +1858,20 @@ app.post('/api/battles', async (req, reply) => {
   if (battleLimited(user.id)) {
     return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
   }
-  const body = (req.body ?? {}) as { caseId?: string; seats?: number };
+  const body = (req.body ?? {}) as { caseId?: string; seats?: number; visibility?: string; password?: string };
   const record = rawCase(String(body.caseId ?? ''));
   if (!record) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
   const seats = Math.round(Number(body.seats));
   if (!BATTLE_SEATS.includes(seats as 2 | 3 | 4)) {
     return reply.status(400).send({ error: 'Мест может быть 2, 3 или 4', code: 'bad_seats' });
+  }
+  const visibility = body.visibility === 'private' ? 'private' : 'public';
+  const password = String(body.password ?? '').slice(0, 32);
+  if (password && visibility !== 'private') {
+    return reply.status(400).send({ error: 'Пароль имеет смысл только для приватного лобби', code: 'password_without_private' });
+  }
+  if (password.length > 0 && password.length < 4) {
+    return reply.status(400).send({ error: 'Пароль — от 4 символов', code: 'weak_password' });
   }
   const openOwn = allBattles().filter(
     (battle) => battle.status === 'waiting' && battle.players[0]?.userId === user.id,
@@ -1853,21 +1899,22 @@ app.post('/api/battles', async (req, reply) => {
     players: [{ userId: user.id, name: user.name, avatar: user.avatar, value: 0 }],
     createdAt: new Date().toISOString(),
     totalValue: 0,
+    visibility,
     seed: newServerSeed(),
     seedHash: '',
   };
+  if (visibility === 'private') {
+    battle.code = uniqueBattleCode();
+    if (password) battle.passwordHash = battlePasswordHash(battle.id, password);
+  }
   battle.seedHash = hash256(battle.seed!);
   createBattle(battle);
   broadcast({ type: 'battle', battle: publicBattle(battle) });
   return { battle: publicBattle(battle, user.id), balance: user.balance };
 });
 
-app.post('/api/battles/:id/join', async (req, reply) => {
-  const user = requireUser(req, reply);
-  if (!user) return;
-  const { id } = req.params as { id: string };
-  const battle = battleById(id);
-  if (!battle) return reply.status(404).send({ error: 'Баттл не найден', code: 'not_found' });
+/** Общая часть входа в лобби: и по id из списка, и по коду приглашения. */
+function joinBattle(user: User, battle: Battle, reply: FastifyReply) {
   if (battle.status !== 'waiting') {
     return reply.status(409).send({ error: 'Баттл уже начался', code: 'battle_closed' });
   }
@@ -1895,6 +1942,39 @@ app.post('/api/battles/:id/join', async (req, reply) => {
   if (battle.players.length >= battle.seats) settleBattle(battle);
 
   return { battle: publicBattle(battle, user.id), balance: user.balance };
+}
+
+app.post('/api/battles/:id/join', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = req.params as { id: string };
+  const battle = battleById(id);
+  if (!battle) return reply.status(404).send({ error: 'Баттл не найден', code: 'not_found' });
+  const password = String((req.body as { password?: string } | null)?.password ?? '').slice(0, 32);
+  if (battle.passwordHash && battlePasswordHash(battle.id, password) !== battle.passwordHash) {
+    return reply.status(403).send({ error: 'Неверный пароль лобби', code: 'bad_password' });
+  }
+  return joinBattle(user, battle, reply);
+});
+
+/** Вход по коду приглашения: `{ code, password? }`. */
+app.post('/api/battles/join', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const body = (req.body ?? {}) as { code?: string; password?: string };
+  const code = String(body.code ?? '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{4,12}$/.test(code)) {
+    return reply.status(400).send({ error: 'Код лобби — 6 символов из письма/ссылки', code: 'bad_code' });
+  }
+  const battle = allBattles().find((entry) => entry.code === code && entry.status === 'waiting');
+  if (!battle) {
+    return reply.status(404).send({ error: 'Лобби с таким кодом не найдено или уже началось', code: 'code_not_found' });
+  }
+  const password = String(body.password ?? '').slice(0, 32);
+  if (battle.passwordHash && battlePasswordHash(battle.id, password) !== battle.passwordHash) {
+    return reply.status(403).send({ error: 'Неверный пароль лобби', code: 'bad_password' });
+  }
+  return joinBattle(user, battle, reply);
 });
 
 app.post('/api/battles/:id/leave', async (req, reply) => {
@@ -2828,6 +2908,9 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_contracts_total', 'Раскладки', 'counter', [['', counters.contracts]]);
   metric('bubs_battles_total', 'Проведённые баттлы', 'counter', [['', counters.battles]]);
   metric('bubs_battles_open', 'Открытые лобби баттлов', 'gauge', [['', allBattles().filter((battle) => battle.status === 'waiting').length]]);
+  metric('bubs_battles_private_open', 'Открытые приватные лобби', 'gauge', [
+    ['', allBattles().filter((battle) => battle.status === 'waiting' && battle.visibility === 'private').length],
+  ]);
   metric('bubs_kyc_pending', 'Заявки на проверку личности', 'gauge', [
     ['', users.filter((user) => user.kyc.status === 'pending').length],
   ]);
