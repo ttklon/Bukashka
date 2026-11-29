@@ -322,6 +322,11 @@ function OpeningOverlay({
               </div>
             </div>
           )
+        ) : count > 1 ? (
+          <div className="batchLoading" aria-live="polite">
+            <span className="batchSpinner" aria-hidden="true" />
+            Открываем {count} кейса — считаем дропы…
+          </div>
         ) : (
           <div className="reel" aria-hidden="true">
             <div className="reelTrack">

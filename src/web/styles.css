@@ -5763,3 +5763,34 @@ button.adminRow.active {
   font-size: 0.64rem;
   color: var(--muted);
 }
+
+.batchLoading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 180px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.batchSpinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--line);
+  border-top-color: var(--mint);
+  border-radius: 50%;
+  animation: bubsSpin 720ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .batchSpinner {
+    animation-duration: 2.4s;
+  }
+}
+
+@keyframes bubsSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
