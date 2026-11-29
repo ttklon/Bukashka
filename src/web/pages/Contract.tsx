@@ -118,9 +118,6 @@ export function Contract() {
                   <span>нужен предмет</span>
                 </span>
               ))}
-            {Array.from({ length: Math.max(0, MAX_ITEMS - Math.max(stake.length, MIN_ITEMS)) }).map((_, index) => (
-              <span className="contractSlot contractSlotGhost" key={`ghost-${index}`} aria-hidden="true" />
-            ))}
           </div>
 
           <div className="contractPickerHead">
