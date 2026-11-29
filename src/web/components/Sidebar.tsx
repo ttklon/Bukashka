@@ -56,7 +56,10 @@ export function Sidebar() {
             <div className="railItem" key={drop.id} title={`${drop.userName}: ${drop.item.name}`}>
               <img src={drop.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
               <div className="railItemMeta">
-                <span className="railItemName">{shortName(drop.item.name)}</span>
+                <span className="railItemName">
+                  {shortName(drop.item.name)}
+                  {drop.demo && <i className="demoTag">демо</i>}
+                </span>
                 <span className="railItemPrice">
                   <DropGlyph size={10} />
                   {money(drop.item.price)}

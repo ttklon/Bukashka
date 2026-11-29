@@ -4936,3 +4936,317 @@ button.adminRow.active {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ─────────────────────────── вывод предметов ─────────────────────────── */
+
+.tradeRules {
+  margin-block-start: 0.55rem;
+  font-size: 0.66rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.invWithdrawBtn {
+  justify-content: center;
+  width: 100%;
+  margin-block-start: 0.4rem;
+  font-size: 0.68rem;
+  color: var(--ink-dim);
+}
+
+.invWithdrawBtn:hover {
+  color: var(--ink);
+  border-color: rgb(255 61 110 / 0.4);
+}
+
+.withdrawalSection {
+  margin-block-start: 0.9rem;
+}
+
+.historyHint {
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.withdrawList {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.withdrawRow {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.withdrawRow.status-cancelled,
+.withdrawRow.status-failed {
+  opacity: 0.72;
+}
+
+.withdrawRow img {
+  height: 38px;
+  max-width: 46px;
+  object-fit: contain;
+}
+
+.withdrawBody {
+  display: grid;
+  gap: 0.05rem;
+  min-width: 0;
+}
+
+.withdrawBody b {
+  overflow: hidden;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.withdrawBody span {
+  font-size: 0.64rem;
+  color: var(--muted);
+}
+
+.statusChip {
+  padding: 0.12rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.statusChip.status-pending {
+  border-color: rgb(242 193 78 / 0.4);
+  background: rgb(242 193 78 / 0.1);
+  color: var(--gold);
+}
+
+.statusChip.status-sent {
+  border-color: rgb(124 199 255 / 0.4);
+  background: rgb(124 199 255 / 0.1);
+  color: #7cc7ff;
+}
+
+.statusChip.status-done {
+  border-color: rgb(134 223 90 / 0.45);
+  background: rgb(134 223 90 / 0.12);
+  color: var(--mint);
+}
+
+.statusChip.status-failed {
+  border-color: rgb(255 107 93 / 0.4);
+  background: rgb(255 107 93 / 0.1);
+  color: var(--danger);
+}
+
+.withdrawSpacer {
+  width: 1px;
+}
+
+.historyDot.kind-withdraw {
+  background: #7cc7ff;
+}
+
+.withdrawModal {
+  max-width: 460px;
+}
+
+.withdrawPreview {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin-block: 0.55rem;
+  padding: 0.6rem;
+  border: 1px solid color-mix(in oklab, var(--tier) 38%, var(--line));
+  border-radius: var(--r-sm);
+  background:
+    radial-gradient(120% 100% at 8% 20%, color-mix(in oklab, var(--tier) 18%, transparent), transparent 62%),
+    #14161b;
+}
+
+.withdrawPreview img {
+  height: 62px;
+  max-width: 96px;
+  object-fit: contain;
+}
+
+.withdrawPreview b {
+  display: block;
+  margin-block: 0.08rem;
+  font-size: 0.86rem;
+  line-height: 1.25;
+}
+
+.checkList {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0 0 0.7rem;
+  padding: 0;
+  list-style: none;
+}
+
+.checkList li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.checkList li.ok svg {
+  color: var(--mint);
+}
+
+.checkList li.bad svg {
+  color: var(--danger);
+}
+
+.withdrawTradeForm {
+  display: grid;
+  gap: 0.45rem;
+}
+
+@media (max-width: 720px) {
+  .withdrawRow {
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    grid-template-areas:
+      'art body chip'
+      'art action action';
+  }
+
+  .withdrawRow img {
+    grid-area: art;
+  }
+
+  .withdrawBody {
+    grid-area: body;
+  }
+
+  .statusChip {
+    grid-area: chip;
+  }
+
+  .withdrawRow .btn,
+  .withdrawSpacer {
+    grid-area: action;
+    justify-self: start;
+  }
+}
+
+.adminNoteField {
+  max-width: 420px;
+  margin-block: 0.3rem 0.6rem;
+}
+
+.adminWithdrawActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  justify-content: flex-end;
+}
+
+.adminWithdrawList .withdrawRow {
+  grid-template-columns: 46px minmax(0, 1fr) auto minmax(0, auto);
+}
+
+@media (max-width: 720px) {
+  .adminWithdrawList .withdrawRow {
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+  }
+
+  .adminWithdrawActions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+
+/* ─────────────────────────── окна: мелочи ─────────────────────────── */
+
+.ageGate {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 0.5rem;
+  align-items: start;
+  margin-block-start: 0.75rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: #111319;
+  cursor: pointer;
+}
+
+.ageGate input {
+  width: 16px;
+  height: 16px;
+  margin-block-start: 0.1rem;
+  accent-color: var(--pink);
+}
+
+.ageGate span {
+  font-size: 0.7rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.ageGate a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.settingsVolume {
+  grid-template-columns: minmax(0, 1fr) 120px 32px;
+}
+
+.settingsVolume input[type='range'] {
+  width: 100%;
+  accent-color: var(--pink);
+}
+
+.settingsVolume b {
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--ink-dim);
+}
+
+.demoTag {
+  margin-inline-start: 0.28rem;
+  padding: 0 0.24rem;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.06);
+  font-size: 0.5rem;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  vertical-align: middle;
+}
+
+.avatarDotImage {
+  background: #14161b;
+  padding: 0;
+  overflow: hidden;
+}
+
+.avatarDotImage img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}

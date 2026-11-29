@@ -7,6 +7,7 @@ import { useFeed } from './lib/feed.ts';
 import { useApp } from './state.tsx';
 import { Coins, DropGlyph } from './components/Coins.tsx';
 import { useCountUp } from './lib/useCountUp.ts';
+import { getVolume, setVolume } from './lib/sound.ts';
 import { Sidebar } from './components/Sidebar.tsx';
 import { Home } from './pages/Home.tsx';
 import { CasePage } from './pages/CasePage.tsx';
@@ -82,8 +83,12 @@ function Header() {
                 Пополнить
               </button>
               <Link to="/inventory" className="iconBtn" aria-label={`Профиль ${user.name}`} title={user.name}>
-                <span className="avatarDot" aria-hidden="true">
-                  {initials(user.name) || 'B'}
+                <span className={`avatarDot${user.avatar ? ' avatarDotImage' : ''}`} aria-hidden="true">
+                  {user.avatar ? (
+                    <img src={user.avatar} alt="" referrerPolicy="no-referrer" />
+                  ) : (
+                    initials(user.name) || 'B'
+                  )}
                 </span>
               </Link>
             </>
@@ -115,6 +120,7 @@ function FeedStrip() {
           <div className="feedStripItem" key={drop.id} style={{ ['--tier' as string]: RARITY_TINT[drop.item.rarity] }}>
             <img src={drop.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
             <span>{shortName(drop.item.name)}</span>
+            {drop.demo && <i className="demoTag">демо</i>}
             <b>
               <DropGlyph size={10} />
               {money(drop.item.price)}
@@ -237,6 +243,7 @@ function Overlay({ onClose, children }: { onClose: () => void; children: ReactNo
 
 function AuthModal() {
   const { authOpen, setAuthOpen, demoLogin } = useApp();
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   if (!authOpen) return null;
   return (
     <Overlay onClose={() => setAuthOpen(false)}>
@@ -251,7 +258,11 @@ function AuthModal() {
           </button>
         </div>
 
-        <button className="btn btnPrimary btnBlock" onClick={() => (window.location.href = '/auth/steam')}>
+        <button
+          className="btn btnPrimary btnBlock"
+          onClick={() => (window.location.href = '/auth/steam')}
+          disabled={!ageConfirmed}
+        >
           <SteamGlyph />
           Войти через Steam
         </button>
@@ -262,9 +273,21 @@ function AuthModal() {
 
         <div className="divider">или</div>
 
-        <button className="btn btnBlock" onClick={() => void demoLogin()}>
+        <button className="btn btnBlock" onClick={() => void demoLogin()} disabled={!ageConfirmed}>
           Продолжить в демо-режиме
         </button>
+
+        <label className="ageGate">
+          <input
+            type="checkbox"
+            checked={ageConfirmed}
+            onChange={(event) => setAgeConfirmed(event.target.checked)}
+          />
+          <span>
+            Мне 18+, я принимаю <Link to="/legal" onClick={() => setAuthOpen(false)}>правила</Link> и понимаю, что
+            капли — внутренняя валюта без обратного обмена на деньги.
+          </span>
+        </label>
         <p className="modalNote">
           Демо-профиль получает 5 000 капель. Реальных платежей и выводов в демо нет — проверяем механику.
         </p>
@@ -384,6 +407,7 @@ function DepositModal() {
 
 function SettingsModal() {
   const { settingsOpen, setSettingsOpen, muted, toggleMuted, reduceMotion, toggleReduceMotion } = useApp();
+  const [volume, setVolumeState] = useState(() => Math.round(getVolume() * 100));
   if (!settingsOpen) return null;
   return (
     <Overlay onClose={() => setSettingsOpen(false)}>
@@ -403,6 +427,23 @@ function SettingsModal() {
           <button className="switch" aria-pressed={!muted} onClick={toggleMuted}>
             <span />
           </button>
+        </div>
+        <div className="settingsRow settingsVolume">
+          <span>Громкость</span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={volume}
+            aria-label="Громкость звука"
+            onChange={(event) => {
+              const next = Number(event.target.value);
+              setVolumeState(next);
+              setVolume(next / 100);
+            }}
+          />
+          <b>{volume}%</b>
         </div>
         <div className="settingsRow">
           <span>Меньше движения</span>
@@ -467,7 +508,17 @@ function Routes() {
 }
 
 export function App() {
-  const { user } = useApp();
+  const { user, toast } = useApp();
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const auth = params.get('auth');
+    if (!auth) return;
+    if (auth === 'failed') toast('Steam не подтвердил вход. Попробуйте ещё раз или войдите в демо.', 'error');
+    if (auth === 'unreachable') toast('Steam не ответил. Это на их стороне — повторите через минуту.', 'error');
+    params.delete('auth');
+    const query = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+  }, [toast]);
   return (
     <div className="appShell">
       <Sidebar />

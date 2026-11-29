@@ -69,9 +69,22 @@ export interface InventoryItem {
   obtainedAt: string;
 }
 
+export type WithdrawalStatus = 'pending' | 'sent' | 'done' | 'cancelled' | 'failed';
+
+export interface WithdrawalRequest {
+  id: string;
+  item: InventoryItem;
+  status: WithdrawalStatus;
+  createdAt: string;
+  updatedAt: string;
+  tradeUrl: string;
+  note?: string;
+  offerId?: string;
+}
+
 export interface HistoryEntry {
   id: string;
-  kind: 'open' | 'upgrade' | 'sale' | 'bonus';
+  kind: 'open' | 'upgrade' | 'sale' | 'bonus' | 'withdraw';
   title: string;
   item?: Item;
   value: number;
@@ -95,6 +108,8 @@ export interface User {
   dailyClaimedAt: string | null;
   promos: string[];
   blocked: boolean;
+  withdrawals: WithdrawalRequest[];
+  depositedTotal: number;
 }
 
 export interface AuditEntry {

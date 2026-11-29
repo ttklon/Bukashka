@@ -32,6 +32,17 @@ live-лента дропов и проверяемая честность. Эт�
 - Демо-пополнение, идемпотентные открытие и апгрейд, rate-limit, CSP, безопасные cookies.
 - Цена предмета = снимок рынка × коэффициент износа; без `data/prices.json` работает оценка по редкости.
 
+## Установка на VPS
+
+Пошагово — [`docs/DEPLOY.md`](docs/DEPLOY.md): DNS, Docker Compose с Caddy и HTTPS, альтернатива systemd, бэкапы,
+Steam-вход, админка и чек-лист приёмки. Всё, что нужно, лежит в `deploy/`.
+
+```bash
+cd /opt && git clone <repo> bubs-drop && cd bubs-drop
+cp deploy/.env.example deploy/.env && nano deploy/.env     # домен, ADMIN_TOKEN
+docker compose -f deploy/docker-compose.yml up -d --build
+```
+
 ## Быстрый старт
 
 ```bash
@@ -40,15 +51,18 @@ npm run build          # web → dist
 npm start              # http://localhost:3000
 npm run ingest         # http://localhost:4000 — приёмка видео референса
 npm run typecheck
+npm run verify         # typecheck + production build
 ```
 
 Переменные окружения: `PORT`, `HOST`, `STATE_PATH`, `STEAM_REALM`, `AUTH_DEMO=off`, `DEMO_TOPUP=off`, `LOG_LEVEL`,
-`INGEST_PORT`, `ADMIN_TOKEN`, `ADMIN_NAME`.
+`INGEST_PORT`, `ADMIN_TOKEN`, `ADMIN_NAME`, `UPGRADE_EDGE`, `WITHDRAW_MIN`, `WITHDRAW_MAX_ACTIVE`,
+`WITHDRAW_HOLD_HOURS`, `WITHDRAW_MIN_DEPOSIT`, `FEED_BOTS`, `STEAM_API_KEY`.
 
 Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/bonus` · `/inventory` · `/deposit` · `/fair` · `/how` · `/legal` · `/admin`.
 
 API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/api/items`, `/api/items/nearest`,
 `/api/bonus`, `/api/bonus/daily`, `/api/bonus/promo`, `/api/me`, `/api/me/trade-url`, `/api/fair`,
+`/api/withdrawals`, `/api/withdrawals/:id/cancel`, `/api/inventory/:uid/withdraw`,
 `/api/admin/overview`, `/api/admin/users`, `/api/admin/users/:id/{adjust,block}`, `/api/admin/audit`,
 `/api/inventory/:uid/sell`, `/api/feed`, `/api/feed/stream` (SSE), `/api/stats`.
 
@@ -71,6 +85,7 @@ docs/            архитектура, план работ, чек-лист а
 - [`docs/REFERENCE.md`](docs/REFERENCE.md) — разбор присланного видео: экраны, навигация, что переносим.
 - [`docs/DESIGN.md`](docs/DESIGN.md) — токены, правила, анимации, откуда брать референсы.
 - [`docs/VIDEO-INGEST.md`](docs/VIDEO-INGEST.md) — как загрузить видео референса и что я с ним делаю.
+- [`docs/DEPLOY.md`](docs/DEPLOY.md) — установка на VPS: Compose, systemd, HTTPS, бэкапы, диагностика.
 
 ## Демо и ограничения
 

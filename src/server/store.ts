@@ -16,9 +16,10 @@ interface Persisted {
   sessions: Record<string, string>;
   feed: DropEvent[];
   audit: AuditEntry[];
+  seeds: Record<string, string>;
 }
 
-const emptyState: Persisted = { users: [], sessions: {}, feed: [], audit: [] };
+const emptyState: Persisted = { users: [], sessions: {}, feed: [], audit: [], seeds: {} };
 
 /** Состояние из старой версии могло не знать про поля профиля — добиваем дефолтами. */
 function normalizeUser(raw: User): User {
@@ -37,6 +38,8 @@ function normalizeUser(raw: User): User {
     dailyClaimedAt: raw.dailyClaimedAt ?? null,
     promos: raw.promos ?? [],
     blocked: raw.blocked ?? false,
+    withdrawals: raw.withdrawals ?? [],
+    depositedTotal: raw.depositedTotal ?? 0,
   };
 }
 
@@ -49,6 +52,7 @@ function load(): Persisted {
       sessions: parsed.sessions ?? {},
       feed: parsed.feed ?? [],
       audit: parsed.audit ?? [],
+      seeds: parsed.seeds ?? {},
     };
   } catch {
     return structuredClone(emptyState);
@@ -60,6 +64,8 @@ const users = new Map(state.users.map((u) => [u.id, u]));
 const sessions = new Map(Object.entries(state.sessions));
 const feed: DropEvent[] = state.feed.slice(0, 40);
 const audit: AuditEntry[] = state.audit.slice(0, 300);
+/** Серверные сиды переживают перезапуск: хеш, опубликованный до ролла, остаётся верным. */
+const secrets = new Map<string, string>(Object.entries(state.seeds));
 
 let flushTimer: NodeJS.Timeout | null = null;
 
@@ -76,6 +82,7 @@ function flush() {
           sessions: Object.fromEntries(sessions),
           feed: feed.slice(0, 40),
           audit: audit.slice(0, 300),
+          seeds: Object.fromEntries(secrets),
         }),
       );
     } catch (error) {
@@ -103,15 +110,14 @@ export function createUser(input: { name?: string; steamId?: string; balance?: n
     dailyClaimedAt: null,
     promos: [],
     blocked: false,
+    withdrawals: [],
+    depositedTotal: 0,
   };
   users.set(id, user);
   secrets.set(id, serverSeed);
   flush();
   return user;
 }
-
-/** serverSeed живёт только в памяти: в БД попадёт после ротации, как в честных рулетках. */
-const secrets = new Map<string, string>();
 
 export function secretOf(userId: string): string {
   let secret = secrets.get(userId);
@@ -156,6 +162,13 @@ export function addHistory(user: User, entry: HistoryEntry) {
   if (!user.history) user.history = [];
   user.history.unshift(entry);
   if (user.history.length > 60) user.history.length = 60;
+}
+
+export function userBySteamId(steamId: string): User | null {
+  for (const user of users.values()) {
+    if (user.steamId === steamId) return user;
+  }
+  return null;
 }
 
 export function userById(id: string): User | null {

@@ -157,12 +157,23 @@ export function Upgrade() {
   const [phase, setPhase] = useState<'idle' | 'rolling'>('idle');
   const [displayChance, setDisplayChance] = useState(0);
   const [result, setResult] = useState<UpgradeResult | null>(null);
+  const [edge, setEdge] = useState(0.05);
   const frameRef = useRef(0);
+
+  useEffect(() => {
+    void api
+      .get<{ upgrade?: { edge: number } }>('/api/stats')
+      .then((data) => {
+        if (typeof data.upgrade?.edge === 'number') setEdge(data.upgrade.edge);
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
 
   const stakeValue = useMemo(() => stake.reduce((sum, entry) => sum + entry.item.price, 0), [stake]);
-  const rawChance = target && stakeValue > 0 ? stakeValue / target.price : 0;
+  const fairChance = target && stakeValue > 0 ? stakeValue / target.price : 0;
+  const rawChance = fairChance * (1 - edge);
   const chance = rawChance > 0 ? Math.min(MAX_CHANCE, Math.max(MIN_CHANCE, rawChance)) : 0;
   const targetTooPricey = rawChance > 0 && rawChance < MIN_CHANCE;
 
@@ -272,8 +283,8 @@ export function Upgrade() {
           <span className="eyebrow">Апгрейд</span>
           <h1>Обмен с шансом</h1>
           <p>
-            Соберите до четырёх предметов и выберите цель. Шанс = стоимость набора ÷ цена цели, потолок — 90%.
-            Ролл считает сервер по вашему сиду.
+            Соберите до четырёх предметов и выберите цель. Шанс = стоимость набора ÷ цена цели за вычетом маржи{' '}
+            {Math.round(edge * 100)}%, потолок — {Math.round(MAX_CHANCE * 100)}%. Ролл считает сервер по вашему сиду.
           </p>
         </div>
         <Link className="btn btnSm" to="/fair">
@@ -430,8 +441,11 @@ export function Upgrade() {
             <h2>Как считается</h2>
           </div>
           <ol className="upgradeSteps">
-            <li>Берём стоимость ваших предметов по рынку и делим на цену цели.</li>
-            <li>Шанс ограничен 90%: цель дороже набора — шанс ниже.</li>
+            <li>
+              Честный шанс — стоимость набора ÷ цена цели. Из него вычитается маржа площадки{' '}
+              <b>{Math.round(edge * 100)}%</b>, она показана в кольце до запуска.
+            </li>
+            <li>Шанс ограничен 90%: цель дороже набора — шанс ниже. Маржа уходит на рынок, ботов и обработку.</li>
             <li>Сервер бросает HMAC-SHA256 от сида, nonce и id цели — анимация только показывает результат.</li>
             <li>Прошло — предмет в инвентаре. Нет — предметы уходят, как в кейсе.</li>
           </ol>

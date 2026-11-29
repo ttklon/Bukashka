@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Ban, CheckCircle2, KeyRound, LogOut, Search, ShieldAlert, Wallet } from 'lucide-react';
-import type { AuditEntry } from '../../shared/types.ts';
+import type { AuditEntry, WithdrawalRequest } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
@@ -19,8 +19,12 @@ interface AdminUser {
   stats: { opened: number; spent: number; won: number; best: number; upgrades: number };
   promos: string[];
   nonce: number;
+  depositedTotal: number;
+  withdrawals: number;
   risk: number;
 }
+
+type AdminWithdrawal = WithdrawalRequest & { userId: string; userName: string; userBlocked: boolean };
 
 interface Overview {
   totals: {
@@ -32,6 +36,7 @@ interface Overview {
     opened: number;
     upgrades: number;
     spent: number;
+    pendingWithdrawals: number;
   };
   users: AdminUser[];
   audit: AuditEntry[];
@@ -54,6 +59,9 @@ export function Admin() {
   const [delta, setDelta] = useState('500');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [withdrawals, setWithdrawals] = useState<AdminWithdrawal[]>([]);
+  const [adminNote, setAdminNote] = useState('');
+  const [wdBusy, setWdBusy] = useState<string | null>(null);
 
   const fail = useCallback(
     (error: unknown) => {
@@ -72,14 +80,16 @@ export function Admin() {
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list] = await Promise.all([
+        const [head, list, queue] = await Promise.all([
           api.get<Overview>('/api/admin/overview', { 'x-admin-token': key }),
           api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, {
             'x-admin-token': key,
           }),
+          api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', { 'x-admin-token': key }),
         ]);
         setOverview(head);
         setUsers(list.users);
+        setWithdrawals(queue.requests);
         setSelected((current) => {
           if (!current) return current;
           const fresh = list.users.find((user) => user.id === current.id);
@@ -126,6 +136,23 @@ export function Admin() {
       fail(error);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const setWithdrawStatus = async (id: string, status: WithdrawalRequest['status']) => {
+    if (!token) return;
+    setWdBusy(id);
+    try {
+      await api.post(`/api/admin/withdrawals/${id}/status`, { status, note: adminNote || undefined }, {
+        'x-admin-token': token,
+      });
+      toast(status === 'done' ? 'Вывод закрыт как выданный' : status === 'sent' ? 'Оффер помечен отправленным' : 'Заявка отклонена', 'ok');
+      setAdminNote('');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setWdBusy(null);
     }
   };
 
@@ -379,6 +406,74 @@ export function Admin() {
               )}
             </aside>
           </div>
+
+          <section className="section">
+            <div className="panel">
+              <div className="historyHead">
+                <h2>Очередь вывода</h2>
+                <span className="historyHint">
+                  активных: {withdrawals.filter((entry) => entry.status === 'pending' || entry.status === 'sent').length}
+                </span>
+              </div>
+              <label className="field adminNoteField">
+                <span>Комментарий к следующему действию (необязательно)</span>
+                <input
+                  value={adminNote}
+                  maxLength={160}
+                  onChange={(event) => setAdminNote(event.target.value)}
+                  placeholder="например: offer #123456789"
+                />
+              </label>
+              {withdrawals.length === 0 ? (
+                <p className="adminEmpty">Заявок нет. Здесь появятся запросы пользователей.</p>
+              ) : (
+                <ul className="withdrawList adminWithdrawList">
+                  {withdrawals.map((request) => (
+                    <li className="withdrawRow" key={request.id}>
+                      <img src={request.item.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                      <div className="withdrawBody">
+                        <b>{request.item.item.name}</b>
+                        <span>
+                          {request.userName} · {money(request.item.item.price)} · {when(request.createdAt)}
+                          {request.note ? ` · ${request.note}` : ''}
+                        </span>
+                      </div>
+                      <span className={`statusChip status-${request.status}`}>{request.status}</span>
+                      <span className="adminWithdrawActions">
+                        {request.status === 'pending' && (
+                          <button
+                            className="btn btnSm"
+                            onClick={() => void setWithdrawStatus(request.id, 'sent')}
+                            disabled={wdBusy === request.id}
+                          >
+                            Оффер отправлен
+                          </button>
+                        )}
+                        {request.status === 'sent' && (
+                          <button
+                            className="btn btnSm btnGreen"
+                            onClick={() => void setWithdrawStatus(request.id, 'done')}
+                            disabled={wdBusy === request.id}
+                          >
+                            Выдан
+                          </button>
+                        )}
+                        {(request.status === 'pending' || request.status === 'sent') && (
+                          <button
+                            className="btn btnSm btnDanger"
+                            onClick={() => void setWithdrawStatus(request.id, 'failed')}
+                            disabled={wdBusy === request.id}
+                          >
+                            Отклонить
+                          </button>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
 
           <section className="section">
             <div className="panel">

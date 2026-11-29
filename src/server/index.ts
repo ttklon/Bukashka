@@ -4,7 +4,16 @@ import fastifyCookie from '@fastify/cookie';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { CaseDetails, DropEvent, HistoryEntry, OpenResult, UpgradeResult, User } from '../shared/types.ts';
+import type {
+  CaseDetails,
+  DropEvent,
+  HistoryEntry,
+  OpenResult,
+  UpgradeResult,
+  User,
+  WithdrawalRequest,
+  WithdrawalStatus,
+} from '../shared/types.ts';
 import {
   caseCount,
   drawItem,
@@ -37,12 +46,17 @@ import {
   updateUser,
   userById,
   userBySession,
+  userBySteamId,
 } from './store.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const HOST = process.env.HOST ?? '0.0.0.0';
 const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
 const SESSION_COOKIE = 'bubs_sid';
+const TRADE_URL_RE = /^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/;
+const UPGRADE_EDGE = Math.min(0.3, Math.max(0, Number(process.env.UPGRADE_EDGE ?? 0.05)));
+const UPGRADE_MIN_CHANCE = 0.01;
+const UPGRADE_MAX_CHANCE = 0.9;
 const DEV = process.env.NODE_ENV !== 'production';
 
 const app = Fastify({
@@ -153,12 +167,12 @@ app.get('/auth/steam', async (req, reply) => {
       .status(501)
       .type('text/html; charset=utf-8')
       .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Steam-вход ещё не настроен</title>
-<body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0c0711;color:#f7eefb;font:16px/1.6 system-ui;padding:24px">
+<body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0b0c10;color:#f6f2e9;font:16px/1.6 system-ui;padding:24px">
 <div style="max-width:520px">
   <h1 style="font-size:22px;margin:0 0 8px">Steam-вход ещё не настроен</h1>
-  <p style="color:#9a86aa;margin:0 0 16px">Задайте на сервере <code>STEAM_REALM=https://bubsdrop.fan</code> и укажите
+  <p style="color:#8e8b83;margin:0 0 16px">Задайте на сервере <code>STEAM_REALM=https://bubsdrop.fan</code> и укажите
   <code>https://bubsdrop.fan/auth/steam/callback</code> в настройках OpenID. До этого работает демо-профиль.</p>
-  <a href="/" style="display:inline-block;background:#ff2e93;color:#21020f;text-decoration:none;font-weight:700;padding:10px 16px;border-radius:6px">Вернуться на сайт</a>
+  <a href="/" style="display:inline-block;background:#ff3d6e;color:#2a0b12;text-decoration:none;font-weight:700;padding:10px 16px;border-radius:6px">Вернуться на сайт</a>
 </div></body></html>`);
   }
   const params = new URLSearchParams({
@@ -176,7 +190,7 @@ app.get('/auth/steam/callback', async (req, reply) => {
   const query = req.query as Record<string, string>;
   const claimed = query['openid.claimed_id'] ?? '';
   const match = claimed.match(/^https:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/);
-  if (!match) return reply.status(400).send({ error: 'Steam вернул некорректный ответ', code: 'bad_openid' });
+  if (!match) return reply.redirect('/?auth=failed');
 
   const verify = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
@@ -192,14 +206,48 @@ app.get('/auth/steam/callback', async (req, reply) => {
     });
     const text = await response.text();
     if (!/is_valid\s*:\s*true/i.test(text)) {
-      return reply.status(401).send({ error: 'Steam не подтвердил вход', code: 'invalid_openid' });
+      return reply.redirect('/?auth=failed');
     }
   } catch (error) {
     app.log.error(error);
-    return reply.status(502).send({ error: 'Steam недоступен, попробуйте позже', code: 'steam_unreachable' });
+    return reply.redirect('/?auth=unreachable');
   }
 
-  const user = createUser({ steamId: match[1], name: `Steam ${match[1].slice(-4)}` });
+  const steamId = match[1];
+  let user = userBySteamId(steamId);
+  if (!user) {
+    user = createUser({ steamId, name: `Steam ${steamId.slice(-4)}`, balance: 0 });
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: 'system',
+      action: 'user_created',
+      target: `${user.name} (${steamId})`,
+      detail: 'вход через Steam OpenID',
+    });
+  }
+
+  const apiKey = process.env.STEAM_API_KEY;
+  if (apiKey) {
+    try {
+      const response = await fetch(
+        `https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key=${encodeURIComponent(apiKey)}&steamids=${steamId}`,
+        { signal: AbortSignal.timeout(4000) },
+      );
+      if (response.ok) {
+        const data = (await response.json()) as {
+          response?: { players?: { personaname?: string; avatarfull?: string }[] };
+        };
+        const player = data.response?.players?.[0];
+        if (player?.personaname) user.name = player.personaname.slice(0, 28);
+        if (player?.avatarfull) user.avatar = player.avatarfull;
+        updateUser(user);
+      }
+    } catch (error) {
+      app.log.warn({ err: error }, 'Steam profile fetch failed');
+    }
+  }
+
   const token = createSession(user.id);
   reply.setCookie(SESSION_COOKIE, token, {
     path: '/',
@@ -240,6 +288,7 @@ app.get('/api/stats', async () => ({
   uptime: Math.round(process.uptime()),
   prices: priceSource,
   currency: CURRENCY,
+  upgrade: { edge: UPGRADE_EDGE, minChance: UPGRADE_MIN_CHANCE, maxChance: UPGRADE_MAX_CHANCE },
 }));
 
 /* ─────────────────────────── витрина апгрейда ─────────────────────────── */
@@ -294,8 +343,9 @@ app.post('/api/wallet/demo-topup', async (req, reply) => {
   const { amount } = (req.body ?? {}) as { amount?: number };
   const value = Math.min(50_000, Math.max(100, Math.round(Number(amount) || 1000)));
   user.balance += value;
+  user.depositedTotal += value;
   updateUser(user);
-  return { balance: user.balance };
+  return { balance: user.balance, depositedTotal: user.depositedTotal };
 });
 
 /* ─────────────────────────── открытие кейса ─────────────────────────── */
@@ -405,19 +455,135 @@ app.post('/api/inventory/:uid/sell', async (req, reply) => {
   return { balance: user.balance, sold };
 });
 
+/* ─────────────────────────── вывод предметов ─────────────────────────── */
+
+const WITHDRAW_MIN = Number(process.env.WITHDRAW_MIN ?? 100);
+const WITHDRAW_MAX_ACTIVE = Number(process.env.WITHDRAW_MAX_ACTIVE ?? 3);
+const WITHDRAW_HOLD_HOURS = Number(process.env.WITHDRAW_HOLD_HOURS ?? 0);
+const WITHDRAW_MIN_DEPOSIT = Number(process.env.WITHDRAW_MIN_DEPOSIT ?? 0);
+
+type ActiveWithdrawal = WithdrawalRequest;
+
+function withdrawalRules() {
+  return {
+    minValue: WITHDRAW_MIN,
+    maxActive: WITHDRAW_MAX_ACTIVE,
+    holdHours: WITHDRAW_HOLD_HOURS,
+    minDeposit: WITHDRAW_MIN_DEPOSIT,
+  };
+}
+
+function activeWithdrawals(user: User): number {
+  return user.withdrawals.filter((entry) => entry.status === 'pending' || entry.status === 'sent').length;
+}
+
+function historyFor(user: User, entry: HistoryEntry) {
+  addHistory(user, entry);
+  updateUser(user);
+}
+
+function returnWithdrawalItem(user: User, request: ActiveWithdrawal) {
+  if (!user.inventory.some((entry) => entry.uid === request.item.uid)) {
+    user.inventory.unshift({ ...request.item, caseName: request.item.caseName || 'Вывод' });
+  }
+}
+
 app.post('/api/inventory/:uid/withdraw', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
-  return reply.status(501).send({
-    error: 'Вывод в Steam подключим на этапе 3: нужен трейд-бот и проверка trade-lock.',
-    code: 'not_implemented',
+  const { uid } = req.params as { uid: string };
+  const entry = user.inventory.find((item) => item.uid === uid);
+  if (!entry) return reply.status(404).send({ error: 'Предмет не найден в инвентаре', code: 'not_found' });
+
+  if (!user.tradeUrl) {
+    return reply.status(400).send({ error: 'Сначала сохраните Trade-ссылку в профиле', code: 'trade_url_required' });
+  }
+  if (entry.item.price < WITHDRAW_MIN) {
+    return reply.status(400).send({
+      error: `Минимум для вывода — ${WITHDRAW_MIN} капель. Этот предмет дешевле: продайте его на баланс.`,
+      code: 'below_minimum',
+    });
+  }
+  if (activeWithdrawals(user) >= WITHDRAW_MAX_ACTIVE) {
+    return reply.status(429).send({
+      error: `Одновременно можно держать ${WITHDRAW_MAX_ACTIVE} заявки. Дождитесь обработки текущих.`,
+      code: 'too_many_active',
+    });
+  }
+  if (user.depositedTotal < WITHDRAW_MIN_DEPOSIT) {
+    return reply.status(403).send({
+      error: `Вывод открывается после пополнения на ${WITHDRAW_MIN_DEPOSIT} капель`,
+      code: 'deposit_required',
+    });
+  }
+  if (WITHDRAW_HOLD_HOURS > 0) {
+    const age = Date.now() - new Date(entry.obtainedAt).getTime();
+    const holdMs = WITHDRAW_HOLD_HOURS * 3_600_000;
+    if (Number.isFinite(age) && age < holdMs) {
+      const left = Math.ceil((holdMs - age) / 3_600_000);
+      return reply.status(400).send({
+        error: `Предмет новый: вывод откроется через ${left} ч (защита от мгновенного оборота)`,
+        code: 'item_on_hold',
+      });
+    }
+  }
+
+  const now = new Date().toISOString();
+  const request: ActiveWithdrawal = {
+    id: randomUUID(),
+    item: entry,
+    status: 'pending',
+    createdAt: now,
+    updatedAt: now,
+    tradeUrl: user.tradeUrl,
+  };
+  user.inventory = user.inventory.filter((item) => item.uid !== uid);
+  user.withdrawals.unshift(request);
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'withdraw',
+    title: `Вывод: ${entry.item.name}`,
+    item: entry.item,
+    value: entry.item.price,
+    at: now,
+    detail: 'заявка создана',
   });
+  updateUser(user);
+  return { request, rules: withdrawalRules() };
+});
+
+app.get('/api/withdrawals', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  return { requests: user.withdrawals.slice(0, 50), rules: withdrawalRules() };
+});
+
+app.post('/api/withdrawals/:id/cancel', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = req.params as { id: string };
+  const request = user.withdrawals.find((entry) => entry.id === id);
+  if (!request) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
+  if (request.status !== 'pending') {
+    return reply.status(409).send({ error: 'Отменить можно только заявку до отправки ботом', code: 'bad_status' });
+  }
+  request.status = 'cancelled';
+  request.updatedAt = new Date().toISOString();
+  returnWithdrawalItem(user, request);
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'withdraw',
+    title: `Вывод отменён: ${request.item.item.name}`,
+    item: request.item.item,
+    value: request.item.item.price,
+    at: request.updatedAt,
+    detail: 'предмет возвращён в инвентарь',
+  });
+  updateUser(user);
+  return { request };
 });
 
 /* ─────────────────────────── апгрейд ─────────────────────────── */
-
-const UPGRADE_MIN_CHANCE = 0.01;
-const UPGRADE_MAX_CHANCE = 0.9;
 
 app.post('/api/upgrade', async (req, reply) => {
   const user = requireUser(req, reply);
@@ -445,7 +611,8 @@ app.post('/api/upgrade', async (req, reply) => {
   if (!target) return reply.status(404).send({ error: 'Целевой предмет не найден', code: 'not_found' });
 
   const stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
-  const rawChance = stakeValue / target.price;
+  const fairChance = stakeValue / target.price;
+  const rawChance = fairChance * (1 - UPGRADE_EDGE);
   const chance = Math.min(UPGRADE_MAX_CHANCE, rawChance);
   if (chance < UPGRADE_MIN_CHANCE) {
     return reply.status(400).send({ error: 'Цель слишком дорогая для этого набора', code: 'chance_too_low' });
@@ -594,7 +761,7 @@ app.post('/api/me/trade-url', async (req, reply) => {
   if (!user) return;
   const { tradeUrl } = (req.body ?? {}) as { tradeUrl?: string };
   const clean = (tradeUrl ?? '').trim();
-  if (clean && !/^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/.test(clean)) {
+  if (clean && !TRADE_URL_RE.test(clean)) {
     return reply.status(400).send({ error: 'Ссылка должна быть trade-ссылкой Steam', code: 'bad_trade_url' });
   }
   user.tradeUrl = clean;
@@ -679,6 +846,8 @@ function adminView(user: User) {
     stats: user.stats,
     promos: user.promos,
     nonce: user.nonce,
+    depositedTotal: user.depositedTotal,
+    withdrawals: user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length,
     risk: user.history.filter((entry) => entry.kind === 'upgrade').length,
   };
 }
@@ -700,6 +869,10 @@ app.get('/api/admin/overview', async (req, reply) => {
       opened: users.reduce((sum, user) => sum + user.stats.opened, 0),
       upgrades: users.reduce((sum, user) => sum + user.stats.upgrades, 0),
       spent: users.reduce((sum, user) => sum + user.stats.spent, 0),
+      pendingWithdrawals: users.reduce(
+        (sum, user) => sum + user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length,
+        0,
+      ),
     },
     users: users
       .slice()
@@ -781,6 +954,80 @@ app.post('/api/admin/users/:id/block', async (req, reply) => {
   return { user: adminView(user) };
 });
 
+app.get('/api/admin/withdrawals', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  const { status } = req.query as { status?: string };
+  const rows = allUsers()
+    .flatMap((user) =>
+      user.withdrawals.map((request) => ({
+        ...request,
+        userId: user.id,
+        userName: user.name,
+        userBlocked: user.blocked,
+      })),
+    )
+    .filter((request) => (status ? request.status === status : true))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 100);
+  return { requests: rows, rules: withdrawalRules() };
+});
+
+app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  const { id } = req.params as { id: string };
+  const { status, note, offerId } = (req.body ?? {}) as {
+    status?: WithdrawalStatus;
+    note?: string;
+    offerId?: string;
+  };
+  const allowed: Record<string, WithdrawalStatus[]> = {
+    pending: ['sent', 'failed'],
+    sent: ['done', 'failed'],
+  };
+  const owner = allUsers().find((user) => user.withdrawals.some((request) => request.id === id));
+  const request = owner?.withdrawals.find((entry) => entry.id === id);
+  if (!owner || !request) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
+  if (!status || !(allowed[request.status] ?? []).includes(status)) {
+    return reply.status(409).send({
+      error: `Из статуса ${request.status} нельзя перейти в ${status ?? '—'}`,
+      code: 'bad_transition',
+    });
+  }
+
+  request.status = status;
+  request.updatedAt = new Date().toISOString();
+  if (note) request.note = note.slice(0, 200);
+  if (offerId) request.offerId = offerId.slice(0, 64);
+
+  if (status === 'failed') returnWithdrawalItem(owner, request);
+  addHistory(owner, {
+    id: randomUUID(),
+    kind: 'withdraw',
+    title:
+      status === 'done'
+        ? `Вывод выполнен: ${request.item.item.name}`
+        : status === 'sent'
+          ? `Оффер отправлен: ${request.item.item.name}`
+          : `Вывод не удался: ${request.item.item.name}`,
+    item: request.item.item,
+    value: request.item.item.price,
+    at: request.updatedAt,
+    detail: status === 'failed' ? `предмет возвращён · ${note ?? 'без причины'}` : (note ?? undefined),
+  });
+  updateUser(owner);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: `withdraw_${status}`,
+    target: `${owner.name} (${owner.id.slice(0, 8)})`,
+    detail: `${request.item.item.name} · ${request.item.item.price}${note ? ` · ${note}` : ''}`,
+  });
+  return { request };
+});
+
 app.get('/api/admin/audit', async (req, reply) => {
   if (!adminGate(reply)) return;
   if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
@@ -844,10 +1091,13 @@ function scheduleBots() {
   }, delay).unref();
 }
 
-if (feedSnapshot(1).length === 0) {
-  for (let i = 0; i < 16; i += 1) botDrop();
+const FEED_BOTS = process.env.FEED_BOTS === 'on';
+if (FEED_BOTS) {
+  if (feedSnapshot(1).length === 0) {
+    for (let i = 0; i < 16; i += 1) botDrop();
+  }
+  scheduleBots();
 }
-scheduleBots();
 
 /* ─────────────────────────── SPA ─────────────────────────── */
 
@@ -868,4 +1118,17 @@ app.get('/', async (_req, reply) => {
 });
 
 await app.listen({ port: PORT, host: HOST });
-app.log.info(`BUBS DROP готов: http://${HOST}:${PORT} · кейсов ${caseCount()} · предметов ${itemCount()}`);
+app.log.info(
+  `BUBS DROP готов: http://${HOST}:${PORT} · кейсов ${caseCount()} · предметов ${itemCount()} · боты ленты: ${FEED_BOTS ? 'вкл' : 'выкл'}`,
+);
+
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, async () => {
+    app.log.info(`получен ${signal}, закрываемся`);
+    try {
+      await app.close();
+    } finally {
+      process.exit(0);
+    }
+  });
+}

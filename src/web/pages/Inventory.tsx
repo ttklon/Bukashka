@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
-import { Check, LogIn, PackageOpen, Plus, Wallet } from 'lucide-react';
-import type { HistoryEntry } from '../../shared/types.ts';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Check, LogIn, PackageOpen, Plus, Send, Wallet, X } from 'lucide-react';
+import type { HistoryEntry, InventoryItem, WithdrawalRequest } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money, RARITY_RU, RARITY_TINT, shortName, WEAR_RU, floatText } from '../lib/format.ts';
 import { Coins } from '../components/Coins.tsx';
@@ -23,6 +23,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'open', label: 'Кейсы' },
   { id: 'upgrade', label: 'Апгрейды' },
   { id: 'sale', label: 'Продажи' },
+  { id: 'withdraw', label: 'Выводы' },
   { id: 'bonus', label: 'Бонусы' },
 ];
 
@@ -30,8 +31,28 @@ const KIND_LABEL: Record<HistoryEntry['kind'], string> = {
   open: 'кейс',
   upgrade: 'апгрейд',
   sale: 'продажа',
+  withdraw: 'вывод',
   bonus: 'бонус',
 };
+
+const STATUS_LABEL: Record<WithdrawalRequest['status'], string> = {
+  pending: 'ждёт отправки',
+  sent: 'оффер отправлен',
+  done: 'выдан',
+  cancelled: 'отменён',
+  failed: 'не удался',
+};
+
+interface WithdrawRules {
+  minValue: number;
+  maxActive: number;
+  holdHours: number;
+  minDeposit: number;
+}
+
+const DEFAULT_RULES: WithdrawRules = { minValue: 100, maxActive: 3, holdHours: 0, minDeposit: 0 };
+
+const TRADE_URL_RE = /^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/;
 
 function when(iso: string) {
   const date = new Date(iso);
@@ -46,6 +67,11 @@ export function Inventory() {
   const [tradeUrl, setTradeUrl] = useState('');
   const [tradeBusy, setTradeBusy] = useState(false);
   const [tradeSaved, setTradeSaved] = useState(false);
+  const [requests, setRequests] = useState<WithdrawalRequest[]>([]);
+  const [rules, setRules] = useState<WithdrawRules>(DEFAULT_RULES);
+  const [withdrawItem, setWithdrawItem] = useState<InventoryItem | null>(null);
+  const [withdrawTradeUrl, setWithdrawTradeUrl] = useState('');
+  const [withdrawBusy, setWithdrawBusy] = useState(false);
 
   const totals = useMemo(() => {
     const items = user?.inventory ?? [];
@@ -60,6 +86,24 @@ export function Inventory() {
     const entries = user?.history ?? [];
     return tab === 'all' ? entries : entries.filter((entry) => entry.kind === tab);
   }, [user, tab]);
+
+  const loadWithdrawals = useCallback(async () => {
+    if (!user) {
+      setRequests([]);
+      return;
+    }
+    try {
+      const data = await api.get<{ requests: WithdrawalRequest[]; rules: WithdrawRules }>('/api/withdrawals');
+      setRequests(data.requests);
+      setRules(data.rules);
+    } catch {
+      /* гость или сеть — тихо */
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadWithdrawals();
+  }, [loadWithdrawals]);
 
   if (loading) {
     return (
@@ -97,22 +141,25 @@ export function Inventory() {
       toast(`+${money(Math.floor(price * 0.9))} капель на баланс`, 'ok');
       void refresh();
     } catch (error) {
-      toast(error instanceof ApiError && error.code === 'unauthorized' ? 'Сессия истекла — войдите заново' : 'Не удалось продать предмет', 'error');
+      toast(
+        error instanceof ApiError && error.code === 'unauthorized' ? 'Сессия истекла — войдите заново' : 'Не удалось продать предмет',
+        'error',
+      );
       void refresh();
     } finally {
       setBusy(null);
     }
   };
 
-  const saveTradeUrl = async () => {
-    const value = tradeUrl.trim();
+  const saveTrade = async (raw: string, closeModal = false) => {
+    const value = raw.trim();
     if (!value) {
       toast('Вставьте ссылку на обмен из Steam', 'error');
-      return;
+      return false;
     }
-    if (!/^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{4,}$/.test(value)) {
+    if (!TRADE_URL_RE.test(value)) {
       toast('Это не похоже на trade-ссылку Steam', 'error');
-      return;
+      return false;
     }
     setTradeBusy(true);
     try {
@@ -120,13 +167,62 @@ export function Inventory() {
       setUser({ ...user, tradeUrl: payload.tradeUrl });
       setTradeSaved(true);
       setTradeUrl('');
+      setWithdrawTradeUrl('');
       toast('Trade-ссылка сохранена', 'ok');
+      if (closeModal) setWithdrawItem(null);
+      void refresh();
+      return true;
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не получилось сохранить ссылку', 'error');
+      return false;
     } finally {
       setTradeBusy(false);
     }
   };
+
+  const openWithdraw = (entry: InventoryItem) => {
+    setWithdrawItem(entry);
+    setWithdrawTradeUrl('');
+  };
+
+  const confirmWithdraw = async () => {
+    if (!withdrawItem) return;
+    if (!user.tradeUrl) {
+      await saveTrade(withdrawTradeUrl);
+      return;
+    }
+    setWithdrawBusy(true);
+    try {
+      const data = await api.post<{ request: WithdrawalRequest }>(`/api/inventory/${withdrawItem.uid}/withdraw`);
+      setRequests((current) => [data.request, ...current]);
+      setUser({
+        ...user,
+        inventory: user.inventory.filter((entry) => entry.uid !== withdrawItem.uid),
+      });
+      setWithdrawItem(null);
+      toast('Заявка создана: предмет уйдёт трейд-ботом', 'ok');
+      void refresh();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не удалось создать заявку', 'error');
+      void refresh();
+    } finally {
+      setWithdrawBusy(false);
+    }
+  };
+
+  const cancelWithdraw = async (id: string) => {
+    try {
+      await api.post<{ request: WithdrawalRequest }>(`/api/withdrawals/${id}/cancel`);
+      toast('Заявка отменена, предмет вернулся', 'ok');
+      void loadWithdrawals();
+      void refresh();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не удалось отменить', 'error');
+    }
+  };
+
+  const activeRequests = requests.filter((entry) => entry.status === 'pending' || entry.status === 'sent');
+  const noTradeUrl = !user.tradeUrl;
 
   return (
     <div className="container page">
@@ -139,7 +235,7 @@ export function Inventory() {
             <span className="eyebrow">Профиль</span>
             <h1>{user.name}</h1>
             <p>
-              {user.steamId ? `Steam ID ${user.steamId}` : 'демо-профиль'} · не выводится деньгами, только скинами
+              {user.steamId ? `Steam ID ${user.steamId}` : 'демо-профиль'} · вывод скинами, деньги не выводятся
             </p>
           </div>
         </div>
@@ -174,8 +270,8 @@ export function Inventory() {
           <b>{money(user.stats.best)}</b>
         </div>
         <div className="statTile">
-          <span>Потрачено</span>
-          <b>{money(user.stats.spent)}</b>
+          <span>На выводе</span>
+          <b>{activeRequests.length}</b>
         </div>
         <div className="statTile">
           <span>Стоимость инвентаря</span>
@@ -190,8 +286,9 @@ export function Inventory() {
               <Wallet size={16} aria-hidden="true" /> Trade-ссылка Steam
             </h2>
             <p>
-              Нужна для вывода скинов. Откройте Steam → «Инвентарь» → «Обмен» → «Создать ссылку» и вставьте её сюда.
-              Ссылку видно только вам и трейд-боту.
+              Нужна для вывода: бот присылает оффер по этой ссылке. Steam → «Инвентарь» → «Обмен» → «Создать ссылку».
+              Ссылку видите только вы и бот. Ещё условие на стороне Steam — мобильный аутентификатор старше 7 дней,
+              иначе обмен уйдёт в 15-дневный холд.
             </p>
           </div>
           {user.tradeUrl && (
@@ -212,11 +309,47 @@ export function Inventory() {
             aria-label="Trade-ссылка"
             spellCheck={false}
           />
-          <button className="btn btnSm" onClick={() => void saveTradeUrl()} disabled={tradeBusy}>
+          <button className="btn btnSm" onClick={() => void saveTrade(tradeUrl)} disabled={tradeBusy}>
             {tradeBusy ? 'Сохраняем…' : tradeSaved ? 'Сохранено' : 'Сохранить'}
           </button>
         </div>
+        <p className="tradeRules">
+          Минимум к выводу — {money(rules.minValue)} капель · одновременно {rules.maxActive} заявки ·{' '}
+          {rules.holdHours > 0 ? `новый предмет держим ${rules.holdHours} ч` : 'без дополнительного удержания'} ·{' '}
+          {rules.minDeposit > 0 ? `вывод после пополнения на ${money(rules.minDeposit)}` : 'пополнение не требуется'}
+        </p>
       </section>
+
+      {requests.length > 0 && (
+        <section className="section withdrawalSection">
+          <div className="historyHead">
+            <h2 className="sectionTitle">Заявки на вывод</h2>
+            <span className="historyHint">обновляются, когда бот отправляет оффер</span>
+          </div>
+          <ul className="withdrawList">
+            {requests.map((request) => (
+              <li className={`withdrawRow status-${request.status}`} key={request.id}>
+                <img src={request.item.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                <div className="withdrawBody">
+                  <b>{shortName(request.item.item.name)}</b>
+                  <span>
+                    {money(request.item.item.price)} капель · создана {when(request.createdAt)}
+                    {request.note ? ` · ${request.note}` : ''}
+                  </span>
+                </div>
+                <span className={`statusChip status-${request.status}`}>{STATUS_LABEL[request.status]}</span>
+                {request.status === 'pending' ? (
+                  <button className="btn btnSm" onClick={() => void cancelWithdraw(request.id)}>
+                    Отменить
+                  </button>
+                ) : (
+                  <span className="withdrawSpacer" aria-hidden="true" />
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="sectionHead invHead">
         <div>
@@ -234,7 +367,7 @@ export function Inventory() {
         <div className="empty">
           <PackageOpen size={30} aria-hidden="true" color="var(--pink)" />
           <h2>Пока пусто</h2>
-          <p>Откройте первый кейс — предмет появится здесь и его можно будет продать в один клик.</p>
+          <p>Откройте первый кейс — предмет появится здесь, его можно продать или вывести в Steam.</p>
           <Link className="btn btnPrimary" to="/">
             Выбрать кейс
           </Link>
@@ -266,6 +399,9 @@ export function Inventory() {
                   {busy === entry.uid ? '…' : `Продать +${money(Math.floor(entry.item.price * 0.9))}`}
                 </button>
               </div>
+              <button className="btn btnSm invWithdrawBtn" onClick={() => openWithdraw(entry)}>
+                <Send size={13} /> Вывести в Steam
+              </button>
             </article>
           ))}
         </div>
@@ -290,7 +426,7 @@ export function Inventory() {
         </div>
 
         {history.length === 0 ? (
-          <p className="historyEmpty">Здесь появятся открытия, апгрейды и продажи. Пока пусто.</p>
+          <p className="historyEmpty">Здесь появятся открытия, апгрейды, продажи и выводы. Пока пусто.</p>
         ) : (
           <ul className="historyList">
             {history.map((entry) => (
@@ -303,7 +439,7 @@ export function Inventory() {
                     {entry.detail ? ` · ${entry.detail}` : ''}
                   </span>
                 </div>
-                <span className={`historyValue${entry.kind === 'sale' ? ' plus' : ''}`}>
+                <span className={`historyValue${entry.kind === 'sale' || entry.kind === 'bonus' ? ' plus' : ''}`}>
                   {entry.kind === 'sale' || entry.kind === 'bonus' ? '+' : ''}
                   {money(entry.value)}
                 </span>
@@ -315,24 +451,115 @@ export function Inventory() {
 
       <section className="section">
         <div className="panel">
-          <h2>Что дальше с инвентарём</h2>
-          <p>
-            Сейчас предметы продаются на баланс по 90% цены. Вывод в Steam подключим через трейд-бота: понадобится
-            проверка trade-lock и лимиты на аккаунт. Пока кнопка вывода отключена честно, а не спрятана.
-          </p>
+          <h2>Как проходит вывод</h2>
+          <ol className="upgradeSteps">
+            <li>Вы создаёте заявку — предмет закрепляется за ней и исчезает из свободного инвентаря.</li>
+            <li>Бот отправляет Steam-оффер по вашей Trade-ссылке; статус меняется на «оффер отправлен».</li>
+            <li>Вы принимаете обмен. Скин приходит с Trade Protection на 7 дней: играть можно сразу, обменивать — после.</li>
+            <li>Если оффер не принят или бот не смог его отправить, заявка закрывается и предмет возвращается.</li>
+          </ol>
           <div className="inlineActions">
             <button className="btn btnSm" onClick={() => setDepositOpen(true)}>
               Пополнить баланс
             </button>
-            <button
-              className="btn btnSm"
-              onClick={() => toast('Вывод в Steam появится на этапе 3 — см. план в docs/ROADMAP.md')}
-            >
-              Вывод в Steam
-            </button>
+            <Link className="btn btnSm" to="/legal">
+              Правила вывода
+            </Link>
           </div>
         </div>
       </section>
+
+      {withdrawItem && (
+        <div
+          className="overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Вывод предмета"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setWithdrawItem(null);
+          }}
+        >
+          <div className="modalCard withdrawModal">
+            <div className="modalHead">
+              <div>
+                <h2>Вывод в Steam</h2>
+                <p className="modalSub">Заявку обработает трейд-бот. Предмет уходит по вашей Trade-ссылке.</p>
+              </div>
+              <button className="closeBtn" onClick={() => setWithdrawItem(null)} aria-label="Закрыть">
+                <X size={17} />
+              </button>
+            </div>
+
+            <div
+              className="withdrawPreview"
+              style={{ ['--tier' as string]: RARITY_TINT[withdrawItem.item.rarity] }}
+            >
+              <img src={withdrawItem.item.image} alt={withdrawItem.item.name} referrerPolicy="no-referrer" />
+              <div>
+                <span className="resultKicker">{RARITY_RU[withdrawItem.item.rarity]}</span>
+                <b>{shortName(withdrawItem.item.name)}</b>
+                <Coins value={withdrawItem.item.price} size={12} />
+              </div>
+            </div>
+
+            <ul className="checkList">
+              <li className={user.tradeUrl ? 'ok' : 'bad'}>
+                {user.tradeUrl ? <Check size={14} /> : <X size={14} />}
+                Trade-ссылка {user.tradeUrl ? 'сохранена' : 'не указана'}
+              </li>
+              <li className={withdrawItem.item.price >= rules.minValue ? 'ok' : 'bad'}>
+                {withdrawItem.item.price >= rules.minValue ? <Check size={14} /> : <X size={14} />}
+                Минимум {money(rules.minValue)} капель: у предмета {money(withdrawItem.item.price)}
+              </li>
+              <li className={activeRequests.length < rules.maxActive ? 'ok' : 'bad'}>
+                {activeRequests.length < rules.maxActive ? <Check size={14} /> : <X size={14} />}
+                Активных заявок {activeRequests.length} из {rules.maxActive}
+              </li>
+              {rules.minDeposit > 0 && (
+                <li className={user.depositedTotal >= rules.minDeposit ? 'ok' : 'bad'}>
+                  {user.depositedTotal >= rules.minDeposit ? <Check size={14} /> : <X size={14} />}
+                  Пополнено {money(user.depositedTotal)} из {money(rules.minDeposit)}
+                </li>
+              )}
+            </ul>
+
+            {noTradeUrl ? (
+              <div className="withdrawTradeForm">
+                <label className="field">
+                  <span>Вставьте Trade-ссылку</span>
+                  <input
+                    type="url"
+                    value={withdrawTradeUrl}
+                    onChange={(event) => setWithdrawTradeUrl(event.target.value)}
+                    placeholder="https://steamcommunity.com/tradeoffer/new/?partner=…&token=…"
+                    spellCheck={false}
+                  />
+                </label>
+                <button
+                  className="btn btnPrimary btnBlock"
+                  onClick={() => void saveTrade(withdrawTradeUrl)}
+                  disabled={tradeBusy}
+                >
+                  {tradeBusy ? 'Сохраняем…' : 'Сохранить ссылку'}
+                </button>
+              </div>
+            ) : (
+              <button
+                className="btn btnGreen btnBlock"
+                onClick={() => void confirmWithdraw()}
+                disabled={withdrawBusy || withdrawItem.item.price < rules.minValue || activeRequests.length >= rules.maxActive}
+              >
+                {withdrawBusy ? 'Создаём заявку…' : 'Отправить заявку на вывод'}
+              </button>
+            )}
+
+            <p className="modalNote">
+              Скин придёт с Trade Protection Valve на 7 дней: пользоваться можно сразу, обменивать — после. Минимум и
+              лимиты заданы в окружении сервера, поэтому правила одинаковы для всех.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

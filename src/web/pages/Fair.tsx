@@ -3,7 +3,8 @@ import { Check, Copy, RefreshCw, ShieldCheck } from 'lucide-react';
 import { api, ApiError } from '../lib/api.ts';
 import { useApp } from '../state.tsx';
 
-const upgradeSnippet = `chance = clamp(stakeValue / target.price, 0.01, 0.9)
+const upgradeSnippet = `fairChance = stakeValue / target.price
+chance     = clamp(fairChance * (1 - EDGE), 0.01, 0.9)   // EDGE = 5%
 roll   = HMAC_SHA256(serverSeed, clientSeed + ":" + nonce + ":upgrade:" + targetId)
 u      = int(roll[0..8], 16) / 2^32
 
@@ -183,8 +184,9 @@ export function Fair() {
             </h2>
           </div>
           <p className="sectionNote">
-            Апгрейд не отдельная лотерея: шанс выводится из цен рынка, а исход считается тем же HMAC. Контекст
-            <code> upgrade:targetId</code> не даёт переиспользовать ролл кейса.
+            Апгрейд не отдельная лотерея: честный шанс выводится из цен рынка, из него вычитается маржа 5% — она и
+            есть заработок площадки. Исход считается тем же HMAC, контекст <code>upgrade:targetId</code> не даёт
+            переиспользовать ролл кейса.
           </p>
         </div>
         <div className="panel">

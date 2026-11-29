@@ -11,7 +11,9 @@
     "build": "vite build",
     "start": "NODE_ENV=production node --experimental-strip-types src/server/index.ts",
     "ingest": "node --experimental-strip-types tools/video-ingest/server.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "verify": "npm run typecheck && npm run build",
+    "backup": "bash deploy/backup.sh"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
