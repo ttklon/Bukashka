@@ -23,6 +23,8 @@ live-лента дропов и проверяемая честность. Эт�
   В демо на preview токен — `bubs-admin-demo`, на VPS задайте свой.
 - **Пополнение** (`/deposit`): сумма и пресеты, курс 1:1, методы (СБП, карта, крипта) как честный план, лимиты и
   три шага реального платежа. Демо-кнопка сразу начисляет капли и пишет операцию.
+- **Правила** (`/legal`): статус демо, капли и курс, вывод скинами, 18+, трейд-лок, отношение к Valve, данные и
+  самоисключение — без «юридического тумана».
 - **Профиль** (`/inventory`): статистические плитки, Trade URL с проверкой формата, история операций с фильтрами
   по типу, бейджи износа, продажа за 90% зелёной кнопкой.
 - Проверяемая честность: хеш серверного сида до игры, клиентский сид, nonce, ротация с раскрытием, страница с формулой.
@@ -43,7 +45,7 @@ npm run typecheck
 Переменные окружения: `PORT`, `HOST`, `STATE_PATH`, `STEAM_REALM`, `AUTH_DEMO=off`, `DEMO_TOPUP=off`, `LOG_LEVEL`,
 `INGEST_PORT`, `ADMIN_TOKEN`, `ADMIN_NAME`.
 
-Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/bonus` · `/inventory` · `/deposit` · `/fair` · `/how` · `/admin`.
+Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/bonus` · `/inventory` · `/deposit` · `/fair` · `/how` · `/legal` · `/admin`.
 
 API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/api/items`, `/api/items/nearest`,
 `/api/bonus`, `/api/bonus/daily`, `/api/bonus/promo`, `/api/me`, `/api/me/trade-url`, `/api/fair`,

@@ -17,6 +17,7 @@ import { Upgrade } from './pages/Upgrade.tsx';
 import { Bonus } from './pages/Bonus.tsx';
 import { Admin } from './pages/Admin.tsx';
 import { Deposit } from './pages/Deposit.tsx';
+import { Legal } from './pages/Legal.tsx';
 
 function initials(name: string) {
   return name
@@ -183,6 +184,7 @@ function Footer() {
               <Link to="/inventory">Инвентарь</Link>
               <Link to="/deposit">Пополнение</Link>
               <Link to="/fair">Сиды и nonce</Link>
+              <Link to="/legal">Правила и 18+</Link>
               <Link to="/admin">Админка</Link>
               <a href="mailto:support@bubsdrop.fan">Поддержка</a>
             </nav>
@@ -445,6 +447,7 @@ function Routes() {
   if (path === '/bonus') return <Bonus />;
   if (path === '/admin') return <Admin />;
   if (path === '/deposit') return <Deposit />;
+  if (path === '/legal') return <Legal />;
   if (path === '/inventory') return <Inventory />;
   if (path === '/fair') return <Fair />;
   if (path === '/how') return <HowItWorks />;
