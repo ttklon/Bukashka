@@ -2106,21 +2106,13 @@ app.get('/api/feed/stream', async (req, reply) => {
 
 /* ─────────────────────────── метрики Prometheus ─────────────────────────── */
 
-function privateIp(rawIp: string): boolean {
-  const ip = rawIp.replace(/^::ffff:/, '');
-  return (
-    ip === '127.0.0.1' ||
-    ip === '::1' ||
-    ip.startsWith('10.') ||
-    ip.startsWith('192.168.') ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(ip)
-  );
-}
-
 app.get('/metrics', async (req, reply) => {
-  const ip = req.ip ?? '0.0.0.0';
-  const provided = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '') || String((req.query as { token?: string }).token ?? '');
-  const allowed = METRICS_TOKEN ? provided === METRICS_TOKEN : privateIp(ip);
+  const provided =
+    String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '') ||
+    String((req.query as { token?: string }).token ?? '');
+  // С токеном — только по токену; без токена отдаём агрегаты всем (там нет персональных данных),
+  // но оператору проще задать METRICS_TOKEN и закрыть эндпоинт.
+  const allowed = METRICS_TOKEN ? provided === METRICS_TOKEN : true;
   if (!allowed) return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
 
   const users = allUsers();
