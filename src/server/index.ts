@@ -84,6 +84,7 @@ import {
   userBySteamId,
 } from './store.ts';
 import { createProviderPayment, fetchProviderPayment, paymentsConfigured } from './payments.ts';
+import { checkWebhookSource, parseAllowlist } from './webhook.ts';
 import { fetchSteamInventory } from './steam.ts';
 import { totpSecretFrom, verifyTotp } from './totp.ts';
 
@@ -92,6 +93,11 @@ const STEAM_OPENID_BASE = (process.env.STEAM_OPENID_BASE ?? 'https://steamcommun
 const DEPOSIT_BONUS_PERCENT = Math.max(0, Math.min(50, Number(process.env.DEPOSIT_BONUS_PERCENT ?? 10)));
 const DEPOSIT_BONUS_MAX = Math.max(0, Number(process.env.DEPOSIT_BONUS_MAX ?? 5000));
 const METRICS_TOKEN = process.env.METRICS_TOKEN ?? '';
+const WEBHOOK_IPS = parseAllowlist(process.env.YOOKASSA_WEBHOOK_IPS ?? '');
+const WEBHOOK_UA = process.env.YOOKASSA_WEBHOOK_UA ?? '';
+if (paymentsConfigured() && WEBHOOK_IPS.length === 0) {
+  console.warn('[webhook] YOOKASSA_WEBHOOK_IPS не задан — источник вебхука не фильтруется по IP');
+}
 
 const counters = {
   requests: 0,
@@ -108,7 +114,13 @@ const counters = {
   tickets: 0,
   battles: 0,
   limitBlocks: { dailySpend: 0, dailyLoss: 0, selfExclusion: 0 },
+  webhookRejected: { ip_not_allowed: 0, user_agent_missing: 0, user_agent_mismatch: 0 } as Record<string, number>,
+  providerErrors: {} as Record<string, number>,
 };
+
+function countProviderError(code: string) {
+  counters.providerErrors[code] = (counters.providerErrors[code] ?? 0) + 1;
+}
 const HOST = process.env.HOST ?? '0.0.0.0';
 const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
 const SESSION_COOKIE = 'bubs_sid';
@@ -121,7 +133,9 @@ const DEV = process.env.NODE_ENV !== 'production';
 
 const app = Fastify({
   logger: { level: process.env.LOG_LEVEL ?? 'info' },
-  trustProxy: true,
+  // Доверяем X-Forwarded-For только от Caddy/локальной сети, иначе клиент подделает свой IP
+  // и обойдёт allowlist вебхука и rate-limit. Переопределяется через TRUST_PROXY (hops | CIDR-список).
+  trustProxy: process.env.TRUST_PROXY ?? '127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16',
   bodyLimit: 64 * 1024,
 });
 
@@ -839,7 +853,10 @@ async function syncInvoice(invoiceId: string) {
   const invoice = invoiceById(invoiceId);
   if (!invoice || invoice.status !== 'pending' || !invoice.providerId) return invoice;
   const payment = await fetchProviderPayment(invoice.providerId);
-  if (!payment) return invoice;
+  if (!payment) {
+    countProviderError('provider_unreachable');
+    return invoice;
+  }
   if (payment.status === 'succeeded') {
     if (payment.amount !== invoice.amount || payment.currency !== 'RUB') {
       invoice.status = 'cancelled';
@@ -877,7 +894,10 @@ app.post('/api/wallet/invoices', async (req, reply) => {
     description: `Пополнение BUBS DROP №${invoice.id.slice(0, 8)}`,
     returnUrl: `${PUBLIC_URL}/deposit?invoice=${invoice.id}`,
   });
-  if (!payment) return reply.status(502).send({ error: 'Платёж не создался, попробуйте позже', code: error ?? 'provider_error' });
+  if (!payment) {
+    countProviderError(error ?? 'provider_error');
+    return reply.status(502).send({ error: 'Платёж не создался, попробуйте позже', code: error ?? 'provider_error' });
+  }
   counters.invoicesCreated += 1;
   invoice.providerId = payment.id;
   invoice.confirmationUrl = payment.confirmationUrl;
@@ -905,6 +925,17 @@ app.get('/api/wallet/invoices/:id', async (req, reply) => {
 });
 
 app.post('/api/wallet/webhook', async (req, reply) => {
+  const source = checkWebhookSource({
+    ip: req.ip,
+    userAgent: req.headers['user-agent'],
+    allowlist: WEBHOOK_IPS,
+    userAgentNeedle: WEBHOOK_UA,
+  });
+  if (!source.ok) {
+    counters.webhookRejected[source.reason] = (counters.webhookRejected[source.reason] ?? 0) + 1;
+    req.log.warn({ ip: req.ip, reason: source.reason }, '[webhook] источник отклонён');
+    return reply.status(403).send({ ok: false, error: 'forbidden' });
+  }
   const body = (req.body ?? {}) as { event?: string; object?: { id?: string } };
   const providerId = body.object?.id;
   if (!providerId) return reply.status(200).send({ ok: false, error: 'bad_payload' });
@@ -913,6 +944,7 @@ app.post('/api/wallet/webhook', async (req, reply) => {
 
   const payment = await fetchProviderPayment(providerId);
   if (!payment) {
+    countProviderError('provider_unreachable');
     return reply.status(500).send({ ok: false, error: 'provider_unreachable' });
   }
   if (payment.status === 'succeeded') {
@@ -2807,6 +2839,21 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_deposits_created_total', 'Заявки на депозит скинов', 'counter', [['', counters.depositsCreated]]);
   metric('bubs_deposits_accepted_total', 'Принятые депозиты', 'counter', [['', counters.depositsAccepted]]);
   metric('bubs_tickets_total', 'Созданные обращения', 'counter', [['', counters.tickets]]);
+  metric('bubs_webhook_rejected_total', 'Отклонённые вебхуки платёжного провайдера по причине', 'counter', [
+    ['{reason="ip_not_allowed"}', counters.webhookRejected.ip_not_allowed ?? 0],
+    ['{reason="user_agent_missing"}', counters.webhookRejected.user_agent_missing ?? 0],
+    ['{reason="user_agent_mismatch"}', counters.webhookRejected.user_agent_mismatch ?? 0],
+  ]);
+  metric('bubs_provider_errors_total', 'Ошибки платёжного провайдера по коду', 'counter', [
+    ['{code="provider_unreachable"}', counters.providerErrors.provider_unreachable ?? 0],
+    ['{code="bad_response"}', counters.providerErrors.provider_bad_response ?? 0],
+    ['{code="rejected"}', Object.entries(counters.providerErrors)
+      .filter(([code]) => /^provider_\d+$/.test(code))
+      .reduce((sum, [, value]) => sum + value, 0)],
+    ['{code="other"}', Object.entries(counters.providerErrors)
+      .filter(([code]) => !['provider_unreachable', 'provider_bad_response'].includes(code) && !/^provider_\d+$/.test(code))
+      .reduce((sum, [, value]) => sum + value, 0)],
+  ]);
   metric('bubs_limit_blocks_total', 'Отказы по лимитам ответственной игры', 'counter', [
     ['{kind="daily_spend"}', counters.limitBlocks.dailySpend],
     ['{kind="daily_loss"}', counters.limitBlocks.dailyLoss],
@@ -2816,6 +2863,7 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_users_blocked', 'Заблокированных', 'gauge', [['', users.filter((user) => user.blocked).length]]);
   metric('bubs_balance_total', 'Суммарный баланс, капель', 'gauge', [['', users.reduce((sum, user) => sum + user.balance, 0)]]);
   metric('bubs_sessions', 'Активные сессии', 'gauge', [['', sessionCount()]]);
+  metric('bubs_store_pending_writes', 'Изменений, ожидающих записи в хранилище', 'gauge', [['', pendingChanges()]]);
   metric('bubs_deposits_pending', 'Заявок на депозит в очереди', 'gauge', [['', allDeposits().filter((deposit) => deposit.status === 'pending').length]]);
   metric('bubs_tickets_open', 'Открытых обращений', 'gauge', [['', allTickets().filter((ticket) => ticket.status !== 'closed').length]]);
   reply.type('text/plain; version=0.0.4; charset=utf-8');

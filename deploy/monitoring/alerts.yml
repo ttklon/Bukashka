@@ -32,6 +32,24 @@ groups:
           summary: 'Доля 5xx выше 2 %'
           description: 'Проверьте логи app; всплеск обычно даёт провайдер платежей или Steam.'
 
+      - alert: BubsProviderErrors
+        expr: sum(rate(bubs_provider_errors_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Платёжный провайдер отказывает'
+          description: 'Коды в bubs_provider_errors_total. Проверьте ключи, лимиты и статус ЮKassa; при code="provider_401/403" — ключи.'
+
+      - alert: BubsWebhookRejected
+        expr: sum(rate(bubs_webhook_rejected_total[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Вебхуки платёжного провайдера отклоняются'
+          description: 'Причина в bubs_webhook_rejected_total{reason}. Чаще всего изменился диапазон IP ЮKassa или сломался TRUST_PROXY.'
+
       - alert: BubsSlowResponses
         expr: |
           sum(rate(bubs_response_ms_total[5m])) /
@@ -71,6 +89,17 @@ groups:
         annotations:
           summary: 'Более 20 открытых тикетов'
           description: 'Поддержка не успевает. Проверьте ответы в /admin.'
+
+  - name: bubs-drop-storage
+    rules:
+      - alert: BubsStoreBacklog
+        expr: bubs_store_pending_writes > 1000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Очередь записи в хранилище не разгружается'
+          description: 'Проверьте диск/Postgres и логи flush. При отказе записи изменения копятся в памяти и теряются при рестарте.'
 
   - name: bubs-drop-money
     rules:
