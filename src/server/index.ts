@@ -674,6 +674,74 @@ app.post('/api/cases/:id/open', async (req, reply) => {
   return payload;
 });
 
+app.post('/api/cases/:id/open-batch', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = req.params as { id: string };
+  const record = rawCase(id);
+  if (!record) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  const count = Math.max(1, Math.min(5, Math.round(Number((req.body as { count?: number } | null)?.count) || 1)));
+  const total = record.price * count;
+  if (limited(user.id)) return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  if (!guardPlay(user, reply, total)) return;
+  if (user.balance < total) {
+    return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+  }
+
+  const items: OpenResult[] = [];
+  for (let index = 0; index < count; index += 1) {
+    applyBalance(user, -record.price, 'purchase', `кейс: ${record.name}`);
+    user.stats.spent += record.price;
+    user.nonce += 1;
+    const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, record.id);
+    const prize = drawItem(record, roll, hexToUnit(roll, 2));
+    const inventoryItem = {
+      uid: randomUUID(),
+      item: prize,
+      caseId: record.id,
+      caseName: record.name,
+      obtainedAt: new Date().toISOString(),
+    };
+    user.inventory.unshift(inventoryItem);
+    user.stats.opened += 1;
+    user.stats.won += prize.price;
+    user.stats.best = Math.max(user.stats.best, prize.price);
+    addHistory(user, {
+      id: inventoryItem.uid,
+      kind: 'open',
+      title: record.name,
+      item: prize,
+      value: prize.price,
+      at: inventoryItem.obtainedAt,
+      detail: `nonce ${user.nonce} · ×${count}`,
+    });
+    const drop: DropEvent = {
+      id: inventoryItem.uid,
+      userName: user.name,
+      avatar: user.avatar,
+      item: prize,
+      caseName: record.name,
+      at: inventoryItem.obtainedAt,
+      demo: false,
+    };
+    pushFeed(drop);
+    broadcast({ type: 'drop', drop });
+    items.push({
+      item: inventoryItem,
+      reel: reelFor(record.id, 55, prize),
+      winIndex: 55,
+      balance: 0,
+      nonce: user.nonce,
+      clientSeed: user.clientSeed,
+      serverSeedHash: user.serverSeedHash,
+      roll,
+    });
+  }
+  updateUser(user);
+  for (const entry of items) entry.balance = user.balance;
+  return { items, balance: user.balance, spent: total, nonce: user.nonce };
+});
+
 /* ─────────────────────────── раскладки (контракт) ─────────────────────────── */
 
 const CONTRACT_MIN_ITEMS = 3;

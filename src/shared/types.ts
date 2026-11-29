@@ -169,6 +169,13 @@ export interface UpgradeResult {
   target: Item;
 }
 
+export interface OpenBatchResult {
+  items: OpenResult[];
+  balance: number;
+  spent: number;
+  nonce: number;
+}
+
 export interface ContractResult {
   item: InventoryItem;
   stakeValue: number;

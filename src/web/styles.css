@@ -5638,3 +5638,128 @@ button.adminRow.active {
   font-size: 0.72rem;
   color: var(--danger);
 }
+
+/* ─────────────────────────── чипы и мультиоткрытие ─────────────────────────── */
+
+.chip {
+  height: 30px;
+  padding-inline: 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #191c22;
+  color: var(--ink-dim);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.chip:hover:not(:disabled) {
+  border-color: #3c4049;
+  color: var(--ink);
+}
+
+.chip.isOn {
+  border-color: color-mix(in oklab, var(--mint) 55%, var(--line));
+  background: color-mix(in oklab, var(--mint) 16%, #191c22);
+  color: var(--ink);
+}
+
+.chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+.countChips {
+  display: flex;
+  gap: 0.2rem;
+}
+
+.countChips .chip {
+  min-width: 40px;
+  padding-inline: 0.35rem;
+}
+
+.fastToggle.isMuted {
+  opacity: 0.45;
+}
+
+.batchResult {
+  display: grid;
+  gap: 0.6rem;
+  padding-block: 0.4rem;
+}
+
+.batchGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 0.4rem;
+}
+
+.batchItem {
+  display: grid;
+  justify-items: center;
+  gap: 0.15rem;
+  padding: 0.55rem 0.4rem;
+  border: 1px solid color-mix(in oklab, var(--tier) 40%, var(--line));
+  border-radius: 8px;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--tier) 16%, #16181d), #13151a);
+  font-size: 0.66rem;
+  text-align: center;
+}
+
+.batchItem img {
+  height: 66px;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.batchItem > span {
+  color: var(--ink-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.batchFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding-block-start: 0.5rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.batchTotal {
+  display: grid;
+  gap: 0.05rem;
+}
+
+.batchTotal > span:first-child {
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.batchTotal b {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.batchSpent {
+  font-size: 0.64rem;
+  color: var(--muted);
+}

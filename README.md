@@ -13,6 +13,7 @@ live-лента дропов и проверяемая честность. Эт�
 
 - 42 кейса и 2 508 предметов из игры, картинки — Steam CDN, шансы — официальные Valve (79,92 / 15,98 / 3,20 / 0,64 / 0,26%).
 - Открытие кейса: серверный ролл по HMAC-SHA256, рулетка на 62 слота, тактильный звук на каждом слоте, экран результата.
+- Мультиоткрытие ×2/×3/×5 одной кнопкой: сетка дропов, суммарная стоимость, «продать всё».
 - Валюта «капли»: пополнение рублями 1:1, обратного обмена нет — вывести можно только скины.
 - **Апгрейд** (`/upgrade`): набор до 4 предметов, цель из каталога или множители ×1.5…×50, шанс = набор ÷ цена
   цели (1–90%), кольцевой индикатор, серверный HMAC-ролл с контекстом `upgrade:targetId`, идемпотентность по ключу.
@@ -68,6 +69,7 @@ npm run verify         # typecheck + production build
 API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/api/items`, `/api/items/nearest`,
 `/api/bonus`, `/api/bonus/daily`, `/api/bonus/promo`, `/api/me`, `/api/me/trade-url`, `/api/fair`,
 `/api/withdrawals`, `/api/withdrawals/:id/cancel`, `/api/inventory/:uid/withdraw`, `/api/contract`,
+`/api/cases/:id/open-batch`,
 `/api/wallet/invoices`, `/api/wallet/invoices/:id/pay`, `/api/wallet/webhook`,
 `/api/me/limits`, `/api/me/self-exclusion`,
 `/api/admin/overview`, `/api/admin/users`, `/api/admin/users/:id/{adjust,block}`, `/api/admin/audit`,

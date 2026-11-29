@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ShieldCheck, X } from 'lucide-react';
-import type { CaseDetails, Item, OpenResult, Rarity } from '../../shared/types.ts';
+import type { CaseDetails, Item, OpenBatchResult, OpenResult, Rarity } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { Link, navigate } from '../lib/router.tsx';
 import { dateRu, floatText, money, percent, RARITY_RU, RARITY_TINT, shortName, WEAR_RU } from '../lib/format.ts';
@@ -94,9 +94,20 @@ function Reel({ result, onDone, skip }: { result: OpenResult; onDone: () => void
 
 /* ─────────────────────────── окно открытия ─────────────────────────── */
 
-function OpeningOverlay({ data, fast, onClose }: { data: CaseDetails; fast: boolean; onClose: () => void }) {
+function OpeningOverlay({
+  data,
+  fast,
+  count,
+  onClose,
+}: {
+  data: CaseDetails;
+  fast: boolean;
+  count: number;
+  onClose: () => void;
+}) {
   const { user, setUser, refresh, toast, setDepositOpen, setAuthOpen } = useApp();
   const [result, setResult] = useState<OpenResult | null>(null);
+  const [batch, setBatch] = useState<OpenBatchResult | null>(null);
   const [phase, setPhase] = useState<'spin' | 'result'>(fast ? 'result' : 'spin');
   const [skip, setSkip] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -148,10 +159,53 @@ function OpeningOverlay({ data, fast, onClose }: { data: CaseDetails; fast: bool
     }
   };
 
+  const rollBatch = async () => {
+    setBusy(true);
+    try {
+      const payload = await api.post<OpenBatchResult>(`/api/cases/${data.id}/open-batch`, { count });
+      if (!mounted.current) return;
+      setBatch(payload);
+      if (user) setUser({ ...user, balance: payload.balance });
+      void refresh();
+    } catch (error) {
+      const message = error instanceof ApiError ? error.message : 'Сервер не ответил';
+      toast(message, 'error');
+      if (error instanceof ApiError && error.code === 'insufficient_funds') setDepositOpen(true);
+      onClose();
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
   useEffect(() => {
-    void roll();
+    if (count > 1) {
+      void rollBatch();
+    } else {
+      void roll();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const sellBatch = async () => {
+    if (!batch) return;
+    setBusy(true);
+    let total = 0;
+    try {
+      for (const entry of batch.items) {
+        const payload = await api.post<{ balance: number }>(`/api/inventory/${entry.item.uid}/sell`);
+        total += payload.balance;
+      }
+      toast(`Продано ${batch.items.length} предметов`, 'ok');
+      void refresh();
+      onClose();
+    } catch {
+      toast('Часть предметов не удалось продать', 'error');
+      void refresh();
+    } finally {
+      void total;
+      setBusy(false);
+    }
+  };
 
   const sell = async () => {
     if (!result) return;
@@ -182,15 +236,55 @@ function OpeningOverlay({ data, fast, onClose }: { data: CaseDetails; fast: bool
       <div className="reelPanel">
         <div className="reelPanelHead">
           <span>
-            {phase === 'spin' ? `Открываем «${data.name}»` : 'Дроп зафиксирован'}
+            {batch
+              ? `Открыто ${batch.items.length} · ${data.name}`
+              : phase === 'spin'
+                ? `Открываем «${data.name}»`
+                : 'Дроп зафиксирован'}
             {result ? ` · nonce ${result.nonce}` : ''}
           </span>
-          <button className="closeBtn" onClick={onClose} aria-label="Закрыть" disabled={phase === 'spin'}>
+          <button className="closeBtn" onClick={onClose} aria-label="Закрыть" disabled={phase === 'spin' && !batch}>
             <X size={16} />
           </button>
         </div>
 
-        {result ? (
+        {batch ? (
+          <div className="batchResult">
+            <div className="batchGrid">
+              {batch.items.map((entry) => (
+                <div
+                  className="batchItem"
+                  key={entry.item.uid}
+                  style={{ ['--tier' as string]: RARITY_TINT[entry.item.item.rarity] }}
+                >
+                  <img src={entry.item.item.image} alt={entry.item.item.name} referrerPolicy="no-referrer" />
+                  <span>{shortName(entry.item.item.name)}</span>
+                  <Coins value={entry.item.item.price} size={10} />
+                </div>
+              ))}
+            </div>
+            <div className="batchFoot">
+              <div className="batchTotal">
+                <span>Суммарно выпало</span>
+                <b>
+                  <Coins value={batch.items.reduce((sum, entry) => sum + entry.item.item.price, 0)} size={14} />
+                </b>
+                <span className="batchSpent">потрачено {money(batch.spent)}</span>
+              </div>
+              <div className="resultActions">
+                <button className="btn btnGreen btnSm" onClick={() => void sellBatch()} disabled={busy}>
+                  Продать всё
+                </button>
+                <button className="btn btnSm" onClick={onClose} disabled={busy}>
+                  Оставить в инвентаре
+                </button>
+                <button className="btn btnSm" onClick={() => void rollBatch()} disabled={busy}>
+                  Ещё {batch.items.length} · {money(batch.spent)}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : result ? (
           phase === 'spin' ? (
             <Reel result={result} skip={skip} onDone={() => setPhase('result')} />
           ) : (
@@ -270,6 +364,7 @@ export function CasePage({ id }: { id: string }) {
   const [data, setData] = useState<CaseDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  const [count, setCount] = useState(1);
   const [fast, setFast] = useState(() => localStorage.getItem('bubs:fast') === '1');
 
   useEffect(() => {
@@ -314,7 +409,7 @@ export function CasePage({ id }: { id: string }) {
 
   const startOpen = () => {
     if (!requireUser()) return;
-    if (user && user.balance < data.price) {
+    if (user && user.balance < data.price * count) {
       toast('На балансе не хватает капель', 'error');
       setDepositOpen(true);
       return;
@@ -378,18 +473,31 @@ export function CasePage({ id }: { id: string }) {
       <div className="openBar">
         <span className="openBarPrice">
           <DropGlyph size={15} />
-          {money(data.price)}
+          {count > 1 ? `${money(data.price)} × ${count} = ${money(data.price * count)}` : money(data.price)}
+        </span>
+        <span className="countChips" role="group" aria-label="Сколько кейсов открыть">
+          {[1, 2, 3, 5].map((value) => (
+            <button
+              key={value}
+              className={`chip${count === value ? ' isOn' : ''}`}
+              onClick={() => setCount(value)}
+              aria-pressed={count === value}
+            >
+              ×{value}
+            </button>
+          ))}
         </span>
         <button className="btn btnPrimary" onClick={startOpen}>
-          Открыть кейс
+          {count > 1 ? `Открыть ×${count}` : 'Открыть кейс'}
         </button>
-        <span className="fastToggle">
+        <span className={`fastToggle${count > 1 ? ' isMuted' : ''}`}>
           <button
             className="switch"
             role="switch"
             aria-checked={fast}
             aria-label="Быстрое открытие без рулетки"
-            onClick={() => setFast((value) => !value)}
+            onClick={() => count === 1 && setFast((value) => !value)}
+            disabled={count > 1}
           >
             <span />
           </button>
@@ -453,7 +561,7 @@ export function CasePage({ id }: { id: string }) {
         </li>
       </ul>
 
-      {opening && <OpeningOverlay data={data} fast={fast} onClose={() => setOpening(false)} />}
+      {opening && <OpeningOverlay data={data} fast={fast || count > 1} count={count} onClose={() => setOpening(false)} />}
     </div>
   );
 }
