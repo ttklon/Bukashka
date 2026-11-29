@@ -27,6 +27,10 @@ interface AppState {
   muted: boolean;
   toggleMuted: () => void;
   requireUser: () => boolean;
+  settingsOpen: boolean;
+  setSettingsOpen: (open: boolean) => void;
+  reduceMotion: boolean;
+  toggleReduceMotion: () => void;
 }
 
 const AppContext = createContext<AppState | null>(null);
@@ -38,7 +42,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [authOpen, setAuthOpen] = useState(false);
   const [depositOpen, setDepositOpen] = useState(false);
   const [muted, setMutedState] = useState(isMuted);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(() => localStorage.getItem('bubs:motion') === 'reduced');
   const counter = useRef(0);
+
+  useEffect(() => {
+    document.documentElement.dataset.motion = reduceMotion ? 'reduced' : 'auto';
+    localStorage.setItem('bubs:motion', reduceMotion ? 'reduced' : 'auto');
+  }, [reduceMotion]);
 
   const dismissToast = useCallback((id: number) => {
     setToasts((list) => list.filter((item) => item.id !== id));
@@ -73,7 +84,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const data = await api.post<{ user: User }>('/api/auth/demo');
       setUser(data.user);
       setAuthOpen(false);
-      toast('Демо-профиль создан: 5 000 ₽ на балансе', 'ok');
+      toast('Демо-профиль создан: 5 000 капель на балансе', 'ok');
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не удалось войти', 'error');
     }
@@ -91,6 +102,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return !value;
     });
   }, []);
+
+  const toggleReduceMotion = useCallback(() => setReduceMotion((value) => !value), []);
 
   const requireUser = useCallback(() => {
     if (user) return true;
@@ -116,8 +129,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
       muted,
       toggleMuted,
       requireUser,
+      settingsOpen,
+      setSettingsOpen,
+      reduceMotion,
+      toggleReduceMotion,
     }),
-    [user, loading, refresh, toast, toasts, dismissToast, authOpen, depositOpen, logout, demoLogin, muted, toggleMuted, requireUser],
+    [
+      user,
+      loading,
+      refresh,
+      toast,
+      toasts,
+      dismissToast,
+      authOpen,
+      depositOpen,
+      logout,
+      demoLogin,
+      muted,
+      toggleMuted,
+      requireUser,
+      settingsOpen,
+      reduceMotion,
+      toggleReduceMotion,
+    ],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

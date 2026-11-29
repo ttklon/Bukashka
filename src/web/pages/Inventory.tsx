@@ -2,11 +2,21 @@ import { useMemo, useState } from 'react';
 import { LogIn, PackageOpen } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { money, RARITY_RU, RARITY_TINT, shortName, WEAR_RU, floatText } from '../lib/format.ts';
+import { Coins } from '../components/Coins.tsx';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 
+const WEAR_CODE: Record<string, string> = {
+  'Factory New': 'FN',
+  'Minimal Wear': 'MW',
+  'Field-Tested': 'FT',
+  'Well-Worn': 'WW',
+  'Battle-Scarred': 'BS',
+};
+const wearCode = (wear: string) => WEAR_CODE[wear] ?? wear.slice(0, 2).toUpperCase();
+
 export function Inventory() {
-  const { user, loading, setUser, setAuthOpen, toast, setDepositOpen } = useApp();
+  const { user, loading, setUser, setAuthOpen, toast, setDepositOpen, refresh } = useApp();
   const [busy, setBusy] = useState<string | null>(null);
 
   const totals = useMemo(() => {
@@ -51,9 +61,10 @@ export function Inventory() {
         balance: payload.balance,
         inventory: user.inventory.filter((entry) => entry.uid !== uid),
       });
-      toast(`+${money(Math.round(price * 0.9))} ₽ на баланс`, 'ok');
-    } catch {
+      toast(`+${money(Math.round(price * 0.9))} капель на баланс`, 'ok');
+    } catch (error) {
       toast('Не удалось продать предмет', 'error');
+      void refresh();
     } finally {
       setBusy(null);
     }
@@ -66,7 +77,7 @@ export function Inventory() {
           <span className="eyebrow">Профиль</span>
           <h1>Инвентарь</h1>
           <p style={{ color: 'var(--muted)', fontSize: '0.86rem', marginBlockStart: '0.35rem' }}>
-            {user.name} · баланс {money(user.balance)} ₽ · открыто кейсов: {user.stats.opened}
+            {user.name} · баланс {money(user.balance)} капель · открыто кейсов: {user.stats.opened}
           </p>
         </div>
         <div className="invStats">
@@ -75,11 +86,11 @@ export function Inventory() {
             <span>предметов</span>
           </div>
           <div>
-            <b>{money(totals.value)} ₽</b>
+            <b>{money(totals.value)}</b>
             <span>стоимость</span>
           </div>
           <div>
-            <b>{money(totals.best)} ₽</b>
+            <b>{money(totals.best)}</b>
             <span>лучший дроп</span>
           </div>
         </div>
@@ -105,12 +116,13 @@ export function Inventory() {
               <div className="invArt">
                 <img src={entry.item.image} alt={entry.item.name} loading="lazy" referrerPolicy="no-referrer" />
               </div>
+              <span className="wearBadge">{wearCode(entry.item.wear)}</span>
               <h2 className="invName">{shortName(entry.item.name)}</h2>
               <span className="invWear">
                 {RARITY_RU[entry.item.rarity]} · {WEAR_RU[entry.item.wear] ?? entry.item.wear} · {floatText(entry.item.float)}
               </span>
               <div className="invFoot">
-                <span className="invPrice">{money(entry.item.price)} ₽</span>
+                <Coins className="invPrice" value={entry.item.price} size={11} />
                 <button
                   className="btn btnSm"
                   onClick={() => void sell(entry.uid, entry.item.price)}

@@ -1,17 +1,18 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Backpack, Boxes, Info, LogIn, Plus, ShieldCheck, Volume2, VolumeX, X } from 'lucide-react';
-import type { DropEvent } from '../shared/types.ts';
+import { Backpack, Boxes, Info, LogIn, Plus, ShieldCheck, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api } from './lib/api.ts';
+import { useFeed } from './lib/feed.ts';
 import { useApp } from './state.tsx';
+import { Coins, DropGlyph } from './components/Coins.tsx';
+import { useCountUp } from './lib/useCountUp.ts';
+import { Sidebar } from './components/Sidebar.tsx';
 import { Home } from './pages/Home.tsx';
 import { CasePage } from './pages/CasePage.tsx';
 import { Inventory } from './pages/Inventory.tsx';
 import { Fair } from './pages/Fair.tsx';
 import { HowItWorks } from './pages/HowItWorks.tsx';
-
-/* ─────────────────────────── шапка ─────────────────────────── */
 
 function initials(name: string) {
   return name
@@ -22,8 +23,11 @@ function initials(name: string) {
     .toUpperCase();
 }
 
+/* ─────────────────────────── верхняя панель ─────────────────────────── */
+
 function Header() {
-  const { user, muted, toggleMuted, setAuthOpen, setDepositOpen } = useApp();
+  const { user, setAuthOpen, setDepositOpen } = useApp();
+  const balance = useCountUp(user?.balance ?? 0);
   const path = usePath();
   const isActive = (to: string) => (to === '/' ? path === '/' || path.startsWith('/case/') : path === to);
 
@@ -32,9 +36,7 @@ function Header() {
       <div className="container headerRow">
         <Link className="wordmark" to="/" aria-label="BUBS DROP — на главную">
           <span className="bolt" aria-hidden="true">
-            <svg width="16" height="18" viewBox="0 0 16 20" fill="none" aria-hidden="true">
-              <path d="M9.4 1 2 11.6h4.6L6 19l7.5-10.7H8.9L9.4 1Z" fill="currentColor" />
-            </svg>
+            <DropGlyph size={17} />
           </span>
           <span>
             BUBS<em>DROP</em>
@@ -58,29 +60,15 @@ function Header() {
         </nav>
 
         <div className="headerActions">
-          <button
-            className="iconBtn"
-            onClick={toggleMuted}
-            aria-pressed={!muted}
-            aria-label={muted ? 'Включить звук' : 'Выключить звук'}
-            title={muted ? 'Включить звук' : 'Выключить звук'}
-          >
-            {muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
-          </button>
-
           {user ? (
             <>
-              <div className="balance" aria-label={`Баланс ${money(user.balance)} рублей`}>
-                <small>БАЛАНС</small>
-                {money(user.balance)} ₽
-              </div>
-              <button
-                className="iconBtn"
-                onClick={() => setDepositOpen(true)}
-                aria-label="Пополнить баланс"
-                title="Пополнить баланс"
-              >
-                <Plus size={18} />
+              <span className="headerBalance" title="Баланс">
+                <DropGlyph size={13} />
+                {money(balance)}
+              </span>
+              <button className="btn btnGreen btnSm headerDeposit" onClick={() => setDepositOpen(true)}>
+                <Plus size={14} />
+                Пополнить
               </button>
               <Link to="/inventory" className="iconBtn" aria-label={`Профиль ${user.name}`} title={user.name}>
                 <span className="avatarDot" aria-hidden="true">
@@ -89,7 +77,7 @@ function Header() {
               </Link>
             </>
           ) : (
-            <button className="btn btnSm" onClick={() => setAuthOpen(true)}>
+            <button className="btn btnGreen btnSm" onClick={() => setAuthOpen(true)}>
               <LogIn size={15} />
               Войти
             </button>
@@ -100,65 +88,30 @@ function Header() {
   );
 }
 
-/* ─────────────────────────── лента дропов ─────────────────────────── */
+/* ─────────────────────────── лента на мобильном ─────────────────────────── */
 
-function Ticker() {
-  const [drops, setDrops] = useState<DropEvent[]>([]);
-
-  useEffect(() => {
-    let alive = true;
-    void api
-      .get<{ drops: DropEvent[] }>('/api/feed')
-      .then((data) => alive && setDrops(data.drops))
-      .catch(() => undefined);
-
-    const source = new EventSource('/api/feed/stream');
-    source.onmessage = (event) => {
-      let payload: { type: string; drop?: DropEvent; drops?: DropEvent[] };
-      try {
-        payload = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (payload.type === 'snapshot' && payload.drops) setDrops(payload.drops);
-      if (payload.type === 'drop' && payload.drop) {
-        setDrops((list) => [payload.drop as DropEvent, ...list].slice(0, 20));
-      }
-    };
-    return () => {
-      alive = false;
-      source.close();
-    };
-  }, []);
-
+function FeedStrip() {
+  const drops = useFeed(14);
   if (drops.length === 0) return null;
-  const doubled = [...drops, ...drops];
-
   return (
-    <section className="ticker" aria-label="Последние дропы">
-      <div className="tickerLabel">
+    <div className="feedStrip" aria-label="Последние дропы">
+      <span className="feedStripLabel">
         <span className="dot" aria-hidden="true" />
-        Лента дропов
-        <span className="visually-hidden">обновляется в реальном времени</span>
+        Лента
+      </span>
+      <div className="feedStripList">
+        {drops.map((drop) => (
+          <div className="feedStripItem" key={drop.id} style={{ ['--tier' as string]: RARITY_TINT[drop.item.rarity] }}>
+            <img src={drop.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+            <span>{shortName(drop.item.name)}</span>
+            <b>
+              <DropGlyph size={10} />
+              {money(drop.item.price)}
+            </b>
+          </div>
+        ))}
       </div>
-      <div className="tickerViewport">
-        <div className="tickerTrack">
-          {doubled.map((drop, index) => (
-            <div
-              className="tickerItem"
-              key={`${drop.id}-${index}`}
-              style={{ ['--rarity' as string]: RARITY_TINT[drop.item.rarity] }}
-              title={`${drop.userName}: ${drop.item.name}`}
-            >
-              <img src={drop.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
-              <span className="who">{drop.userName}</span>
-              <span className="what">{shortName(drop.item.name)}</span>
-              <span className="sum">{money(drop.item.price)} ₽</span>
-            </div>
-          ))}
-        </div>
-      </div>
-    </section>
+    </div>
   );
 }
 
@@ -175,12 +128,7 @@ function TabBar() {
   return (
     <nav className="tabbar" aria-label="Навигация по разделам">
       {items.map((item) => (
-        <Link
-          key={item.to}
-          className="tab"
-          to={item.to}
-          aria-current={path === item.to ? 'page' : undefined}
-        >
+        <Link key={item.to} className="tab" to={item.to} aria-current={path === item.to ? 'page' : undefined}>
           {item.icon}
           {item.label}
         </Link>
@@ -199,17 +147,15 @@ function Footer() {
           <div className="footerBrand">
             <Link className="wordmark" to="/">
               <span className="bolt" aria-hidden="true">
-                <svg width="16" height="18" viewBox="0 0 16 20" fill="none" aria-hidden="true">
-                  <path d="M9.4 1 2 11.6h4.6L6 19l7.5-10.7H8.9L9.4 1Z" fill="currentColor" />
-                </svg>
+                <DropGlyph size={17} />
               </span>
               <span>
                 BUBS<em>DROP</em>
               </span>
             </Link>
             <p>
-              Кейсы Counter-Strike 2 с официальными шансами Valve. Открытие, инвентарь и история дропов — в одном
-              месте.
+              Кейсы Counter-Strike 2 с официальными шансами Valve. Капли — внутренняя валюта 1:1 к рублю, вывести
+              можно только скины.
             </p>
           </div>
           <div className="footerCols">
@@ -231,8 +177,8 @@ function Footer() {
           <span className="ageBadge" aria-label="Только для совершеннолетних">
             18+
           </span>
-          <strong>Демонстрационная сборка.</strong> Сейчас баланс пополняется виртуальными кредитами, реальные платежи
-          и вывод предметов отключены. Проект независимый и не связан с Valve Corporation; Counter-Strike и Steam —
+          <strong>Демонстрационная сборка.</strong> Сейчас пополнение имитируется: капли начисляются без оплаты,
+          вывод скинов отключён. Проект независимый и не связан с Valve Corporation; Counter-Strike и Steam —
           товарные знаки Valve. Скины в инвентаре — виртуальные предметы. Азартные игры доступны только
           совершеннолетним и только там, где это разрешено законом: если игра перестала приносить удовольствие,
           остановитесь. Каталог предметов: ByMykel/CSGO-API, изображения — Steam CDN.
@@ -281,7 +227,7 @@ function AuthModal() {
         <div className="modalHead">
           <div>
             <h2>Вход в BUBS DROP</h2>
-            <p className="modalSub">Профиль хранит баланс, инвентарь и историю открытий.</p>
+            <p className="modalSub">Профиль хранит капли, инвентарь и историю открытий.</p>
           </div>
           <button className="closeBtn" onClick={() => setAuthOpen(false)} aria-label="Закрыть">
             <X size={17} />
@@ -293,8 +239,8 @@ function AuthModal() {
           Войти через Steam
         </button>
         <p className="modalNote">
-          Steam-вход заработает после публикации домена: Steam проверяет домен в поле <b>realm</b>. На VPS это одна
-          переменная окружения — <code>STEAM_REALM</code>.
+          Steam-вход включается доменом: Steam проверяет <b>realm</b>. На VPS это одна переменная окружения —{' '}
+          <code>STEAM_REALM</code>.
         </p>
 
         <div className="divider">или</div>
@@ -303,8 +249,7 @@ function AuthModal() {
           Продолжить в демо-режиме
         </button>
         <p className="modalNote">
-          Демо-профиль сразу получает 5 000 ₽ виртуальных кредитов. Реальных платежей и выводов в демо нет — это нужно
-          для проверки механики.
+          Демо-профиль получает 5 000 капель. Реальных платежей и выводов в демо нет — проверяем механику.
         </p>
       </div>
     </Overlay>
@@ -336,10 +281,10 @@ function DepositModal() {
     try {
       const data = await api.post<{ balance: number }>('/api/wallet/demo-topup', { amount });
       setUser({ ...user, balance: data.balance });
-      toast(`Начислено ${money(amount)} ₽ демо-кредитов`, 'ok');
+      toast(`Зачислено ${money(amount)} капель — 1:1 к рублю`, 'ok');
       setDepositOpen(false);
     } catch {
-      toast('Не удалось начислить кредиты', 'error');
+      toast('Не удалось начислить капли', 'error');
     } finally {
       setBusy(false);
     }
@@ -347,43 +292,100 @@ function DepositModal() {
 
   return (
     <Overlay onClose={() => setDepositOpen(false)}>
-      <div className="modalCard">
+      <div className="modalCard modalWide">
         <div className="modalHead">
           <div>
             <h2>Пополнение</h2>
-            <p className="modalSub">В демо-сборке начисляем виртуальные кредиты без оплаты.</p>
+            <p className="modalSub">Рубли превращаются в капли по курсу 1:1. Обратного обмена нет: вывести можно только скины.</p>
           </div>
           <button className="closeBtn" onClick={() => setDepositOpen(false)} aria-label="Закрыть">
             <X size={17} />
           </button>
         </div>
 
-        <div className="amountRow">
-          {[500, 1000, 2500, 5000].map((value) => (
-            <button key={value} aria-pressed={amount === value} onClick={() => setAmount(value)}>
-              {money(value)} ₽
+        <div className="depositGrid">
+          <div>
+            <label className="field">
+              <span>Сумма, ₽</span>
+              <input
+                type="number"
+                min={100}
+                max={50000}
+                step={100}
+                value={amount}
+                onChange={(event) => setAmount(Math.min(50000, Math.max(0, Number(event.target.value))))}
+              />
+            </label>
+            <div className="amountRow">
+              {[500, 1000, 2500, 5000].map((value) => (
+                <button key={value} aria-pressed={amount === value} onClick={() => setAmount(value)}>
+                  {money(value)}
+                </button>
+              ))}
+            </div>
+            <div className="convertLine">
+              <span>{money(amount)} ₽</span>
+              <span aria-hidden="true">→</span>
+              <Coins value={amount} size={13} />
+            </div>
+            <button className="btn btnGreen btnBlock" onClick={() => void submit()} disabled={busy || amount < 100}>
+              {busy ? 'Зачисляем…' : `Пополнить на ${money(amount)}`}
             </button>
-          ))}
+            <p className="modalNote">
+              В демо деньги не списываются. В проде здесь будет провайдер: карта, СБП или крипта, вебхук с подписью и
+              двойная запись в леджере.
+            </p>
+          </div>
+          <div className="methods">
+            <span className="methodsTitle">Способы оплаты</span>
+            {['Карта РФ / СБП', 'Visa · Mastercard', 'Крипта (USDT, BTC, TON)'].map((method) => (
+              <span className="methodChip" key={method}>
+                {method}
+                <em>скоро</em>
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+function SettingsModal() {
+  const { settingsOpen, setSettingsOpen, muted, toggleMuted, reduceMotion, toggleReduceMotion } = useApp();
+  if (!settingsOpen) return null;
+  return (
+    <Overlay onClose={() => setSettingsOpen(false)}>
+      <div className="modalCard">
+        <div className="modalHead">
+          <div>
+            <h2>Настройки</h2>
+            <p className="modalSub">Звук, движение и язык. Сохраняются в этом браузере.</p>
+          </div>
+          <button className="closeBtn" onClick={() => setSettingsOpen(false)} aria-label="Закрыть">
+            <X size={17} />
+          </button>
         </div>
 
-        <label className="field">
-          <span>Сумма, ₽</span>
-          <input
-            type="number"
-            min={100}
-            max={50000}
-            step={100}
-            value={amount}
-            onChange={(event) => setAmount(Math.min(50000, Math.max(0, Number(event.target.value))))}
-          />
-        </label>
-
-        <button className="btn btnPrimary btnBlock" onClick={() => void submit()} disabled={busy || amount < 100}>
-          {busy ? 'Начисляем…' : `Начислить ${money(amount)} ₽`}
-        </button>
+        <div className="settingsRow">
+          <span>Звук рулетки</span>
+          <button className="switch" aria-pressed={!muted} onClick={toggleMuted}>
+            <span />
+          </button>
+        </div>
+        <div className="settingsRow">
+          <span>Меньше движения</span>
+          <button className="switch" aria-pressed={reduceMotion} onClick={toggleReduceMotion}>
+            <span />
+          </button>
+        </div>
+        <div className="settingsRow">
+          <span>Язык</span>
+          <span className="settingsStatic">Русский</span>
+        </div>
         <p className="modalNote">
-          Эквайринг, СБП и крипта подключаются на этапе 4: сервер уже отдаёт события в единый кошелёк, платёжному
-          провайдеру останется прислать подписанный вебхук.
+          «Меньше движения» отключает анимации рулетки, ленты и переходов — как системная настройка
+          <code>prefers-reduced-motion</code>.
         </p>
       </div>
     </Overlay>
@@ -430,17 +432,21 @@ function Routes() {
 
 export function App() {
   return (
-    <>
-      <Header />
-      <Ticker />
-      <main id="main">
-        <Routes />
-      </main>
-      <Footer />
+    <div className="appShell">
+      <Sidebar />
+      <div className="appColumn">
+        <Header />
+        <FeedStrip />
+        <main id="main">
+          <Routes />
+        </main>
+        <Footer />
+      </div>
       <TabBar />
       <AuthModal />
       <DepositModal />
+      <SettingsModal />
       <Toasts />
-    </>
+    </div>
   );
 }

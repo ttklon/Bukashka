@@ -1,39 +1,36 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import type { CaseSummary } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
-import { money, RARITY_TINT } from '../lib/format.ts';
+import { money } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
+import { DropGlyph } from '../components/Coins.tsx';
 
 type Sort = 'popular' | 'cheap' | 'rich' | 'new';
 
 const SORTS: { key: Sort; label: string }[] = [
-  { key: 'popular', label: 'По умолчанию' },
+  { key: 'popular', label: 'Все' },
   { key: 'cheap', label: 'Дешевле' },
   { key: 'rich', label: 'Дороже' },
   { key: 'new', label: 'Новые' },
 ];
 
-function CaseCard({ item, featured }: { item: CaseSummary; featured: boolean }) {
+function CaseCard({ item, wide }: { item: CaseSummary; wide: boolean }) {
   return (
     <Link
       to={`/case/${item.id}`}
-      className={`caseCard${featured ? ' caseCardFeatured' : ''}`}
+      className={`caseCard${wide ? ' caseCardWide' : ''}`}
       style={{ ['--accent' as string]: item.accent }}
-      aria-label={`${item.name}: открыть за ${money(item.price)} рублей`}
+      aria-label={`${item.name}: открыть за ${money(item.price)} капель`}
     >
-      <span className="caseCardTop">топ {money(item.topItem.price)} ₽</span>
-      <div className="caseArt">
-        <img src={item.image} alt={item.name} loading={featured ? 'eager' : 'lazy'} referrerPolicy="no-referrer" />
-      </div>
+      <span className="caseArt">
+        <img src={item.image} alt={item.name} loading={wide ? 'eager' : 'lazy'} referrerPolicy="no-referrer" />
+      </span>
       <span className="caseName">{item.name}</span>
-      <div className="caseFoot">
-        <span className="casePrice">
-          {money(item.price)}
-          <span>₽</span>
-        </span>
-        <span className="caseItems">{item.items} предм.</span>
-      </div>
+      <span className="casePricePill">
+        <DropGlyph size={11} />
+        {money(item.price)}
+      </span>
     </Link>
   );
 }
@@ -43,6 +40,8 @@ export function Home() {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<Sort>('popular');
+  const [minPrice, setMinPrice] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -58,90 +57,121 @@ export function Home() {
     };
   }, []);
 
+  const ceiling = useMemo(() => Math.max(500, ...cases.map((item) => item.price)), [cases]);
+
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    let list = needle ? cases.filter((item) => item.name.toLowerCase().includes(needle)) : [...cases];
-    if (sort === 'cheap') list.sort((a, b) => a.price - b.price);
-    if (sort === 'rich') list.sort((a, b) => b.topItem.price - a.topItem.price);
-    if (sort === 'new') list.sort((a, b) => b.released.localeCompare(a.released));
+    const from = Number(minPrice) || 0;
+    const to = Number(maxPrice) || Number.POSITIVE_INFINITY;
+    let list = cases.filter((item) => item.price >= from && item.price <= to);
+    if (needle) list = list.filter((item) => item.name.toLowerCase().includes(needle));
+    if (sort === 'cheap') list = [...list].sort((a, b) => a.price - b.price);
+    if (sort === 'rich') list = [...list].sort((a, b) => b.topItem.price - a.topItem.price);
+    if (sort === 'new') list = [...list].sort((a, b) => b.released.localeCompare(a.released));
     return list;
-  }, [cases, query, sort]);
+  }, [cases, query, sort, minPrice, maxPrice]);
 
   const totalItems = cases.reduce((sum, item) => sum + item.items, 0);
+  const reset = () => {
+    setQuery('');
+    setMinPrice('');
+    setMaxPrice('');
+    setSort('popular');
+  };
 
   return (
-    <>
-      <section className="container hero">
-        <div className="heroCopy">
-          <span className="heroKicker">
-            <span className="dot" aria-hidden="true" />
-            демо · counter-strike 2
-          </span>
-          <h1 className="heroTitle">
-            Скины из
-            <br />
-            кейсов
-            <span>CS2</span>
+    <div className="container page home">
+      <section className="banner" aria-labelledby="catalog-title">
+        <div className="bannerCopy">
+          <span className="bannerTag">Counter-Strike 2 · демо</span>
+          <h1 id="catalog-title">
+            Кейсы <em>CS2</em>
           </h1>
-          <p className="heroLead">
-            Официальные шансы Valve, проверяемый дроп и мгновенная продажа. Цены и вероятности видны до открытия,
-            а результат можно пересчитать по сидам.
+          <p>
+            Официальные шансы Valve, проверяемый дроп и мгновенная продажа. Цена и содержимое видны до открытия,
+            результат считается на сервере.
           </p>
-          <div className="heroActions">
+          <div className="bannerActions">
             <a className="btn btnPrimary" href="#catalog">
-              Выбрать кейс
+              Открыть кейс
             </a>
-            <Link className="btn" to="/how">
-              Как это работает
+            <Link className="btn" to="/fair">
+              Как проверяем дроп
             </Link>
           </div>
-          <div className="heroFacts">
-            <div className="fact">
-              <b>{cases.length || '—'}</b>
-              <span>кейсов в каталоге</span>
-            </div>
-            <div className="fact">
-              <b>{totalItems ? totalItems.toLocaleString('ru-RU') : '—'}</b>
-              <span>предметов внутри</span>
-            </div>
-            <div className="fact">
-              <b>0,26%</b>
-              <span>шанс на ★ предмет</span>
-            </div>
+          <div className="bannerStats">
+            <span>
+              <b>{cases.length || '—'}</b> кейсов
+            </span>
+            <span>
+              <b>{totalItems ? totalItems.toLocaleString('ru-RU') : '—'}</b> предметов
+            </span>
+            <span>
+              <b>0,26%</b> на ★
+            </span>
           </div>
         </div>
-
-        <div className="heroArt">
-          <img src="/art/mascot.png" alt="Бабс — героиня BUBS DROP — рядом с открытым кейсом" fetchPriority="high" />
-          <span className="sticker">проверяемый дроп</span>
-          <span className="sticker stickerSecond">18+ · без реальных ставок</span>
+        <div className="bannerArt" aria-hidden="true">
+          <img src="/art/mascot.png" alt="" fetchPriority="high" />
+          <span className="bannerSticker">проверяемый дроп</span>
         </div>
       </section>
 
-      <section className="container section" id="catalog" aria-labelledby="catalog-title">
-        <div className="sectionHead">
-          <div>
-            <span className="eyebrow">Каталог</span>
-            <h2 className="sectionTitle" id="catalog-title">
-              Все кейсы CS2
-            </h2>
-          </div>
-          <p className="sectionNote">
-            Цена кейса фиксированная, содержимое — только реальные предметы из этого кейса в игре.
-          </p>
-        </div>
-
+      <section id="catalog" aria-label="Каталог кейсов">
         <div className="catalogBar">
           <label className="searchField">
             <Search size={16} aria-hidden="true" />
             <span className="visually-hidden">Поиск кейса по названию</span>
             <input
               type="search"
-              placeholder="Найти кейс"
+              placeholder="Поиск по названию"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
+            {query && (
+              <button className="searchClear" onClick={() => setQuery('')} aria-label="Очистить поиск">
+                <X size={14} />
+              </button>
+            )}
           </label>
+
+          <div className="priceInputs">
+            <label>
+              <span className="visually-hidden">Цена от</span>
+              <input
+                type="number"
+                min={0}
+                placeholder="от"
+                value={minPrice}
+                onChange={(event) => setMinPrice(event.target.value)}
+              />
+            </label>
+            <span aria-hidden="true">—</span>
+            <label>
+              <span className="visually-hidden">Цена до</span>
+              <input
+                type="number"
+                min={0}
+                placeholder="до"
+                value={maxPrice}
+                onChange={(event) => setMaxPrice(event.target.value)}
+              />
+            </label>
+          </div>
+
+          <label className="rangeField">
+            <span className="visually-hidden">Максимальная цена</span>
+            <input
+              type="range"
+              min={0}
+              max={Math.ceil(ceiling / 100) * 100}
+              step={100}
+              value={Number(maxPrice) || Math.ceil(ceiling / 100) * 100}
+              onChange={(event) => setMaxPrice(event.target.value)}
+            />
+            <small>до {money(Number(maxPrice) || Math.ceil(ceiling / 100) * 100)}</small>
+          </label>
+
           <div className="segmented" role="group" aria-label="Сортировка кейсов">
             {SORTS.map((item) => (
               <button key={item.key} aria-pressed={sort === item.key} onClick={() => setSort(item.key)}>
@@ -149,31 +179,37 @@ export function Home() {
               </button>
             ))}
           </div>
-          <span className="catalogCount">
-            {loading ? 'загружаем…' : `${visible.length} из ${cases.length}`}
+
+          <button className="btn btnSm catalogReset" onClick={reset}>
+            Сбросить
+          </button>
+        </div>
+
+        <div className="catalogMeta">
+          <span>
+            {loading ? 'Загружаем каталог…' : `${visible.length} ${visible.length === 1 ? 'кейс' : 'кейсов'}`}
           </span>
+          <span className="catalogHint">цена фиксированная · шансы внутри кейса</span>
         </div>
 
         <div className="caseGrid">
           {loading
-            ? Array.from({ length: 8 }).map((_, index) => <div className="skeletonRow" key={index} />)
-            : visible.map((item, index) => (
-                <CaseCard key={item.id} item={item} featured={index === 0 && !query && sort === 'popular'} />
-              ))}
+            ? Array.from({ length: 10 }).map((_, index) => <div className="skeletonRow" key={index} />)
+            : visible.map((item, index) => <CaseCard key={item.id} item={item} wide={index === 2 && !query} />)}
         </div>
 
         {!loading && visible.length === 0 && (
           <div className="empty">
             <h2>Ничего не нашлось</h2>
-            <p>Попробуйте другое название — например, «Chroma» или «Kilowatt».</p>
-            <button className="btn btnSm" onClick={() => setQuery('')}>
-              Сбросить поиск
+            <p>Попробуйте другое название или расширьте диапазон цены.</p>
+            <button className="btn btnSm" onClick={reset}>
+              Сбросить фильтры
             </button>
           </div>
         )}
       </section>
 
-      <section className="container section" aria-labelledby="how-title">
+      <section className="section" aria-labelledby="how-title">
         <div className="sectionHead">
           <div>
             <span className="eyebrow">Механика</span>
@@ -182,7 +218,7 @@ export function Home() {
             </h2>
           </div>
           <p className="sectionNote">
-            Никаких скрытых шагов: вы видите цену, шансы и результат. Между нажатием и дропом — шесть секунд рулетки.
+            Между нажатием и дропом — шесть секунд рулетки. Результат известен серверу до начала анимации.
           </p>
         </div>
         <div className="steps">
@@ -190,16 +226,15 @@ export function Home() {
             <span className="stepNum">01</span>
             <h3>Смотрите содержимое</h3>
             <p>
-              В каждом кейсе — реальный пул предметов с шансами по редкости и текущей ценой. Ожидаемая стоимость
-              и преимущество площадки тоже открыты.
+              В кейсе — реальные предметы с шансами по редкости и ценой Steam. Ожидаемая стоимость и маржа открыты.
             </p>
           </article>
           <article className="step">
             <span className="stepNum">02</span>
             <h3>Открываете кейс</h3>
             <p>
-              Сервер бросает кубик по вашему клиентскому сиду и хешу серверного. Рулетка только показывает уже
-              посчитанный результат — подкрутить её из браузера нельзя.
+              Сервер бросает кубик по вашему клиентскому сиду и хешу серверного. Рулетка показывает уже посчитанный
+              результат.
             </p>
           </article>
           <article className="step">
@@ -207,42 +242,51 @@ export function Home() {
             <h3>Забираете или продаёте</h3>
             <p>
               Скин остаётся в инвентаре или уходит на баланс за 90% цены. Вывод в Steam подключим вместе с
-              трейд-ботом — он помечен в плане работ.
+              трейд-ботом.
             </p>
           </article>
         </div>
       </section>
 
-      <section className="container section" aria-labelledby="fair-title">
-        <div className="panel" style={{ display: 'grid', gap: '0.9rem' }}>
+      <section className="section" aria-labelledby="fair-title">
+        <div className="honesty">
           <div>
             <span className="eyebrow">Честность</span>
-            <h2 className="sectionTitle" id="fair-title" style={{ marginBlock: '0.3rem 0.5rem' }}>
+            <h2 className="sectionTitle" id="fair-title">
               Дроп можно проверить
             </h2>
-          </div>
-          <p style={{ color: 'var(--muted)', maxWidth: '66ch' }}>
-            До открытия вы видите хеш серверного сида. После ротации сида сервер раскрывает его целиком — и любой
-            может пересчитать HMAC-SHA256 и убедиться, что предмет выпал именно из этого ролла.
-          </p>
-          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+            <p>
+              До открытия вы видите хеш серверного сида. После ротации сервер раскрывает его целиком — и любой может
+              пересчитать HMAC-SHA256 и убедиться, что предмет выпал именно из этого ролла.
+            </p>
             <Link className="btn btnSm" to="/fair">
               Открыть проверку сидов
             </Link>
-            <span
-              className="fairStrip"
-              style={{ margin: 0, background: 'rgb(95 242 224 / 0.05)' }}
-              aria-hidden="true"
-            >
-              <span
-                className="swatch"
-                style={{ ['--tier' as string]: RARITY_TINT.Extraordinary, width: 8, height: 8 }}
-              />
-              0,26% на ★ предмет · 79,92% на армейское · 3,20% на засекреченное
-            </span>
           </div>
+          <dl className="oddsTable">
+            <div>
+              <dt>Армейское</dt>
+              <dd>79,92%</dd>
+            </div>
+            <div>
+              <dt>Запрещённое</dt>
+              <dd>15,98%</dd>
+            </div>
+            <div>
+              <dt>Засекреченное</dt>
+              <dd>3,20%</dd>
+            </div>
+            <div>
+              <dt>Тайное</dt>
+              <dd>0,64%</dd>
+            </div>
+            <div>
+              <dt>★ редкое</dt>
+              <dd>0,26%</dd>
+            </div>
+          </dl>
         </div>
       </section>
-    </>
+    </div>
   );
 }
