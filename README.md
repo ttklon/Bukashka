@@ -36,6 +36,9 @@
 - **Поддержка**: обращения с перепиской прямо в профиле, очередь и ответы в админке.
 - **Рефералка**: `/?ref=код`, 5% от первого пополнения приглашённого в леджер.
 - **2FA админки**: `ADMIN_TOTP_SECRET` (RFC 6238), cookie-сессия на 8 часов.
+- **Антифрод-флаги**: общие IP, депозиты/выводы за 24 часа, очередь — в карточке пользователя.
+- **Метрики**: `/metrics` в формате Prometheus, доступ по токену или с приватных IP.
+- **Поиск**: `Ctrl/Cmd+K` или `/` — кейсы и скины с переходом в кейс или на апгрейд с целью.
 - **Данные**: экспорт операций в CSV, удаление персональных данных (имя, аватар, Steam ID, Trade URL) с сохранением
   финансовых записей; напоминание о часовой сессии.
 - **Правила** (`/legal`): капли и курс, вывод скинами, 18+, трейд-лок, отношение к Valve, данные и
@@ -69,6 +72,7 @@ npm run ingest         # http://localhost:4000 — приёмка видео р�
 npm run typecheck
 npm test               # node:test: ролл, каталог, леджер
 npm run verify         # typecheck + тесты + production build
+npm run loadtest -- --url http://localhost:3000 --seconds 10 --concurrency 20
 ```
 
 Переменные окружения: `PORT`,`HOST`,`STATE_PATH`,`LOG_LEVEL`,`PUBLIC_URL`,`STEAM_REALM`,`STEAM_API_KEY`,
@@ -84,7 +88,7 @@ API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/ap
 `/api/withdrawals`, `/api/withdrawals/:id/cancel`, `/api/inventory/:uid/withdraw`, `/api/contract`,
 `/api/cases/:id/open-batch`,
 `/api/wallet/invoices`, `/api/wallet/webhook`, `/api/steam/inventory`, `/api/deposits`,
-`/api/me/limits`, `/api/me/self-exclusion`, `/api/notifications`, `/api/support/tickets`,
+`/api/me/limits`, `/api/me/self-exclusion`, `/api/notifications`, `/api/support/tickets`, `/api/items/:id`, `/metrics`,
 `/api/me/referral`, `/api/referral/track`, `/api/auth/dev` (только dev),
 `/api/admin/overview`, `/api/admin/users`, `/api/admin/users/:id/{adjust,block}`, `/api/admin/audit`,
 `/api/admin/deposits`, `/api/admin/deposits/:id/{accept,reject}`, `/api/admin/invoices`,

@@ -59,6 +59,7 @@ nano deploy/.env
 | `PUBLIC_URL` | `https://<домен>` — return_url после оплаты |
 | `YOOKASSA_SHOP_ID`, `YOOKASSA_SECRET_KEY` | ключи магазина ЮKassa |
 | `ADMIN_TOTP_SECRET` | Base32-секрет для 2FA админки (рекомендуется) |
+| `METRICS_TOKEN` | токен для `/metrics` (без него — только приватные IP) |
 | `DEV_LOGIN` | `off`: на проде роут всё равно не существует |
 
 Ключ для админки:
@@ -224,6 +225,34 @@ Callback: `https://<домен>/auth/steam/callback`. Отдельно реги�
 
 Возвраты: делаются в кабинете ЮKassa; после возврата вручную отметьте счёт (в плане — авто-обработка
 `refund.succeeded` и списание капель, если они ещё не потрачены).
+
+## Метрики и мониторинг
+
+`GET /metrics` отдаёт Prometheus-формат: запросы, ошибки 5xx, логины, открытия, апгрейды, счета, депозиты,
+очереди, баланс и пользователей. Без `METRICS_TOKEN` эндпоинт отвечает только на приватные адреса (127.0.0.1,
+10/8, 172.16/12, 192.168/16) — этого достаточно для скрейпа из docker-сети. Снаружи задайте токен и передавайте
+его как `Authorization: Bearer <token>`.
+
+Нагрузочный тест витрины (без игр и балансов):
+
+```bash
+npm run loadtest -- --url http://127.0.0.1:3000 --seconds 10 --concurrency 20
+```
+
+На dev-машине это даёт ~3 400 rps и p95 около 8 мс на каталоге; на VPS цифры зависят от ядра и Caddy.
+
+Пример скрейпа:
+
+```yaml
+scrape_configs:
+  - job_name: bubs-drop
+    static_configs:
+      - targets: ['app:3000']
+    metrics_path: /metrics
+```
+
+Алерты, которые имеет смысл повесить сразу: `rate(bubs_errors_5xx_total[5m]) > 0.05`, рост
+`bubs_errors_5xx_total` за 10 минут, отсутствие `bubs_invoices_paid_total` при активных счетах.
 
 ## Бонусы и рефералка
 

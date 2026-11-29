@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "verify": "npm run typecheck && npm test && npm run build",
     "backup": "bash deploy/backup.sh",
-    "test": "node --experimental-strip-types --test tests/*.test.ts"
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "loadtest": "node --experimental-strip-types tools/load-test.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

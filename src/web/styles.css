@@ -6503,3 +6503,277 @@ a.chip {
     max-width: 100%;
   }
 }
+
+.badgeRisk {
+  padding: 1px 6px;
+  border: 1px solid color-mix(in oklab, var(--gold) 45%, var(--line));
+  border-radius: 4px;
+  font-size: 0.56rem;
+  letter-spacing: 0.04em;
+  color: #f4d493;
+}
+
+.adminFlags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-block: 0.2rem 0.5rem;
+}
+
+.adminFlag {
+  padding: 2px 8px;
+  border: 1px solid color-mix(in oklab, var(--danger) 35%, var(--line));
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--danger) 8%, transparent);
+  font-size: 0.6rem;
+  color: #ffb3a9;
+}
+
+/* ─────────────────────────── юридические страницы ─────────────────────────── */
+
+.legalNav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-block: 0.8rem 1rem;
+}
+
+.legalNav a {
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #14161b;
+  color: var(--muted);
+  font-size: 0.72rem;
+  text-decoration: none;
+}
+
+.legalNav a:hover {
+  color: var(--ink);
+  border-color: #3c4049;
+}
+
+.legalNav a.isOn {
+  border-color: color-mix(in oklab, var(--mint) 45%, var(--line));
+  color: var(--ink);
+  background: color-mix(in oklab, var(--mint) 10%, #14161b);
+}
+
+.legalLayout {
+  display: grid;
+  grid-template-columns: 214px minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.legalToc {
+  position: sticky;
+  top: 76px;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #121419;
+}
+
+.legalTocTitle {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.legalTocTitle svg {
+  color: var(--mint);
+}
+
+.legalToc ol {
+  margin: 0.5rem 0 0;
+  padding-inline-start: 1.1rem;
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.72rem;
+}
+
+.legalToc a {
+  color: var(--ink-dim);
+  text-decoration: none;
+}
+
+.legalToc a:hover {
+  color: var(--mint);
+}
+
+.legalBody {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.legalSection {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #14161b;
+  scroll-margin-top: 80px;
+}
+
+.legalSection h2 {
+  margin-block: 0 0.4rem;
+  font-size: 1rem;
+}
+
+.legalSection p {
+  margin-block: 0.35rem 0;
+  font-size: 0.8rem;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+.legalUpdated {
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+@media (max-width: 860px) {
+  .legalLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .legalToc {
+    position: static;
+  }
+}
+
+/* ─────────────────────────── поиск ─────────────────────────── */
+
+.searchOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: clamp(60px, 12vh, 140px) 14px 20px;
+  background: rgb(6 7 10 / 0.7);
+  backdrop-filter: blur(6px);
+}
+
+.searchPanel {
+  width: min(620px, 100%);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #15171c;
+  box-shadow: 0 30px 70px rgb(0 0 0 / 0.55);
+  overflow: hidden;
+}
+
+.searchInputRow {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.7rem 0.8rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.searchInputRow svg {
+  color: var(--muted);
+  flex: none;
+}
+
+.searchInputRow input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.92rem;
+}
+
+.searchInputRow input:focus {
+  outline: none;
+}
+
+.searchHint {
+  padding: 0.9rem 1rem;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.searchResults {
+  max-height: min(60vh, 460px);
+  overflow-y: auto;
+  padding: 0.4rem;
+}
+
+.searchGroup + .searchGroup {
+  margin-block-start: 0.4rem;
+  border-block-start: 1px solid var(--line-soft);
+  padding-block-start: 0.4rem;
+}
+
+.searchGroupTitle {
+  display: block;
+  padding: 0.25rem 0.45rem;
+  font-size: 0.58rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.searchRow {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.35rem 0.45rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-dim);
+  font-family: inherit;
+  font-size: 0.8rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.searchRow:hover,
+.searchRow:focus-visible {
+  background: #1d2027;
+  outline: none;
+}
+
+.searchRow img {
+  width: 34px;
+  height: 26px;
+  object-fit: contain;
+}
+
+.searchRow span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.searchRow b {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.72rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 720px) {
+  .searchBtn {
+    display: none;
+  }
+
+  .searchOverlay {
+    padding-block-start: 54px;
+  }
+}

@@ -31,6 +31,11 @@ interface AdminUser {
   depositedTotal: number;
   withdrawals: number;
   risk: number;
+  lastIp: string | null;
+  sameIp: number;
+  flags: string[];
+  deposits24h: number;
+  withdrawals24h: number;
 }
 
 type AdminWithdrawal = WithdrawalRequest & { userId: string; userName: string; userBlocked: boolean };
@@ -47,6 +52,9 @@ interface Overview {
     upgrades: number;
     spent: number;
     pendingWithdrawals: number;
+    pendingDeposits: number;
+    openTickets: number;
+    multiIp: number;
   };
   users: AdminUser[];
   audit: AuditEntry[];
@@ -355,6 +363,18 @@ export function Admin() {
               <span>Заблокировано</span>
               <b>{overview.totals.blocked}</b>
             </div>
+            <div className="statTile">
+              <span>Депозиты в очереди</span>
+              <b>{overview.totals.pendingDeposits}</b>
+            </div>
+            <div className="statTile">
+              <span>Обращения</span>
+              <b>{overview.totals.openTickets}</b>
+            </div>
+            <div className="statTile">
+              <span>Общие IP (мультиаккаунт)</span>
+              <b>{overview.totals.multiIp}</b>
+            </div>
           </div>
 
           <div className="adminLayout">
@@ -394,6 +414,7 @@ export function Admin() {
                       <b>{user.name}</b>
                       <em>{user.steamId ? `steam ${user.steamId.slice(0, 6)}…` : user.id.slice(0, 8)}</em>
                       {user.blocked && <span className="badgeBlocked">блок</span>}
+                      {user.sameIp >= 2 && <span className="badgeRisk">IP ×{user.sameIp}</span>}
                     </span>
                     <span className="adminNum">{money(user.balance)}</span>
                     <span className="adminNum">{user.inventory}</span>
@@ -437,7 +458,31 @@ export function Admin() {
                       <dt>nonce</dt>
                       <dd>{selected.nonce}</dd>
                     </div>
+                    <div>
+                      <dt>Последний IP</dt>
+                      <dd>{selected.lastIp ?? '—'}</dd>
+                    </div>
+                    <div>
+                      <dt>Аккаунтов на IP</dt>
+                      <dd>{selected.sameIp}</dd>
+                    </div>
+                    <div>
+                      <dt>Депозитов / выводов за 24 ч</dt>
+                      <dd>
+                        {selected.deposits24h} / {selected.withdrawals24h}
+                      </dd>
+                    </div>
                   </dl>
+
+                  {selected.flags.length > 0 && (
+                    <div className="adminFlags">
+                      {selected.flags.map((flag) => (
+                        <span className="adminFlag" key={flag}>
+                          {flag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
                   <label className="field">
                     <span>Корректировка, капель (+/−)</span>

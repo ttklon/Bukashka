@@ -83,6 +83,22 @@ const PORT = Number(process.env.PORT ?? 3000);
 const STEAM_OPENID_BASE = (process.env.STEAM_OPENID_BASE ?? 'https://steamcommunity.com').replace(/\/+$/, '');
 const DEPOSIT_BONUS_PERCENT = Math.max(0, Math.min(50, Number(process.env.DEPOSIT_BONUS_PERCENT ?? 10)));
 const DEPOSIT_BONUS_MAX = Math.max(0, Number(process.env.DEPOSIT_BONUS_MAX ?? 5000));
+const METRICS_TOKEN = process.env.METRICS_TOKEN ?? '';
+
+const counters = {
+  requests: 0,
+  errors5xx: 0,
+  responseMs: 0,
+  opens: 0,
+  upgrades: 0,
+  contracts: 0,
+  invoicesCreated: 0,
+  invoicesPaid: 0,
+  depositsCreated: 0,
+  depositsAccepted: 0,
+  logins: 0,
+  tickets: 0,
+};
 const HOST = process.env.HOST ?? '0.0.0.0';
 const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
 const SESSION_COOKIE = 'bubs_sid';
@@ -108,6 +124,12 @@ if (existsSync(DIST)) {
     index: false,
   });
 }
+
+app.addHook('onResponse', async (req, reply) => {
+  counters.requests += 1;
+  if (reply.statusCode >= 500) counters.errors5xx += 1;
+  counters.responseMs += reply.elapsedTime ?? 0;
+});
 
 /* ─────────────────────────── безопасность ─────────────────────────── */
 
@@ -177,6 +199,7 @@ app.get('/api/auth/dev/available', async () => ({ available: DEV_LOGIN }));
 
 app.post('/api/auth/dev', async (req, reply) => {
   if (!DEV_LOGIN) return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
+  counters.logins += 1;
   if (limited(`ip:${req.ip}`, 30, 600_000)) {
     return reply.status(429).send({ error: 'Слишком много dev-профилей с одного адреса', code: 'rate_limited' });
   }
@@ -188,6 +211,10 @@ app.post('/api/auth/dev', async (req, reply) => {
     referredBy: referrer?.id ?? null,
     regIp: req.ip,
   });
+  user.lastIp = req.ip;
+  updateUser(user);
+  user.lastIp = req.ip;
+  updateUser(user);
   const token = createSession(user.id);
   reply.setCookie(SESSION_COOKIE, token, {
     path: '/',
@@ -263,6 +290,7 @@ app.get('/auth/steam/callback', async (req, reply) => {
   }
 
   const steamId = match[1];
+  counters.logins += 1;
   let user = userBySteamId(steamId);
   if (!user) {
     const referrer = userByRefCode(String(req.cookies[REF_COOKIE] ?? ''));
@@ -304,6 +332,8 @@ app.get('/auth/steam/callback', async (req, reply) => {
     }
   }
 
+  user.lastIp = req.ip;
+  updateUser(user);
   const token = createSession(user.id);
   reply.setCookie(SESSION_COOKIE, token, {
     path: '/',
@@ -363,6 +393,12 @@ app.get('/api/items', async (req) => {
     offset: query.offset ? Number(query.offset) : undefined,
   });
   return { ...data, prices: priceSource };
+});
+
+app.get('/api/items/:id', async (req, reply) => {
+  const item = findTarget((req.params as { id: string }).id);
+  if (!item) return reply.status(404).send({ error: 'Предмет не найден', code: 'not_found' });
+  return { item };
 });
 
 app.get('/api/items/nearest', async (req, reply) => {
@@ -474,6 +510,7 @@ app.post('/api/support/tickets', async (req, reply) => {
     return reply.status(429).send({ error: 'Слишком много обращений. Попробуйте позже.', code: 'rate_limited' });
   }
   const ticket = createTicket({ userId: user.id, subject: cleanSubject, text: cleanText });
+  counters.tickets += 1;
   addAudit({
     id: randomUUID(),
     at: new Date().toISOString(),
@@ -648,6 +685,7 @@ function settleInvoice(invoiceId: string) {
   if (!user) return { ok: false as const, code: 'no_user' };
   invoice.status = 'paid';
   invoice.paidAt = new Date().toISOString();
+  counters.invoicesPaid += 1;
   applyBalance(user, invoice.amount, 'deposit', `пополнение · ${invoice.provider}`, invoice.id);
   user.depositedTotal += invoice.amount;
   addHistory(user, {
@@ -751,6 +789,7 @@ app.post('/api/wallet/invoices', async (req, reply) => {
     returnUrl: `${PUBLIC_URL}/deposit?invoice=${invoice.id}`,
   });
   if (!payment) return reply.status(502).send({ error: 'Платёж не создался, попробуйте позже', code: error ?? 'provider_error' });
+  counters.invoicesCreated += 1;
   invoice.providerId = payment.id;
   invoice.confirmationUrl = payment.confirmationUrl;
   saveInvoice(invoice);
@@ -931,6 +970,7 @@ app.post('/api/deposits', async (req, reply) => {
     return reply.status(400).send({ error: 'Минимальная сумма депозита — 10 капель', code: 'below_minimum' });
   }
   const deposit = createDeposit({ userId: user.id, items, totalValue });
+  counters.depositsCreated += 1;
   addAudit({
     id: randomUUID(),
     at: new Date().toISOString(),
@@ -1011,6 +1051,7 @@ app.post('/api/admin/deposits/:id/accept', async (req, reply) => {
   updateUser(user);
   deposit.status = 'accepted';
   deposit.updatedAt = at;
+  counters.depositsAccepted += 1;
   saveDeposit(deposit);
   addAudit({
     id: randomUUID(),
@@ -1070,6 +1111,7 @@ function reelFor(caseId: string, winnerIndex: number, prize: ReturnType<typeof d
 app.post('/api/cases/:id/open', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  counters.opens += 1;
   const { id } = req.params as { id: string };
   const record = rawCase(id);
   if (!record) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
@@ -1222,6 +1264,7 @@ const CONTRACT_BAND_HIGH = 1.2;
 app.post('/api/contract', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  counters.contracts += 1;
   const { stakeUids } = (req.body ?? {}) as { stakeUids?: string[] };
   if (!guardPlay(user, reply)) return;
   if (!Array.isArray(stakeUids) || stakeUids.length < CONTRACT_MIN_ITEMS || stakeUids.length > CONTRACT_MAX_ITEMS) {
@@ -1451,6 +1494,7 @@ app.post('/api/withdrawals/:id/cancel', async (req, reply) => {
 app.post('/api/upgrade', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  counters.upgrades += 1;
   const { stakeUids, targetId } = (req.body ?? {}) as { stakeUids?: string[]; targetId?: string };
 
   if (!guardPlay(user, reply)) return;
@@ -1762,7 +1806,17 @@ app.post('/api/admin/session', async (req, reply) => {
   return { ok: true, totp: Boolean(ADMIN_TOTP_SECRET), expiresIn: 8 * 3600 };
 });
 
-function adminView(user: User) {
+function adminView(user: User, everyone: User[] = allUsers()) {
+  const dayAgo = Date.now() - 24 * 3_600_000;
+  const sameIp = user.regIp
+    ? everyone.filter((entry) => entry.id !== user.id && (entry.regIp === user.regIp || entry.lastIp === user.regIp)).length
+    : 0;
+  const flags: string[] = [];
+  if (sameIp >= 2) flags.push('мультиаккаунты');
+  if (user.blocked) flags.push('заблокирован');
+  if (user.limits.selfExclusionUntil) flags.push('самоисключение');
+  if (user.depositedTotal === 0 && user.balance >= 10_000) flags.push('баланс без депозита');
+  if (user.withdrawals.some((request) => request.status === 'pending')) flags.push('вывод в очереди');
   return {
     id: user.id,
     name: user.name,
@@ -1779,6 +1833,11 @@ function adminView(user: User) {
     depositedTotal: user.depositedTotal,
     withdrawals: user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length,
     risk: user.history.filter((entry) => entry.kind === 'upgrade').length,
+    lastIp: user.lastIp,
+    sameIp,
+    flags,
+    deposits24h: user.ledger.filter((entry) => entry.kind === 'deposit' && new Date(entry.at).getTime() > dayAgo).length,
+    withdrawals24h: user.withdrawals.filter((request) => new Date(request.createdAt).getTime() > dayAgo).length,
   };
 }
 
@@ -1802,12 +1861,18 @@ app.get('/api/admin/overview', async (req, reply) => {
         (sum, user) => sum + user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length,
         0,
       ),
+      pendingDeposits: allDeposits().filter((deposit) => deposit.status === 'pending').length,
+      openTickets: allTickets().filter((ticket) => ticket.status !== 'closed').length,
+      multiIp: users.filter((user) => {
+        if (!user.regIp) return false;
+        return users.filter((entry) => entry.id !== user.id && entry.regIp === user.regIp).length >= 2;
+      }).length,
     },
     users: users
       .slice()
       .sort((a, b) => b.stats.spent - a.stats.spent)
       .slice(0, 24)
-      .map(adminView),
+      .map((user) => adminView(user, users)),
     audit: auditSnapshot(20),
     feed: feedSnapshot(8),
   };
@@ -1818,7 +1883,8 @@ app.get('/api/admin/users', async (req, reply) => {
   const { q, limit } = req.query as { q?: string; limit?: string };
   const needle = (q ?? '').trim().toLowerCase();
   const size = Math.min(100, Math.max(1, Number(limit) || 50));
-  const list = allUsers()
+  const everyone = allUsers();
+  const list = everyone
     .filter((user) => {
       if (!needle) return true;
       return (
@@ -1829,7 +1895,7 @@ app.get('/api/admin/users', async (req, reply) => {
     })
     .sort((a, b) => b.stats.spent - a.stats.spent)
     .slice(0, size)
-    .map(adminView);
+    .map((user) => adminView(user, everyone));
   return { users: list, total: allUsers().length };
 });
 
@@ -2038,6 +2104,54 @@ app.get('/api/feed/stream', async (req, reply) => {
   return reply;
 });
 
+/* ─────────────────────────── метрики Prometheus ─────────────────────────── */
+
+function privateIp(rawIp: string): boolean {
+  const ip = rawIp.replace(/^::ffff:/, '');
+  return (
+    ip === '127.0.0.1' ||
+    ip === '::1' ||
+    ip.startsWith('10.') ||
+    ip.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(ip)
+  );
+}
+
+app.get('/metrics', async (req, reply) => {
+  const ip = req.ip ?? '0.0.0.0';
+  const provided = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '') || String((req.query as { token?: string }).token ?? '');
+  const allowed = METRICS_TOKEN ? provided === METRICS_TOKEN : privateIp(ip);
+  if (!allowed) return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
+
+  const users = allUsers();
+  const lines: string[] = [];
+  const metric = (name: string, help: string, typeGuess: string, values: [string, number][]) => {
+    lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${typeGuess}`);
+    for (const [label, value] of values) lines.push(`${name}${label} ${value}`);
+  };
+  metric('bubs_uptime_seconds', 'Время работы процесса', 'gauge', [['', Math.round(process.uptime())]]);
+  metric('bubs_requests_total', 'Обработанные HTTP-запросы', 'counter', [['', counters.requests]]);
+  metric('bubs_errors_5xx_total', 'Ответы 5xx', 'counter', [['', counters.errors5xx]]);
+  metric('bubs_response_ms_total', 'Суммарное время ответов, мс', 'counter', [['', Math.round(counters.responseMs)]]);
+  metric('bubs_logins_total', 'Успешные входы', 'counter', [['', counters.logins]]);
+  metric('bubs_opens_total', 'Запросы на открытие кейсов', 'counter', [['', counters.opens]]);
+  metric('bubs_upgrades_total', 'Запросы на апгрейд', 'counter', [['', counters.upgrades]]);
+  metric('bubs_contracts_total', 'Раскладки', 'counter', [['', counters.contracts]]);
+  metric('bubs_invoices_created_total', 'Созданные счета', 'counter', [['', counters.invoicesCreated]]);
+  metric('bubs_invoices_paid_total', 'Оплаченные счета', 'counter', [['', counters.invoicesPaid]]);
+  metric('bubs_deposits_created_total', 'Заявки на депозит скинов', 'counter', [['', counters.depositsCreated]]);
+  metric('bubs_deposits_accepted_total', 'Принятые депозиты', 'counter', [['', counters.depositsAccepted]]);
+  metric('bubs_tickets_total', 'Созданные обращения', 'counter', [['', counters.tickets]]);
+  metric('bubs_users', 'Пользователей', 'gauge', [['', users.length]]);
+  metric('bubs_users_blocked', 'Заблокированных', 'gauge', [['', users.filter((user) => user.blocked).length]]);
+  metric('bubs_balance_total', 'Суммарный баланс, капель', 'gauge', [['', users.reduce((sum, user) => sum + user.balance, 0)]]);
+  metric('bubs_sessions', 'Активные сессии', 'gauge', [['', sessionCount()]]);
+  metric('bubs_deposits_pending', 'Заявок на депозит в очереди', 'gauge', [['', allDeposits().filter((deposit) => deposit.status === 'pending').length]]);
+  metric('bubs_tickets_open', 'Открытых обращений', 'gauge', [['', allTickets().filter((ticket) => ticket.status !== 'closed').length]]);
+  reply.type('text/plain; version=0.0.4; charset=utf-8');
+  return `${lines.join('\n')}\n`;
+});
+
 /* ─────────────────────────── SEO-оболочка ─────────────────────────── */
 
 const SHELL_PATH = `${DIST}/index.html`;
@@ -2055,6 +2169,9 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
   '/fair': { title: 'Проверяемая честность — BUBS DROP', description: 'Формула ролла, сиды и nonce: проверьте любой дроп сами.' },
   '/how': { title: 'Как это работает — BUBS DROP', description: 'Как устроены кейсы, капли, шансы и вывод скинов.' },
   '/legal': { title: 'Правила и 18+ — BUBS DROP', description: 'Правила площадки, капли, вывод скинов и ответственная игра.' },
+  '/terms': { title: 'Пользовательское соглашение — BUBS DROP', description: 'Условия использования: аккаунт, капли, честность, ограничения и споры.' },
+  '/privacy': { title: 'Политика обработки данных — BUBS DROP', description: 'Какие данные получаем из Steam, зачем храним и как удалить.' },
+  '/refunds': { title: 'Оплата и возвраты — BUBS DROP', description: 'Платежи, возвраты, вывод скинов и чарджбэки.' },
 };
 
 function esc(value: string): string {
@@ -2145,7 +2262,20 @@ app.get('/robots.txt', async (req) => {
 
 app.get('/sitemap.xml', async (req) => {
   const origin = publicOrigin(req);
-  const paths = ['/', '/upgrade', '/contract', '/bonus', '/deposit', '/inventory', '/fair', '/how', '/legal'];
+  const paths = [
+    '/',
+    '/upgrade',
+    '/contract',
+    '/bonus',
+    '/deposit',
+    '/inventory',
+    '/fair',
+    '/how',
+    '/legal',
+    '/terms',
+    '/privacy',
+    '/refunds',
+  ];
   const casePaths = listCases().map((entry) => `/case/${entry.id}`);
   const urls = [...paths, ...casePaths]
     .map((path) => `  <url><loc>${origin}${path}</loc><changefreq>daily</changefreq></url>`)

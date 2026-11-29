@@ -77,6 +77,7 @@ function normalizeUser(raw: User): User {
     referralCredited: raw.referralCredited ?? false,
     depositBonusUsed: raw.depositBonusUsed ?? false,
     regIp: raw.regIp ?? null,
+    lastIp: raw.lastIp ?? raw.regIp ?? null,
   };
 }
 
@@ -180,6 +181,7 @@ export function createUser(input: {
     referralCredited: false,
     depositBonusUsed: false,
     regIp: input.regIp ?? null,
+    lastIp: input.regIp ?? null,
   };
   users.set(id, user);
   secrets.set(id, serverSeed);

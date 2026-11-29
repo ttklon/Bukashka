@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, Backpack, Bell, Boxes, Gift, Layers, LogIn, Plus, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeftRight, Backpack, Bell, Boxes, Gift, Layers, LogIn, Plus, Search, ShieldCheck, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api } from './lib/api.ts';
 import { useFeed } from './lib/feed.ts';
 import { useApp } from './state.tsx';
 import { Coins, DropGlyph } from './components/Coins.tsx';
-import type { NotificationItem } from '../shared/types.ts';
+import type { CaseSummary, Item, NotificationItem } from '../shared/types.ts';
 import { useCountUp } from './lib/useCountUp.ts';
 import { getVolume, setVolume } from './lib/sound.ts';
 import { Sidebar } from './components/Sidebar.tsx';
@@ -20,6 +20,7 @@ import { Bonus } from './pages/Bonus.tsx';
 import { Admin } from './pages/Admin.tsx';
 import { Deposit } from './pages/Deposit.tsx';
 import { Legal } from './pages/Legal.tsx';
+import { Policy } from './pages/Policies.tsx';
 import { Contract } from './pages/Contract.tsx';
 
 function initials(name: string) {
@@ -35,9 +36,26 @@ function initials(name: string) {
 
 function Header() {
   const { user, setAuthOpen, setDepositOpen } = useApp();
+  const [searchOpen, setSearchOpen] = useState(false);
   const balance = useCountUp(user?.balance ?? 0);
   const path = usePath();
   const isActive = (to: string) => (to === '/' ? path === '/' || path.startsWith('/case/') : path === to);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      const typing = target.closest('input, textarea, select, [contenteditable="true"]');
+      if ((event.key === 'k' || event.key === 'K') && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        setSearchOpen(true);
+      } else if (event.key === '/' && !typing) {
+        event.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   return (
     <header className="siteHeader">
@@ -84,6 +102,9 @@ function Header() {
                 <Plus size={14} />
                 Пополнить
               </button>
+              <button className="iconBtn searchBtn" onClick={() => setSearchOpen(true)} aria-label="Поиск (Ctrl+K)">
+                <Search size={17} />
+              </button>
               <NotificationBell />
               <Link to="/inventory" className="iconBtn" aria-label={`Профиль ${user.name}`} title={user.name}>
                 <span className={`avatarDot${user.avatar ? ' avatarDotImage' : ''}`} aria-hidden="true">
@@ -96,14 +117,145 @@ function Header() {
               </Link>
             </>
           ) : (
-            <button className="btn btnGreen btnSm" onClick={() => setAuthOpen(true)}>
-              <LogIn size={15} />
-              Войти
-            </button>
+            <>
+              <button className="iconBtn searchBtn" onClick={() => setSearchOpen(true)} aria-label="Поиск (Ctrl+K)">
+                <Search size={17} />
+              </button>
+              <button className="btn btnGreen btnSm" onClick={() => setAuthOpen(true)}>
+                <LogIn size={15} />
+                Войти
+              </button>
+            </>
           )}
         </div>
       </div>
+      {searchOpen && <SearchOverlay onClose={() => setSearchOpen(false)} />}
     </header>
+  );
+}
+
+function SearchOverlay({ onClose }: { onClose: () => void }) {
+  const [query, setQuery] = useState('');
+  const [cases, setCases] = useState<CaseSummary[]>([]);
+  const [items, setItems] = useState<Item[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const clean = query.trim();
+    if (clean.length < 2) {
+      setCases([]);
+      setItems([]);
+      return;
+    }
+    let alive = true;
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      Promise.all([
+        api.get<{ cases: CaseSummary[] }>(`/api/cases?q=${encodeURIComponent(clean)}`),
+        api.get<{ items: Item[] }>(`/api/items?q=${encodeURIComponent(clean)}&limit=6`),
+      ])
+        .then(([caseData, itemData]) => {
+          if (!alive) return;
+          setCases(caseData.cases.slice(0, 6));
+          setItems(itemData.items.slice(0, 6));
+        })
+        .catch(() => undefined)
+        .finally(() => alive && setLoading(false));
+    }, 180);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [query]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const go = (to: string) => {
+    onClose();
+    navigate(to);
+  };
+
+  return (
+    <div
+      className="searchOverlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Поиск"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="searchPanel">
+        <div className="searchInputRow">
+          <Search size={17} aria-hidden="true" />
+          <input
+            autoFocus
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Кейс или скин: AK-47, Kilowatt, нож…"
+            aria-label="Поисковый запрос"
+          />
+          <button className="closeBtn" onClick={onClose} aria-label="Закрыть поиск">
+            <X size={16} />
+          </button>
+        </div>
+
+        {query.trim().length < 2 ? (
+          <p className="searchHint">Минимум два символа. Enter открывает первый результат, Esc закрывает.</p>
+        ) : loading && cases.length === 0 && items.length === 0 ? (
+          <p className="searchHint">Ищем…</p>
+        ) : cases.length === 0 && items.length === 0 ? (
+          <p className="searchHint">Ничего не нашлось. Попробуйте «AK», «нож» или название кейса.</p>
+        ) : (
+          <div className="searchResults">
+            {cases.length > 0 && (
+              <div className="searchGroup">
+                <span className="searchGroupTitle">Кейсы</span>
+                {cases.map((entry) => (
+                  <button key={entry.id} className="searchRow" onClick={() => go(`/case/${entry.id}`)}>
+                    <img src={entry.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                    <span>{entry.name}</span>
+                    <b>
+                      <DropGlyph size={10} /> {money(entry.price)}
+                    </b>
+                  </button>
+                ))}
+              </div>
+            )}
+            {items.length > 0 && (
+              <div className="searchGroup">
+                <span className="searchGroupTitle">Скины для апгрейда</span>
+                {items.map((entry) => (
+                  <button
+                    key={entry.id}
+                    className="searchRow"
+                    onClick={() => go(`/upgrade?target=${encodeURIComponent(entry.id)}`)}
+                  >
+                    <img
+                      src={entry.image}
+                      alt=""
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      style={{ ['--tier' as string]: RARITY_TINT[entry.rarity] }}
+                    />
+                    <span>{shortName(entry.name)}</span>
+                    <b>
+                      <DropGlyph size={10} /> {money(entry.price)}
+                    </b>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -282,6 +434,9 @@ function Footer() {
               <Link to="/inventory">Инвентарь</Link>
               <Link to="/deposit">Пополнение</Link>
               <Link to="/fair">Сиды и nonce</Link>
+              <Link to="/terms">Соглашение</Link>
+              <Link to="/privacy">Данные</Link>
+              <Link to="/refunds">Оплата и возвраты</Link>
               <Link to="/legal">Правила и 18+</Link>
               <Link to="/admin">Админка</Link>
               <a href="mailto:support@bubsdrop.fan">Поддержка</a>
@@ -581,6 +736,9 @@ function Routes() {
   if (path === '/admin') return <Admin />;
   if (path === '/deposit') return <Deposit />;
   if (path === '/legal') return <Legal />;
+  if (path === '/terms') return <Policy kind="terms" />;
+  if (path === '/privacy') return <Policy kind="privacy" />;
+  if (path === '/refunds') return <Policy kind="refunds" />;
   if (path === '/inventory') return <Inventory />;
   if (path === '/fair') return <Fair />;
   if (path === '/how') return <HowItWorks />;

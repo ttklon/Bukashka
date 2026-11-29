@@ -153,6 +153,15 @@ export function Upgrade() {
   const { user, requireUser, refresh, toast, setAuthOpen } = useApp();
   const [stake, setStake] = useState<InventoryItem[]>([]);
   const [target, setTarget] = useState<Item | null>(null);
+
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get('target');
+    if (!wanted) return;
+    void api
+      .get<{ item: Item }>(`/api/items/${encodeURIComponent(wanted)}`)
+      .then((data) => setTarget(data.item))
+      .catch(() => undefined);
+  }, []);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [phase, setPhase] = useState<'idle' | 'rolling'>('idle');
   const [displayChance, setDisplayChance] = useState(0);

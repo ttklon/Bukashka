@@ -147,6 +147,7 @@ export interface User {
   referralCredited: boolean;
   depositBonusUsed: boolean;
   regIp: string | null;
+  lastIp: string | null;
 }
 
 export interface NotificationItem {
