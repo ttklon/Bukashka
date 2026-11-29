@@ -103,7 +103,7 @@ docker compose -f deploy/docker-compose.yml up -d --build
 ```bash
 # бэкап (пример cron: каждый день в 4 утра)
 0 4 * * * cd /opt/bubs-drop && docker compose -f deploy/docker-compose.yml exec -T app \
-  tar -czf - -C /app var/state.json > /var/backups/bubs-state-$(date +\%F).tar.gz
+  tar -czf - -C /app var/state.json var/state-ledger.jsonl > /var/backups/bubs-state-$(date +\%F).tar.gz
 ```
 
 Восстановление:
@@ -433,6 +433,23 @@ DATABASE_SSL=require npm run db:migrate      # идемпотентно, мож�
 4. Включите `STORE_DRIVER=postgres`, поднимите приложение, проверьте `/api/health` и выборочно — профиль,
    леджер, заявки на вывод.
 5. Файл `var/state.json` оставьте как снимок на неделю: это дешёвая страховка.
+
+### Леджер
+
+Каждое изменение баланса пишется в append-only леджер: в Postgres — таблица `ledger_entries` (миграция 003,
+накатывается тем же `npm run db:migrate`), в json-драйвере — файл `state-ledger.jsonl` рядом с `STATE_PATH`.
+В `/api/health` поле `ledgerPending` показывает, сколько строк ещё не дописано (на штатном выключении очередь
+дописывается, `flushNow`).
+
+```bash
+# сверка: сумма операций vs балансы
+curl -s -H "x-admin-token: $ADMIN_TOKEN" https://<домен>/api/admin/ledger/reconcile | jq
+# если профили созданы до включения леджера — записать вступительные остатки (идемпотентно)
+curl -s -X POST -H "x-admin-token: $ADMIN_TOKEN" https://<домен>/api/admin/ledger/backfill | jq
+```
+
+Обе кнопки есть в админке в блоке «Сверка леджера». Расхождение после backfill — повод разбираться вручную:
+это либо ошибка начисления, либо потерянная строка при отказе записи (тогда `ledgerPending` не ноль).
 
 ### Бэкап Postgres
 

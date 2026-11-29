@@ -20,6 +20,7 @@ import {
   emptyDirty,
   mergeDirty,
   type DirtyState,
+  type LedgerRow,
   type Persisted,
 } from './db/backend.ts';
 
@@ -134,6 +135,8 @@ const battles = new Map<string, Battle>((state.battles ?? []).slice(-500).map((b
 let flushTimer: NodeJS.Timeout | null = null;
 let flushing = false;
 const dirty: DirtyState = emptyDirty();
+/** Леджер — события, а не документы: копим и дописываем пачкой. */
+const pendingLedger: LedgerRow[] = [];
 
 function snapshot(): Persisted {
   return {
@@ -158,17 +161,20 @@ function takeDirty(): DirtyState {
 
 async function persistOnce() {
   if (flushing) return;
-  if (dirtyCount(dirty) === 0) return;
+  if (dirtyCount(dirty) === 0 && pendingLedger.length === 0) return;
   flushing = true;
   const changes = takeDirty();
+  const rows = pendingLedger.splice(0, pendingLedger.length);
   try {
-    await backend.save(snapshot(), changes);
+    if (dirtyCount(changes) > 0) await backend.save(snapshot(), changes);
+    if (rows.length > 0) await backend.appendLedger(rows);
   } catch (error) {
     mergeDirty(dirty, changes);
+    pendingLedger.unshift(...rows);
     console.error('[store] не удалось сохранить изменения', error);
   } finally {
     flushing = false;
-    if (dirtyCount(dirty) > 0) scheduleFlush();
+    if (dirtyCount(dirty) > 0 || pendingLedger.length > 0) scheduleFlush();
   }
 }
 
@@ -198,7 +204,12 @@ export async function flushNow(): Promise<void> {
 
 /** Счётчик несохранённых изменений — для healthcheck и тестов. */
 export function pendingChanges(): number {
-  return dirtyCount(dirty);
+  return dirtyCount(dirty) + pendingLedger.length;
+}
+
+/** Сколько строк леджера ещё не дописано. */
+export function ledgerPending(): number {
+  return pendingLedger.length;
 }
 
 export function createUser(input: {
@@ -217,7 +228,7 @@ export function createUser(input: {
     avatar: '',
     steamId: input.steamId ?? null,
     tradeUrl: '',
-    balance: input.balance ?? 0,
+    balance: 0,
     inventory: [],
     history: [],
     stats: { opened: 0, spent: 0, won: 0, best: 0, upgrades: 0, contracts: 0 },
@@ -241,6 +252,9 @@ export function createUser(input: {
     lastIp: input.regIp ?? null,
     kyc: { status: 'none' },
   };
+  // Стартовый баланс (dev-вход) — тоже операция леджера, иначе сверка не сойдётся.
+  const initial = Math.round(input.balance ?? 0);
+  if (initial !== 0) applyBalance(user, initial, 'bonus', 'стартовый баланс');
   users.set(id, user);
   secrets.set(id, serverSeed);
   dirty.users.add(id);
@@ -546,5 +560,103 @@ export function applyBalance(
   user.ledger.unshift(entry);
   if (user.ledger.length > 200) user.ledger.length = 200;
   dirty.users.add(user.id);
+  pendingLedger.push({
+    id: entry.id,
+    userId: user.id,
+    kind: entry.kind,
+    amount: entry.amount,
+    balanceAfter: entry.balanceAfter,
+    ref: entry.ref,
+    note: entry.note,
+    at: entry.at,
+  });
+  flush();
   return entry;
+}
+
+export interface LedgerMismatch {
+  userId: string;
+  name: string;
+  balance: number;
+  ledger: number;
+  diff: number;
+}
+
+/**
+ * Сверка: сумма операций append-only леджера должна совпадать с балансом пользователя.
+ * Вызывать из админки; проверяет только пользователей, у которых в леджере есть строки —
+ * для старых профилей сначала нужен `backfillLedger`.
+ */
+export async function reconcileLedger(): Promise<{
+  ok: boolean;
+  checkedAt: string;
+  users: number;
+  ledgerUsers: number;
+  mismatchCount: number;
+  mismatches: LedgerMismatch[];
+}> {
+  await flushNow();
+  const totals = await backend.ledgerTotals();
+  const mismatches: LedgerMismatch[] = [];
+  let ledgerUsers = 0;
+  for (const user of users.values()) {
+    if (!(user.id in totals)) continue;
+    ledgerUsers += 1;
+    const ledger = Math.round(totals[user.id] ?? 0);
+    const balance = Math.round(user.balance);
+    if (ledger !== balance) {
+      mismatches.push({ userId: user.id, name: user.name, balance, ledger, diff: balance - ledger });
+    }
+  }
+  return {
+    ok: mismatches.length === 0,
+    checkedAt: new Date().toISOString(),
+    users: users.size,
+    ledgerUsers,
+    mismatchCount: mismatches.length,
+    mismatches: mismatches.slice(0, 50),
+  };
+}
+
+/**
+ * Вступительные остатки: у профилей, созданных до включения леджера, операций нет.
+ * Пишем одну строку на текущий баланс — идемпотентно, повторный вызов ничего не добавляет.
+ */
+export async function backfillLedger(): Promise<{ created: number; coveredUsers: number }> {
+  await flushNow();
+  const totals = await backend.ledgerTotals();
+  let created = 0;
+  for (const user of users.values()) {
+    if (user.id in totals) continue;
+    const amount = Math.round(user.balance);
+    if (amount === 0) continue;
+    const at = new Date().toISOString();
+    const entry: LedgerEntry = {
+      id: randomUUID(),
+      at,
+      kind: 'adjust',
+      amount,
+      balanceAfter: amount,
+      note: 'вступительный остаток',
+      ref: 'backfill',
+    };
+    if (!user.ledger) user.ledger = [];
+    user.ledger.unshift(entry);
+    if (user.ledger.length > 200) user.ledger.length = 200;
+    dirty.users.add(user.id);
+    pendingLedger.push({
+      id: entry.id,
+      userId: user.id,
+      kind: entry.kind,
+      amount: entry.amount,
+      balanceAfter: entry.balanceAfter,
+      ref: entry.ref,
+      note: entry.note,
+      at,
+    });
+    created += 1;
+  }
+  flush();
+  await flushNow();
+  return { created, coveredUsers: Object.keys(totals).length + created };
 }

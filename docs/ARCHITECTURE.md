@@ -226,9 +226,10 @@ create table payments (
 | Контракт | `src/server/db/backend.ts` | `StoreBackend` (`kind`, `load`, `save`, `close`), `DirtyState`, `createBackend()` |
 | JSON | там же | атомарная запись (tmp + rename), по умолчанию для разработки |
 | Postgres | там же | одна транзакция на `save`, upsert только изменённых строк, prune ленты и аудита |
-| Схема | `migrations/001_init.sql`, `002_ledger_indexes.sql` | `users`, `sessions`, `server_seeds`, `invoices`, `skin_deposits`, `tickets`, `battles`, `feed_events`, `audit_log` |
+| Схема | `migrations/001_init.sql`, `002_ledger_indexes.sql`, `003_ledger.sql` | `users`, `sessions`, `server_seeds`, `invoices`, `skin_deposits`, `tickets`, `battles`, `feed_events`, `audit_log`, `ledger_entries` |
 | Мигратор | `tools/db-migrate.ts` | `npm run db:migrate`: `schema_migrations`, advisory lock `727272`, транзакция на файл, `--dry` |
 | Состояние | `src/server/store.ts` | память + очередь грязных ключей, `flushNow()`, `pendingChanges()` |
+| Леджер | `store.applyBalance` → `backend.appendLedger` | append-only события баланса: Postgres `ledger_entries`, для JSON — `var/state-ledger.jsonl` |
 | Здоровье | `GET /api/health` | `{ ok, uptime, cases, store, pendingWrites }` |
 
 Таблицы пока хранят доменный документ целиком (`doc jsonb`) и несколько вынесенных колонок для индексов:
@@ -237,9 +238,16 @@ create table payments (
 не могут писать одно состояние без потерь (last-write-wins по строке), поэтому горизонтальное масштабирование
 API по-прежнему требует следующего этапа.
 
-**Этап 2 — нормализация (когда появится второй инстанс API или реальные деньги в объёме):**
+**Уже сделано из этапа 2:** глобальный append-only леджер `ledger_entries` (событие, а не документ) —
+`applyBalance` пишет строку с суммой со знаком, балансом после, ссылкой и комментарием; вставки идемпотентны
+по `id`, пачка дописывается одной транзакцией. `GET /api/admin/ledger/reconcile` сверяет сумму операций с
+балансами, `POST /api/admin/ledger/backfill` пишет вступительные остатки профилям, созданным до включения
+леджера. Для json-драйвера леджер живёт в отдельном `state-ledger.jsonl` (дописывание, не перезапись).
 
-1. `wallets` + `ledger_entries` с двойной записью и `SERIALIZABLE`; баланс — кэш, пересчитываемый из леджера.
+**Осталось из этапа 2 (когда появится второй инстанс API или реальные деньги в объёме):**
+
+1. `wallets` + `SERIALIZABLE`-транзакции «списание и строка леджера» как единое целое; баланс — кэш,
+   пересчитываемый из леджера; ежедневная сверка с выпиской провайдера и алерт на расхождение.
 2. `inventory`, `opens`, `case_items` отдельными таблицами; jsonb остаётся только для «сырых» payload'ов провайдера.
 3. Сессии и rate-limit — в Redis (TTL, общие счётчики), SSE — через pub/sub.
 4. Сверка: раз в сутки сумма леджера = балансы = выписка провайдера, расхождение → алерт.

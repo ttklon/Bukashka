@@ -48,6 +48,7 @@ import {
   allUsers,
   applyBalance,
   auditSnapshot,
+  backfillLedger,
   battleById,
   createBattle,
   createDeposit,
@@ -73,7 +74,9 @@ import {
   feedSnapshot,
   flushNow,
   pendingChanges,
+  ledgerPending,
   pushFeed,
+  reconcileLedger,
   rotateSeed,
   secretOf,
   sellItem,
@@ -228,6 +231,7 @@ app.get('/api/health', async () => ({
   cases: caseCount(),
   store: process.env.STORE_DRIVER ?? 'json',
   pendingWrites: pendingChanges(),
+  ledgerPending: ledgerPending(),
 }));
 
 /* ─────────────────────────── сессии ─────────────────────────── */
@@ -3010,10 +3014,38 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_balance_total', 'Суммарный баланс, капель', 'gauge', [['', users.reduce((sum, user) => sum + user.balance, 0)]]);
   metric('bubs_sessions', 'Активные сессии', 'gauge', [['', sessionCount()]]);
   metric('bubs_store_pending_writes', 'Изменений, ожидающих записи в хранилище', 'gauge', [['', pendingChanges()]]);
+  metric('bubs_ledger_pending', 'Строк леджера, ожидающих записи', 'gauge', [['', ledgerPending()]]);
   metric('bubs_deposits_pending', 'Заявок на депозит в очереди', 'gauge', [['', allDeposits().filter((deposit) => deposit.status === 'pending').length]]);
   metric('bubs_tickets_open', 'Открытых обращений', 'gauge', [['', allTickets().filter((ticket) => ticket.status !== 'closed').length]]);
   reply.type('text/plain; version=0.0.4; charset=utf-8');
   return `${lines.join('\n')}\n`;
+});
+
+/* ─────────────────────────── сверка леджера ─────────────────────────── */
+
+app.get('/api/admin/ledger/reconcile', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return reconcileLedger();
+});
+
+/**
+ * Вступительные остатки для профилей, созданных до включения append-only леджера.
+ * Идемпотентно: повторный вызов не добавляет строк пользователям, у которых они уже есть.
+ */
+app.post('/api/admin/ledger/backfill', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const result = await backfillLedger();
+  if (result.created > 0) {
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: 'admin',
+      action: 'ledger_backfill',
+      target: 'ledger_entries',
+      detail: `вступительных остатков: ${result.created}`,
+    });
+  }
+  return { ...result, reconcile: await reconcileLedger() };
 });
 
 /* ─────────────────────────── SEO-оболочка ─────────────────────────── */

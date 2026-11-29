@@ -90,6 +90,15 @@ interface Overview {
   feed: { userName: string; caseName: string; item: { name: string; price: number } }[];
 }
 
+interface LedgerCheck {
+  ok: boolean;
+  checkedAt: string;
+  users: number;
+  ledgerUsers: number;
+  mismatchCount: number;
+  mismatches: { userId: string; name: string; balance: number; ledger: number; diff: number }[];
+}
+
 const when = (iso: string) => {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -118,6 +127,8 @@ export function Admin() {
   const [ticketReply, setTicketReply] = useState('');
   const [ticketBusy, setTicketBusy] = useState<string | null>(null);
   const [code, setCode] = useState(adminCodeValue);
+  const [ledgerCheck, setLedgerCheck] = useState<LedgerCheck | null>(null);
+  const [ledgerBusy, setLedgerBusy] = useState<'check' | 'backfill' | null>(null);
 
   const fail = useCallback(
     (error: unknown) => {
@@ -131,6 +142,35 @@ export function Admin() {
     },
     [toast],
   );
+
+  const checkLedger = async (mode: 'check' | 'backfill' = 'check') => {
+    setLedgerBusy(mode);
+    try {
+      const result =
+        mode === 'backfill'
+          ? (
+              await api.post<{ created: number; reconcile: LedgerCheck }>(
+                '/api/admin/ledger/backfill',
+                {},
+                adminHeaders(token),
+              )
+            ).reconcile
+          : await api.get<LedgerCheck>('/api/admin/ledger/reconcile', adminHeaders(token));
+      setLedgerCheck(result);
+      if (mode === 'backfill') {
+        toast('Вступительные остатки записаны, леджер сверен', 'ok');
+        void load(token, query);
+      } else if (result.ok) {
+        toast('Сходится: суммы леджера равны балансам', 'ok');
+      } else {
+        toast(`Расхождений: ${result.mismatchCount}`, 'error');
+      }
+    } catch (error) {
+      fail(error);
+    } finally {
+      setLedgerBusy(null);
+    }
+  };
 
   const load = useCallback(
     async (key: string, search = '') => {
@@ -546,6 +586,42 @@ export function Admin() {
               </div>
             </dl>
           </div>
+
+          <section className="panel adminLedger" aria-label="Сверка леджера">
+            <div>
+              <h2>Сверка леджера</h2>
+              <p>
+                Сумма append-only операций сравнивается с балансами профилей. Расхождение — сигнал ошибки
+                начисления или потерянной записи, а не «нормальный шум».
+              </p>
+              {ledgerCheck && (
+                <p className={`adminLedgerState${ledgerCheck.ok ? ' adminLedgerOk' : ' adminLedgerBad'}`}>
+                  {ledgerCheck.ok
+                    ? `Сходится · ${ledgerCheck.ledgerUsers} из ${ledgerCheck.users} профилей в леджере · ${when(ledgerCheck.checkedAt)}`
+                    : `Расхождений: ${ledgerCheck.mismatchCount} у ${ledgerCheck.ledgerUsers} профилей с операциями`}
+                </p>
+              )}
+              {ledgerCheck && !ledgerCheck.ok && (
+                <ul className="adminLedgerList">
+                  {ledgerCheck.mismatches.slice(0, 5).map((entry) => (
+                    <li key={entry.userId}>
+                      <b>{entry.name}</b>: баланс {money(entry.balance)}, по леджеру {money(entry.ledger)} (
+                      {entry.diff > 0 ? '+' : ''}
+                      {money(entry.diff)})
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="adminLedgerActions">
+              <button className="btn btnSm" onClick={() => void checkLedger('check')} disabled={ledgerBusy !== null}>
+                {ledgerBusy === 'check' ? 'Сверяем…' : 'Сверить'}
+              </button>
+              <button className="btn btnSm" onClick={() => void checkLedger('backfill')} disabled={ledgerBusy !== null}>
+                {ledgerBusy === 'backfill' ? 'Пишем…' : 'Вступительные остатки'}
+              </button>
+            </div>
+          </section>
 
           <div className="adminLayout">
             <section className="panel adminList">

@@ -4356,6 +4356,59 @@ h3 {
   margin-block-start: 0.8rem;
 }
 
+.adminLedger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-block-start: 0.6rem;
+  padding: 0.9rem 1rem;
+}
+
+.adminLedger h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.adminLedger p {
+  margin: 0.35rem 0 0;
+  max-width: 62ch;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.adminLedgerState {
+  font-variant-numeric: tabular-nums;
+}
+
+.adminLedgerOk {
+  color: var(--mint) !important;
+}
+
+.adminLedgerBad {
+  color: var(--pink) !important;
+}
+
+.adminLedgerList {
+  margin: 0.5rem 0 0;
+  padding-left: 1rem;
+  font-size: 0.76rem;
+  color: var(--muted);
+  display: grid;
+  gap: 0.15rem;
+}
+
+.adminLedgerList b {
+  color: var(--ink);
+}
+
+.adminLedgerActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
 .adminLayout {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.7fr);

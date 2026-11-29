@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { AuditEntry, Battle, DropEvent, Invoice, SkinDeposit, Ticket, User } from '../../shared/types.ts';
 
@@ -73,16 +73,38 @@ export function mergeDirty(target: DirtyState, source: DirtyState) {
   }
 }
 
+/**
+ * Строка глобального леджера: не документ, а событие. Пишется только на добавление,
+ * никогда не перезаписывается — поэтому `save` ей не управляет.
+ */
+export interface LedgerRow {
+  id: string;
+  userId: string;
+  kind: string;
+  /** Со знаком: минус — списание, плюс — зачисление. */
+  amount: number;
+  balanceAfter: number;
+  ref?: string;
+  note?: string;
+  at: string;
+}
+
 export interface StoreBackend {
   kind: 'json' | 'postgres';
   load(): Promise<Partial<Persisted> | null>;
   save(snapshot: Persisted, dirty: DirtyState): Promise<void>;
+  /** Append-only запись леджера. Повторная вставка того же id игнорируется. */
+  appendLedger(rows: LedgerRow[]): Promise<void>;
+  /** Сумма операций по пользователю: для сверки с балансами. */
+  ledgerTotals(): Promise<Record<string, number>>;
   close(): Promise<void>;
 }
 
 /* ─────────────────────────── JSON ─────────────────────────── */
 
 export function createJsonBackend(path: string): StoreBackend {
+  /** Леджер живёт рядом с состоянием отдельным файлом: JSONL дописывается, а не перезаписывается. */
+  const ledgerPath = path.endsWith('.json') ? `${path.slice(0, -5)}-ledger.jsonl` : `${path}-ledger.jsonl`;
   return {
     kind: 'json',
     async load() {
@@ -97,6 +119,26 @@ export function createJsonBackend(path: string): StoreBackend {
     async save(snapshot) {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, JSON.stringify(snapshot));
+    },
+    async appendLedger(rows) {
+      if (rows.length === 0) return;
+      mkdirSync(dirname(ledgerPath), { recursive: true });
+      appendFileSync(ledgerPath, rows.map((row) => `${JSON.stringify(row)}\n`).join(''), 'utf8');
+    },
+    async ledgerTotals() {
+      if (!existsSync(ledgerPath)) return {};
+      const totals: Record<string, number> = {};
+      for (const line of readFileSync(ledgerPath, 'utf8').split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const row = JSON.parse(line) as LedgerRow;
+          if (!row.userId) continue;
+          totals[row.userId] = (totals[row.userId] ?? 0) + Number(row.amount ?? 0);
+        } catch {
+          // оборванная последняя строка после падения процесса — читаем остальное
+        }
+      }
+      return totals;
     },
     async close() {},
   };
@@ -272,6 +314,41 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
       } finally {
         client.release();
       }
+    },
+
+    async appendLedger(rows) {
+      if (rows.length === 0) return;
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        for (const row of rows) {
+          await client.query(
+            `insert into ledger_entries (id, user_id, kind, amount, balance_after, ref, note, created_at)
+             values ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+             on conflict (id) do nothing`,
+            [row.id, row.userId, row.kind, row.amount, row.balanceAfter, row.ref ?? null, row.note ?? null, row.at],
+          );
+        }
+        await client.query('commit');
+      } catch (error) {
+        try {
+          await client.query('rollback');
+        } catch {
+          /* соединение могло умереть */
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    async ledgerTotals() {
+      const result = await pool.query(
+        'select user_id, sum(amount) as total from ledger_entries group by user_id',
+      );
+      const totals: Record<string, number> = {};
+      for (const row of result.rows) totals[String(row.user_id)] = Number(row.total ?? 0);
+      return totals;
     },
 
     async close() {
