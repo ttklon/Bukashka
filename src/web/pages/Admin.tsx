@@ -36,7 +36,15 @@ interface AdminUser {
   flags: string[];
   deposits24h: number;
   withdrawals24h: number;
+  kyc: { status: 'none' | 'pending' | 'verified' | 'rejected'; requestedAt?: string; reviewedAt?: string; note?: string };
 }
+
+const KYC_LABEL: Record<AdminUser['kyc']['status'], string> = {
+  none: 'не начата',
+  pending: 'на проверке',
+  verified: 'пройдена',
+  rejected: 'отклонена',
+};
 
 type AdminWithdrawal = WithdrawalRequest & { userId: string; userName: string; userBlocked: boolean };
 type AdminDeposit = SkinDeposit & { userName: string; steamId: string | null; tradeUrl: string };
@@ -54,6 +62,8 @@ interface Overview {
     pendingWithdrawals: number;
     pendingDeposits: number;
     openTickets: number;
+    kycThreshold: number;
+    kycPending: number;
     multiIp: number;
   };
   users: AdminUser[];
@@ -241,6 +251,26 @@ export function Admin() {
     }
   };
 
+  const reviewKyc = async (status: 'verified' | 'rejected') => {
+    if (!selected || !token) return;
+    setBusy(true);
+    try {
+      const data = await api.post<{ user: AdminUser }>(
+        `/api/admin/users/${selected.id}/kyc`,
+        { status, note },
+        adminHeaders(token),
+      );
+      setSelected(data.user);
+      setNote('');
+      toast(status === 'verified' ? 'Проверка подтверждена' : 'Проверка отклонена — пользователь увидит причину', 'ok');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const toggleBlock = async () => {
     if (!selected || !token) return;
     setBusy(true);
@@ -375,6 +405,10 @@ export function Admin() {
               <span>Общие IP (мультиаккаунт)</span>
               <b>{overview.totals.multiIp}</b>
             </div>
+            <div className="statTile">
+              <span>KYC на проверке</span>
+              <b>{overview.totals.kycPending}</b>
+            </div>
           </div>
 
           <div className="adminLayout">
@@ -415,6 +449,7 @@ export function Admin() {
                       <em>{user.steamId ? `steam ${user.steamId.slice(0, 6)}…` : user.id.slice(0, 8)}</em>
                       {user.blocked && <span className="badgeBlocked">блок</span>}
                       {user.sameIp >= 2 && <span className="badgeRisk">IP ×{user.sameIp}</span>}
+                      {user.kyc.status === 'pending' && <span className="badgeKyc">KYC</span>}
                     </span>
                     <span className="adminNum">{money(user.balance)}</span>
                     <span className="adminNum">{user.inventory}</span>
@@ -473,6 +508,32 @@ export function Admin() {
                       </dd>
                     </div>
                   </dl>
+
+                  {(overview.totals.kycThreshold > 0 || selected.kyc.status !== 'none') && (
+                    <div className={`adminKyc kyc-${selected.kyc.status}`}>
+                      <div className="adminKycHead">
+                        <span>Проверка личности</span>
+                        <b>{KYC_LABEL[selected.kyc.status]}</b>
+                      </div>
+                      {selected.kyc.note && <em>{selected.kyc.note}</em>}
+                      <div className="adminActions">
+                        <button
+                          className="btn btnGreen btnSm"
+                          onClick={() => void reviewKyc('verified')}
+                          disabled={busy || selected.kyc.status === 'verified'}
+                        >
+                          Подтвердить
+                        </button>
+                        <button
+                          className="btn btnSm"
+                          onClick={() => void reviewKyc('rejected')}
+                          disabled={busy || selected.kyc.status === 'rejected'}
+                        >
+                          Отклонить
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {selected.flags.length > 0 && (
                     <div className="adminFlags">

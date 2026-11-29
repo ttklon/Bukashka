@@ -65,9 +65,24 @@ interface WithdrawRules {
   maxActive: number;
   holdHours: number;
   minDeposit: number;
+  kycThreshold: number;
 }
 
-const DEFAULT_RULES: WithdrawRules = { minValue: 100, maxActive: 3, holdHours: 0, minDeposit: 0 };
+interface KycView {
+  status: 'none' | 'pending' | 'verified' | 'rejected';
+  requestedAt?: string;
+  reviewedAt?: string;
+  note?: string;
+}
+
+const DEFAULT_RULES: WithdrawRules = { minValue: 100, maxActive: 3, holdHours: 0, minDeposit: 0, kycThreshold: 0 };
+
+const KYC_LABEL: Record<KycView['status'], string> = {
+  none: 'не начата',
+  pending: 'на проверке',
+  verified: 'пройдена',
+  rejected: 'отклонена',
+};
 
 const TRADE_URL_RE = /^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/;
 
@@ -86,6 +101,8 @@ export function Inventory() {
   const [tradeSaved, setTradeSaved] = useState(false);
   const [requests, setRequests] = useState<WithdrawalRequest[]>([]);
   const [rules, setRules] = useState<WithdrawRules>(DEFAULT_RULES);
+  const [kyc, setKyc] = useState<KycView>({ status: 'none' });
+  const [kycBusy, setKycBusy] = useState(false);
   const [withdrawItem, setWithdrawItem] = useState<InventoryItem | null>(null);
   const [withdrawTradeUrl, setWithdrawTradeUrl] = useState('');
   const [withdrawBusy, setWithdrawBusy] = useState(false);
@@ -110,9 +127,12 @@ export function Inventory() {
       return;
     }
     try {
-      const data = await api.get<{ requests: WithdrawalRequest[]; rules: WithdrawRules }>('/api/withdrawals');
+      const data = await api.get<{ requests: WithdrawalRequest[]; rules: WithdrawRules; kyc?: KycView }>(
+        '/api/withdrawals',
+      );
       setRequests(data.requests);
       setRules(data.rules);
+      if (data.kyc) setKyc(data.kyc);
     } catch {
       /* гость или сеть — тихо */
     }
@@ -121,6 +141,22 @@ export function Inventory() {
   useEffect(() => {
     void loadWithdrawals();
   }, [loadWithdrawals]);
+
+  const requestKyc = async () => {
+    setKycBusy(true);
+    try {
+      const data = await api.post<{ kyc: KycView }>('/api/me/kyc');
+      setKyc(data.kyc);
+      toast('Заявка отправлена — ответим в поддержке', 'ok');
+      void refresh();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не получилось отправить заявку', 'error');
+    } finally {
+      setKycBusy(false);
+    }
+  };
+
+  const kycBlocked = rules.kycThreshold > 0 && kyc.status !== 'verified';
 
   const excludedUntil = user?.limits.selfExclusionUntil ? new Date(user.limits.selfExclusionUntil) : null;
   const excluded = Boolean(excludedUntil && excludedUntil.getTime() > Date.now());
@@ -437,7 +473,31 @@ export function Inventory() {
           Минимум к выводу — {money(rules.minValue)} капель · одновременно {rules.maxActive} заявки ·{' '}
           {rules.holdHours > 0 ? `новый предмет держим ${rules.holdHours} ч` : 'без дополнительного удержания'} ·{' '}
           {rules.minDeposit > 0 ? `вывод после пополнения на ${money(rules.minDeposit)}` : 'пополнение не требуется'}
+          {rules.kycThreshold > 0 ? ` · от ${money(rules.kycThreshold)} — проверка личности` : ''}
         </p>
+
+        {rules.kycThreshold > 0 && (
+          <div className={`kycCard kyc-${kyc.status}`}>
+            <div>
+              <span className="kycLabel">Проверка личности</span>
+              <b>{KYC_LABEL[kyc.status]}</b>
+              <p>
+                {kyc.status === 'verified'
+                  ? 'Крупные выводы открыты.'
+                  : kyc.status === 'pending'
+                    ? 'Заявка у поддержки. Обычно отвечаем в течение суток; детали — в тикете.'
+                    : kyc.status === 'rejected'
+                      ? kyc.note || 'Проверка не пройдена — напишите в поддержку, обсудим, что дослать.'
+                      : `Нужна для вывода предметов дороже ${money(rules.kycThreshold)} капель. Это ручная проверка: поддержка попросит подтвердить, что аккаунт ваш.`}
+              </p>
+            </div>
+            {(kyc.status === 'none' || kyc.status === 'rejected') && (
+              <button className="btn btnSm" onClick={() => void requestKyc()} disabled={kycBusy}>
+                {kycBusy ? 'Отправляем…' : 'Пройти проверку'}
+              </button>
+            )}
+          </div>
+        )}
       </section>
 
       {requests.length > 0 && (
@@ -858,6 +918,12 @@ export function Inventory() {
                   Пополнено {money(user.depositedTotal)} из {money(rules.minDeposit)}
                 </li>
               )}
+              {rules.kycThreshold > 0 && withdrawItem.item.price >= rules.kycThreshold && (
+                <li className={kyc.status === 'verified' ? 'ok' : 'bad'}>
+                  {kyc.status === 'verified' ? <Check size={14} /> : <X size={14} />}
+                  Проверка личности: {KYC_LABEL[kyc.status]} (нужна от {money(rules.kycThreshold)})
+                </li>
+              )}
             </ul>
 
             {noTradeUrl ? (
@@ -884,7 +950,12 @@ export function Inventory() {
               <button
                 className="btn btnGreen btnBlock"
                 onClick={() => void confirmWithdraw()}
-                disabled={withdrawBusy || withdrawItem.item.price < rules.minValue || activeRequests.length >= rules.maxActive}
+                disabled={
+                  withdrawBusy ||
+                  withdrawItem.item.price < rules.minValue ||
+                  activeRequests.length >= rules.maxActive ||
+                  (kycBlocked && withdrawItem.item.price >= rules.kycThreshold)
+                }
               >
                 {withdrawBusy ? 'Создаём заявку…' : 'Отправить заявку на вывод'}
               </button>

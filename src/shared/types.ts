@@ -128,6 +128,15 @@ export interface HistoryEntry {
   detail?: string;
 }
 
+export type KycStatus = 'none' | 'pending' | 'verified' | 'rejected';
+
+export interface KycState {
+  status: KycStatus;
+  requestedAt?: string;
+  reviewedAt?: string;
+  note?: string;
+}
+
 export interface User {
   id: string;
   name: string;
@@ -156,6 +165,7 @@ export interface User {
   depositBonusUsed: boolean;
   regIp: string | null;
   lastIp: string | null;
+  kyc: KycState;
 }
 
 export interface NotificationItem {

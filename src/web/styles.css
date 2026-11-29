@@ -7577,3 +7577,116 @@ a.battleHint:hover {
     min-height: 200px;
   }
 }
+
+/* ─────────────────────────── проверка личности (KYC) ─────────────────────────── */
+
+.kycCard {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.7rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--muted);
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+  background: var(--bg-lift);
+}
+
+.kycCard.kyc-pending {
+  border-left-color: var(--gold);
+  background: rgb(242 193 78 / 0.06);
+}
+
+.kycCard.kyc-verified {
+  border-left-color: var(--mint);
+  background: rgb(134 223 90 / 0.06);
+}
+
+.kycCard.kyc-rejected {
+  border-left-color: var(--danger);
+  background: rgb(255 107 93 / 0.06);
+}
+
+.kycLabel {
+  display: block;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.kycCard b {
+  font-size: 0.92rem;
+}
+
+.kycCard p {
+  margin: 0.25rem 0 0;
+  max-width: 62ch;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--ink-dim);
+}
+
+.kycCard .btn {
+  flex-shrink: 0;
+}
+
+.adminKyc {
+  margin-bottom: 0.8rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: rgb(0 0 0 / 0.2);
+}
+
+.adminKyc.kyc-pending {
+  border-color: rgb(242 193 78 / 0.4);
+}
+
+.adminKyc.kyc-verified {
+  border-color: rgb(134 223 90 / 0.35);
+}
+
+.adminKycHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  font-size: 0.72rem;
+}
+
+.adminKycHead span {
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.adminKyc em {
+  display: block;
+  margin: 0.3rem 0;
+  font-style: normal;
+  font-size: 0.74rem;
+  color: var(--ink-dim);
+}
+
+.adminKyc .adminActions {
+  margin-top: 0.5rem;
+}
+
+.badgeKyc {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgb(242 193 78 / 0.16);
+  color: var(--gold);
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+@media (max-width: 640px) {
+  .kycCard {
+    flex-direction: column;
+  }
+}

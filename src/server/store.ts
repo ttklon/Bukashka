@@ -81,6 +81,7 @@ function normalizeUser(raw: User): User {
     depositBonusUsed: raw.depositBonusUsed ?? false,
     regIp: raw.regIp ?? null,
     lastIp: raw.lastIp ?? raw.regIp ?? null,
+    kyc: raw.kyc ?? { status: 'none' },
   };
 }
 
@@ -193,6 +194,7 @@ export function createUser(input: {
     depositBonusUsed: false,
     regIp: input.regIp ?? null,
     lastIp: input.regIp ?? null,
+    kyc: { status: 'none' },
   };
   users.set(id, user);
   secrets.set(id, serverSeed);

@@ -1374,6 +1374,8 @@ const WITHDRAW_MIN = Number(process.env.WITHDRAW_MIN ?? 100);
 const WITHDRAW_MAX_ACTIVE = Number(process.env.WITHDRAW_MAX_ACTIVE ?? 3);
 const WITHDRAW_HOLD_HOURS = Number(process.env.WITHDRAW_HOLD_HOURS ?? 0);
 const WITHDRAW_MIN_DEPOSIT = Number(process.env.WITHDRAW_MIN_DEPOSIT ?? 0);
+/** Порог, с которого вывод требует проверки личности (0 — выключено). */
+const KYC_THRESHOLD = Math.max(0, Number(process.env.KYC_THRESHOLD ?? 0));
 
 type ActiveWithdrawal = WithdrawalRequest;
 
@@ -1383,6 +1385,7 @@ function withdrawalRules() {
     maxActive: WITHDRAW_MAX_ACTIVE,
     holdHours: WITHDRAW_HOLD_HOURS,
     minDeposit: WITHDRAW_MIN_DEPOSIT,
+    kycThreshold: KYC_THRESHOLD,
   };
 }
 
@@ -1429,6 +1432,12 @@ app.post('/api/inventory/:uid/withdraw', async (req, reply) => {
       code: 'deposit_required',
     });
   }
+  if (KYC_THRESHOLD > 0 && entry.item.price >= KYC_THRESHOLD && user.kyc.status !== 'verified') {
+    return reply.status(403).send({
+      error: `Вывод от ${KYC_THRESHOLD} капель — после проверки личности. Отправьте заявку в профиле: поддержка свяжется в тикете.`,
+      code: 'kyc_required',
+    });
+  }
   if (WITHDRAW_HOLD_HOURS > 0) {
     const age = Date.now() - new Date(entry.obtainedAt).getTime();
     const holdMs = WITHDRAW_HOLD_HOURS * 3_600_000;
@@ -1468,7 +1477,26 @@ app.post('/api/inventory/:uid/withdraw', async (req, reply) => {
 app.get('/api/withdrawals', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
-  return { requests: user.withdrawals.slice(0, 50), rules: withdrawalRules() };
+  return { requests: user.withdrawals.slice(0, 50), rules: withdrawalRules(), kyc: user.kyc };
+});
+
+app.post('/api/me/kyc', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (user.kyc.status === 'verified') {
+    return reply.status(409).send({ error: 'Проверка уже пройдена', code: 'kyc_verified' });
+  }
+  if (user.kyc.status === 'pending') {
+    return reply.status(409).send({ error: 'Заявка уже на проверке', code: 'kyc_pending' });
+  }
+  user.kyc = { status: 'pending', requestedAt: new Date().toISOString() };
+  notify(user, {
+    kind: 'ticket',
+    title: 'Заявка на проверку личности отправлена',
+    body: 'Ответим в этом же тикете. Вывод крупных предметов откроется после подтверждения.',
+  });
+  updateUser(user);
+  return { kyc: user.kyc };
 });
 
 app.post('/api/withdrawals/:id/cancel', async (req, reply) => {
@@ -2127,6 +2155,7 @@ function adminView(user: User, everyone: User[] = allUsers()) {
   if (user.limits.selfExclusionUntil) flags.push('самоисключение');
   if (user.depositedTotal === 0 && user.balance >= 10_000) flags.push('баланс без депозита');
   if (user.withdrawals.some((request) => request.status === 'pending')) flags.push('вывод в очереди');
+  if (user.kyc.status === 'pending') flags.push('заявка KYC');
   return {
     id: user.id,
     name: user.name,
@@ -2146,6 +2175,7 @@ function adminView(user: User, everyone: User[] = allUsers()) {
     lastIp: user.lastIp,
     sameIp,
     flags,
+    kyc: user.kyc,
     deposits24h: user.ledger.filter((entry) => entry.kind === 'deposit' && new Date(entry.at).getTime() > dayAgo).length,
     withdrawals24h: user.withdrawals.filter((request) => new Date(request.createdAt).getTime() > dayAgo).length,
   };
@@ -2173,6 +2203,8 @@ app.get('/api/admin/overview', async (req, reply) => {
       ),
       pendingDeposits: allDeposits().filter((deposit) => deposit.status === 'pending').length,
       openTickets: allTickets().filter((ticket) => ticket.status !== 'closed').length,
+      kycThreshold: KYC_THRESHOLD,
+      kycPending: users.filter((user) => user.kyc.status === 'pending').length,
       multiIp: users.filter((user) => {
         if (!user.regIp) return false;
         return users.filter((entry) => entry.id !== user.id && entry.regIp === user.regIp).length >= 2;
@@ -2388,6 +2420,42 @@ app.post('/api/admin/tickets/:id/reply', async (req, reply) => {
   return { ticket };
 });
 
+app.post('/api/admin/users/:id/kyc', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const user = userById(id);
+  if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'not_found' });
+  const body = (req.body ?? {}) as { status?: string; note?: string };
+  const status = body.status === 'verified' || body.status === 'rejected' ? body.status : null;
+  if (!status) {
+    return reply.status(400).send({ error: 'Статус: verified или rejected', code: 'bad_status' });
+  }
+  user.kyc = {
+    status,
+    requestedAt: user.kyc.requestedAt,
+    reviewedAt: new Date().toISOString(),
+    note: typeof body.note === 'string' ? body.note.slice(0, 200) : '',
+  };
+  notify(user, {
+    kind: 'ticket',
+    title: status === 'verified' ? 'Проверка личности пройдена' : 'Проверка личности отклонена',
+    body:
+      status === 'verified'
+        ? 'Крупные выводы открыты. Проверка действует, пока аккаунт не сменил владельца.'
+        : user.kyc.note || 'Напишите в поддержку — обсудим, что нужно дослать.',
+  });
+  updateUser(user);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: `kyc_${status}`,
+    target: user.id.slice(0, 8),
+    detail: user.kyc.note ?? '',
+  });
+  return { user: adminView(user) };
+});
+
 app.get('/api/admin/audit', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const { limit } = req.query as { limit?: string };
@@ -2441,6 +2509,9 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_contracts_total', 'Раскладки', 'counter', [['', counters.contracts]]);
   metric('bubs_battles_total', 'Проведённые баттлы', 'counter', [['', counters.battles]]);
   metric('bubs_battles_open', 'Открытые лобби баттлов', 'gauge', [['', allBattles().filter((battle) => battle.status === 'waiting').length]]);
+  metric('bubs_kyc_pending', 'Заявки на проверку личности', 'gauge', [
+    ['', users.filter((user) => user.kyc.status === 'pending').length],
+  ]);
   metric('bubs_withdrawals_pending', 'Заявки на вывод в работе', 'gauge', [
     ['', users.reduce((sum, user) => sum + user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length, 0)],
   ]);
