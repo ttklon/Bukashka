@@ -105,6 +105,7 @@ const counters = {
   logins: 0,
   tickets: 0,
   battles: 0,
+  limitBlocks: { dailySpend: 0, dailyLoss: 0, selfExclusion: 0 },
 };
 const HOST = process.env.HOST ?? '0.0.0.0';
 const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
@@ -600,12 +601,35 @@ function selfExcluded(user: User): boolean {
   return Boolean(user.limits.selfExclusionUntil && new Date(user.limits.selfExclusionUntil).getTime() > Date.now());
 }
 
-function spentToday(user: User): number {
+interface DayTotals {
+  spent: number;
+  loss: number;
+}
+
+/**
+ * Траты и чистый проигрыш за сутки (UTC). Считаем по леджеру: кейсы и ставки баттлов минус продажи
+ * предметов за тот же день. Бонусы, пополнения и корректировки не в счёт — это не игра.
+ */
+function dayTotals(user: User): DayTotals {
   const start = new Date();
   start.setUTCHours(0, 0, 0, 0);
-  return user.ledger
-    .filter((entry) => entry.kind === 'purchase' && new Date(entry.at).getTime() >= start.getTime())
-    .reduce((sum, entry) => sum - entry.amount, 0);
+  const since = start.getTime();
+  let spent = 0;
+  let net = 0;
+  for (const entry of user.ledger) {
+    if (new Date(entry.at).getTime() < since) continue;
+    if (entry.kind === 'purchase' || entry.kind === 'battle') {
+      if (entry.amount < 0) spent += -entry.amount;
+      net += entry.amount;
+    } else if (entry.kind === 'sale') {
+      net += entry.amount;
+    }
+  }
+  return { spent, loss: Math.max(0, -net) };
+}
+
+function spentToday(user: User): number {
+  return dayTotals(user).spent;
 }
 
 function guardPlay(
@@ -614,18 +638,28 @@ function guardPlay(
   price = 0,
 ): boolean {
   if (selfExcluded(user)) {
+    counters.limitBlocks.selfExclusion += 1;
     reply.status(403).send({
       error: `Пауза до ${new Date(user.limits.selfExclusionUntil as string).toLocaleDateString('ru-RU')}. Игра и пополнения выключены.`,
       code: 'self_excluded',
     });
     return false;
   }
-  if (user.limits.dailySpend > 0 && price > 0) {
-    const spent = spentToday(user);
-    if (spent + price > user.limits.dailySpend) {
+  if (price > 0 && (user.limits.dailySpend > 0 || user.limits.dailyLoss > 0)) {
+    const today = dayTotals(user);
+    if (user.limits.dailySpend > 0 && today.spent + price > user.limits.dailySpend) {
+      counters.limitBlocks.dailySpend += 1;
       reply.status(403).send({
-        error: `Дневной лимит: потрачено ${spent} из ${user.limits.dailySpend}. Лимит меняется в профиле.`,
+        error: `Дневной лимит трат: ${today.spent} из ${user.limits.dailySpend}. Лимит меняется в профиле.`,
         code: 'daily_limit',
+      });
+      return false;
+    }
+    if (user.limits.dailyLoss > 0 && today.loss + price > user.limits.dailyLoss) {
+      counters.limitBlocks.dailyLoss += 1;
+      reply.status(403).send({
+        error: `Лимит проигрыша: минус ${today.loss} из ${user.limits.dailyLoss} за сутки. Хороший момент остановиться.`,
+        code: 'loss_limit',
       });
       return false;
     }
@@ -636,17 +670,23 @@ function guardPlay(
 app.get('/api/me/limits', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
-  return { limits: user.limits, spentToday: spentToday(user), excluded: selfExcluded(user) };
+  const today = dayTotals(user);
+  return { limits: user.limits, spentToday: today.spent, lossToday: today.loss, excluded: selfExcluded(user) };
 });
 
 app.post('/api/me/limits', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
-  const { dailySpend } = (req.body ?? {}) as { dailySpend?: number };
-  const value = Math.max(0, Math.min(1_000_000, Math.round(Number(dailySpend) || 0)));
-  user.limits.dailySpend = value;
+  const body = (req.body ?? {}) as { dailySpend?: number; dailyLoss?: number };
+  if (body.dailySpend !== undefined) {
+    user.limits.dailySpend = Math.max(0, Math.min(1_000_000, Math.round(Number(body.dailySpend) || 0)));
+  }
+  if (body.dailyLoss !== undefined) {
+    user.limits.dailyLoss = Math.max(0, Math.min(1_000_000, Math.round(Number(body.dailyLoss) || 0)));
+  }
   updateUser(user);
-  return { limits: user.limits };
+  const today = dayTotals(user);
+  return { limits: user.limits, spentToday: today.spent, lossToday: today.loss };
 });
 
 app.post('/api/me/self-exclusion', async (req, reply) => {
@@ -2025,6 +2065,58 @@ app.post('/api/fair/rotate', async (req, reply) => {
   return { ...result, clientSeed: user.clientSeed, nonce: user.nonce };
 });
 
+/* ─────────────────────────── топ дропов ─────────────────────────── */
+
+const leaderboardCache = new Map<number, { at: number; payload: unknown }>();
+
+function leaderboard(days: number) {
+  const cached = leaderboardCache.get(days);
+  if (cached && Date.now() - cached.at < 30_000) return cached.payload;
+  const since = Date.now() - days * 86_400_000;
+  const rows: {
+    uid: string;
+    userName: string;
+    avatar: string;
+    item: ReturnType<typeof canonicalItem>;
+    caseId: string;
+    caseName: string;
+    at: string;
+    value: number;
+  }[] = [];
+  for (const user of allUsers()) {
+    for (const entry of user.inventory) {
+      const at = new Date(entry.obtainedAt).getTime();
+      if (!Number.isFinite(at) || at < since) continue;
+      rows.push({
+        uid: entry.uid,
+        userName: user.name,
+        avatar: user.avatar,
+        item: entry.item,
+        caseId: entry.caseId,
+        caseName: entry.caseName,
+        at: entry.obtainedAt,
+        value: entry.item.price,
+      });
+    }
+  }
+  rows.sort((a, b) => b.value - a.value || b.at.localeCompare(a.at));
+  const payload = {
+    days,
+    drops: rows.length,
+    value: rows.reduce((sum, row) => sum + row.value, 0),
+    top: rows.slice(0, 24),
+    updatedAt: new Date().toISOString(),
+  };
+  leaderboardCache.set(days, { at: Date.now(), payload });
+  return payload;
+}
+
+app.get('/api/leaderboard', async (req) => {
+  const query = req.query as { days?: string };
+  const days = Math.max(1, Math.min(30, Math.round(Number(query.days) || 7)));
+  return leaderboard(days);
+});
+
 /* ─────────────────────────── публичный дроп ─────────────────────────── */
 
 app.get('/api/drops/:uid', async (req, reply) => {
@@ -2520,6 +2612,11 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_deposits_created_total', 'Заявки на депозит скинов', 'counter', [['', counters.depositsCreated]]);
   metric('bubs_deposits_accepted_total', 'Принятые депозиты', 'counter', [['', counters.depositsAccepted]]);
   metric('bubs_tickets_total', 'Созданные обращения', 'counter', [['', counters.tickets]]);
+  metric('bubs_limit_blocks_total', 'Отказы по лимитам ответственной игры', 'counter', [
+    ['{kind="daily_spend"}', counters.limitBlocks.dailySpend],
+    ['{kind="daily_loss"}', counters.limitBlocks.dailyLoss],
+    ['{kind="self_exclusion"}', counters.limitBlocks.selfExclusion],
+  ]);
   metric('bubs_users', 'Пользователей', 'gauge', [['', users.length]]);
   metric('bubs_users_blocked', 'Заблокированных', 'gauge', [['', users.filter((user) => user.blocked).length]]);
   metric('bubs_balance_total', 'Суммарный баланс, капель', 'gauge', [['', users.reduce((sum, user) => sum + user.balance, 0)]]);
@@ -2541,6 +2638,10 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
   },
   '/upgrade': { title: 'Апгрейд скинов CS2 — BUBS DROP', description: 'Апгрейдь скины CS2: видимый шанс, HMAC-ролл и проверяемая история.' },
   '/contract': { title: 'Раскладки скинов CS2 — BUBS DROP', description: 'Собери один скин из нескольких: вилка 60–120% от суммы и честный ролл.' },
+  '/top': {
+    title: 'Топ дропов CS2 — BUBS DROP',
+    description: 'Самые дорогие скины, выбитые на BUBS DROP за сутки, неделю и месяц. Только реальные дропы из инвентарей.',
+  },
   '/battles': {
     title: 'Баттлы CS2 — BUBS DROP',
     description: 'Баттлы 2–4 игрока: один кейс, победитель забирает все скины. Проверяемый сид и живые лобби.',
@@ -2661,6 +2762,7 @@ app.get('/sitemap.xml', async (req) => {
     '/upgrade',
     '/contract',
     '/battles',
+    '/top',
     '/bonus',
     '/deposit',
     '/inventory',

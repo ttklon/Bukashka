@@ -156,7 +156,7 @@ export interface User {
   withdrawals: WithdrawalRequest[];
   depositedTotal: number;
   ledger: LedgerEntry[];
-  limits: { dailySpend: number; selfExclusionUntil: string | null };
+  limits: { dailySpend: number; dailyLoss: number; selfExclusionUntil: string | null };
   notifications: NotificationItem[];
   refCode: string;
   referredBy: string | null;

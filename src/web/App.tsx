@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, Backpack, Bell, Boxes, Gift, Layers, LogIn, Plus, Search, ShieldCheck, Swords, X } from 'lucide-react';
+import { ArrowLeftRight, Backpack, Bell, Boxes, Flame, Gift, Layers, LogIn, Plus, Search, ShieldCheck, Swords, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
-import { api } from './lib/api.ts';
+import { api, ApiError } from './lib/api.ts';
 import { useFeed } from './lib/feed.ts';
 import { useApp } from './state.tsx';
 import { Coins, DropGlyph } from './components/Coins.tsx';
@@ -24,6 +24,7 @@ import { Policy } from './pages/Policies.tsx';
 import { Contract } from './pages/Contract.tsx';
 import { Battles } from './pages/Battles.tsx';
 import { Drop } from './pages/Drop.tsx';
+import { Top } from './pages/Top.tsx';
 
 function initials(name: string) {
   return name
@@ -84,6 +85,9 @@ function Header() {
           </Link>
           <Link className="navLink" to="/battles" aria-current={isActive('/battles') ? 'page' : undefined}>
             Баттлы
+          </Link>
+          <Link className="navLink" to="/top" aria-current={isActive('/top') ? 'page' : undefined}>
+            Топ
           </Link>
           <Link className="navLink" to="/bonus" aria-current={isActive('/bonus') ? 'page' : undefined}>
             Бонусы
@@ -431,6 +435,8 @@ function Footer() {
               <Link to="/">Все кейсы</Link>
               <Link to="/upgrade">Апгрейд</Link>
               <Link to="/contract">Раскладки</Link>
+              <Link to="/battles">Баттлы</Link>
+              <Link to="/top">Топ дропов</Link>
               <Link to="/bonus">Бонусы</Link>
               <Link to="/how">Как открыть</Link>
               <Link to="/fair">Проверка честности</Link>
@@ -704,6 +710,23 @@ function SettingsModal() {
           </button>
         </div>
         <div className="settingsRow">
+          <span>Проверка реальности</span>
+          <div className="realityChoices">
+            {[30, 60, 120].map((value) => (
+              <button
+                key={value}
+                className={`chip${(Number(localStorage.getItem(REALITY_KEY) ?? 60) || 60) === value ? ' isOn' : ''}`}
+                onClick={() => {
+                  localStorage.setItem(REALITY_KEY, String(value));
+                  window.dispatchEvent(new Event('bubs:reality'));
+                }}
+              >
+                {value} мин
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="settingsRow">
           <span>Язык</span>
           <span className="settingsStatic">Русский</span>
         </div>
@@ -711,6 +734,123 @@ function SettingsModal() {
           «Меньше движения» отключает анимации рулетки, ленты и переходов — как системная настройка
           <code>prefers-reduced-motion</code>.
         </p>
+      </div>
+    </Overlay>
+  );
+}
+
+/* ─────────────────────────── проверка реальности ─────────────────────────── */
+
+const REALITY_KEY = 'bubs:reality-minutes';
+
+function RealityCheck() {
+  const { user, toast, refresh } = useApp();
+  const [open, setOpen] = useState(false);
+  const [cycle, setCycle] = useState(0);
+  const [stats, setStats] = useState<{ spent: number; loss: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [minutes, setMinutes] = useState(() => Number(localStorage.getItem(REALITY_KEY) ?? 60) || 60);
+  const [sessionMinutes, setSessionMinutes] = useState(0);
+
+  useEffect(() => {
+    const sync = () => setMinutes(Number(localStorage.getItem(REALITY_KEY) ?? 60) || 60);
+    window.addEventListener('bubs:reality', sync);
+    return () => window.removeEventListener('bubs:reality', sync);
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setOpen(false);
+      return;
+    }
+    const startedAt = Number(sessionStorage.getItem('bubs:session-start') ?? 0) || Date.now();
+    sessionStorage.setItem('bubs:session-start', String(startedAt));
+    const elapsed = Date.now() - startedAt;
+    const timer = window.setTimeout(
+      () => setOpen(true),
+      Math.max(30_000, minutes * 60_000 - elapsed),
+    );
+    return () => window.clearTimeout(timer);
+  }, [user, minutes, cycle]);
+
+  useEffect(() => {
+    if (!open) return;
+    const startedAt = Number(sessionStorage.getItem('bubs:session-start') ?? 0) || Date.now();
+    setSessionMinutes(Math.max(1, Math.round((Date.now() - startedAt) / 60_000)));
+    void api
+      .get<{ spentToday: number; lossToday: number }>('/api/me/limits')
+      .then((data) => setStats({ spent: data.spentToday, loss: data.lossToday }))
+      .catch(() => setStats(null));
+  }, [open]);
+
+  const resume = () => {
+    sessionStorage.setItem('bubs:session-start', String(Date.now()));
+    setOpen(false);
+    setCycle((value) => value + 1);
+  };
+
+  const takePause = async () => {
+    setBusy(true);
+    try {
+      await api.post('/api/me/self-exclusion', { hours: 24 });
+      toast('Пауза на 24 часа включена. Игра и пополнения закрыты.', 'ok');
+      await refresh();
+      setOpen(false);
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не получилось включить паузу', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!open || !user) return null;
+  return (
+    <Overlay onClose={resume}>
+      <div className="modalCard realityCard" role="dialog" aria-modal="true" aria-labelledby="reality-title">
+        <div className="modalHead">
+          <div>
+            <h2 id="reality-title">Проверка реальности</h2>
+            <p className="modalSub">Честный вопрос: это всё ещё развлечение?</p>
+          </div>
+          <button className="closeBtn" onClick={resume} aria-label="Закрыть">
+            <X size={17} />
+          </button>
+        </div>
+
+        <div className="realityFacts">
+          <div>
+            <span>На сайте</span>
+            <b>
+              {Math.floor(sessionMinutes / 60) > 0 ? `${Math.floor(sessionMinutes / 60)} ч ` : ''}
+              {sessionMinutes % 60} мин
+            </b>
+          </div>
+          <div>
+            <span>Потрачено сегодня</span>
+            <b>{stats ? money(stats.spent) : '—'}</b>
+          </div>
+          <div>
+            <span>Проигрыш сегодня</span>
+            <b className={stats && stats.loss > 0 ? 'realityLoss' : undefined}>{stats ? `−${money(stats.loss)}` : '—'}</b>
+          </div>
+        </div>
+
+        <p className="modalNote">
+          Мы не ограничиваем время молча. Если сумма выше стала неприятной — возьмите паузу: игра и пополнения
+          закроются на 24 часа, снять раньше нельзя. Лимиты трат и проигрыша — в профиле.
+        </p>
+
+        <div className="realityActions">
+          <button className="btn btnGreen" onClick={resume} disabled={busy}>
+            Всё под контролем
+          </button>
+          <button className="btn btnDanger" onClick={() => void takePause()} disabled={busy}>
+            {busy ? 'Включаем…' : 'Пауза 24 часа'}
+          </button>
+          <Link className="btn" to="/inventory" onClick={resume}>
+            К лимитам
+          </Link>
+        </div>
       </div>
     </Overlay>
   );
@@ -741,6 +881,7 @@ function Routes() {
   if (path === '/upgrade') return <Upgrade />;
   if (path === '/contract') return <Contract />;
   if (path === '/battles') return <Battles />;
+  if (path === '/top') return <Top />;
   if (path === '/bonus') return <Bonus />;
   if (path === '/admin') return <Admin />;
   if (path === '/deposit') return <Deposit />;
@@ -804,6 +945,7 @@ export function App() {
       <AuthModal />
       <DepositModal />
       <SettingsModal />
+      <RealityCheck />
       <Toasts />
     </div>
   );

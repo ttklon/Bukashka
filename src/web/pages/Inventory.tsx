@@ -162,6 +162,7 @@ export function Inventory() {
   const excluded = Boolean(excludedUntil && excludedUntil.getTime() > Date.now());
   const [pauseAsk, setPauseAsk] = useState(false);
   const [limitsBusy, setLimitsBusy] = useState(false);
+  const [today, setToday] = useState({ spent: 0, loss: 0 });
   const [eraseAsk, setEraseAsk] = useState(false);
   const [eraseConfirm, setEraseConfirm] = useState('');
   const [tickets, setTickets] = useState<Ticket[]>([]);
@@ -172,11 +173,27 @@ export function Inventory() {
   const [replyText, setReplyText] = useState('');
   const [ticketBusy, setTicketBusy] = useState(false);
 
-  const saveLimit = async (dailySpend: number) => {
+  const loadLimits = useCallback(async () => {
+    if (!user) return;
+    try {
+      const data = await api.get<{ spentToday: number; lossToday: number }>('/api/me/limits');
+      setToday({ spent: data.spentToday, loss: data.lossToday });
+    } catch {
+      /* гость или сеть */
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadLimits();
+  }, [loadLimits]);
+
+  const saveLimit = async (kind: 'dailySpend' | 'dailyLoss', value: number) => {
     setLimitsBusy(true);
     try {
-      await api.post('/api/me/limits', { dailySpend });
-      toast(dailySpend > 0 ? `Лимит ${money(dailySpend)} капель в сутки` : 'Лимит снят', 'ok');
+      const data = await api.post<{ spentToday: number; lossToday: number }>('/api/me/limits', { [kind]: value });
+      setToday({ spent: data.spentToday, loss: data.lossToday });
+      const label = kind === 'dailySpend' ? 'Дневной лимит трат' : 'Лимит проигрыша';
+      toast(value > 0 ? `${label}: ${money(value)} капель` : `${label} снят`, 'ok');
       void refresh();
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не сохранилось', 'error');
@@ -629,25 +646,44 @@ export function Inventory() {
           </p>
         ) : (
           <p className="rgCallout">
-            Лимит считается по покупкам кейсов за сутки (UTC). Когда он выбран, кнопка открытия вернёт отказ — это
-            нормально, а не баг.
+            Сутки считаются по UTC. Траты — кейсы и ставки баттлов; проигрыш — траты минус продажи скинов за тот
+            же день. Лимит ниже уже накопленного не блокирует вход, но следующая игра вернёт отказ — это нормально,
+            а не баг.
           </p>
         )}
 
         <div className="rgRow">
-          <span className="rgLabel">Дневной лимит</span>
+          <span className="rgLabel">Лимит трат</span>
           <div className="rgChoices">
             {[0, 1000, 5000, 10_000].map((value) => (
               <button
                 key={value}
                 className={`chip${user.limits.dailySpend === value ? ' isOn' : ''}`}
                 disabled={limitsBusy || excluded}
-                onClick={() => void saveLimit(value)}
+                onClick={() => void saveLimit('dailySpend', value)}
               >
                 {value === 0 ? 'без лимита' : money(value)}
               </button>
             ))}
           </div>
+          <span className="rgToday">сегодня {money(today.spent)}</span>
+        </div>
+
+        <div className="rgRow">
+          <span className="rgLabel">Лимит проигрыша</span>
+          <div className="rgChoices">
+            {[0, 1000, 5000, 10_000].map((value) => (
+              <button
+                key={value}
+                className={`chip${user.limits.dailyLoss === value ? ' isOn' : ''}`}
+                disabled={limitsBusy || excluded}
+                onClick={() => void saveLimit('dailyLoss', value)}
+              >
+                {value === 0 ? 'без лимита' : money(value)}
+              </button>
+            ))}
+          </div>
+          <span className="rgToday">сегодня −{money(today.loss)}</span>
         </div>
 
         <div className="rgRow">

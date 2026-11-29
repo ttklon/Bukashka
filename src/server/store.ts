@@ -71,6 +71,7 @@ function normalizeUser(raw: User): User {
     ledger: raw.ledger ?? [],
     limits: {
       dailySpend: raw.limits?.dailySpend ?? 0,
+      dailyLoss: raw.limits?.dailyLoss ?? 0,
       selfExclusionUntil: raw.limits?.selfExclusionUntil ?? null,
     },
     notifications: raw.notifications ?? [],
@@ -185,7 +186,7 @@ export function createUser(input: {
     withdrawals: [],
     depositedTotal: 0,
     ledger: [],
-    limits: { dailySpend: 0, selfExclusionUntil: null },
+    limits: { dailySpend: 0, dailyLoss: 0, selfExclusionUntil: null },
     notifications: [],
     refCode: id.slice(0, 8),
     referredBy: input.referredBy ?? null,
