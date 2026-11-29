@@ -73,7 +73,7 @@ const TIER_BASE: Record<string, [number, number]> = {
   Contraband: [24_000, 96_000],
 };
 
-const WEAR_FACTOR: Record<Wear, number> = {
+export const WEAR_FACTOR: Record<Wear, number> = {
   'Factory New': 1,
   'Minimal Wear': 0.84,
   'Field-Tested': 0.72,
