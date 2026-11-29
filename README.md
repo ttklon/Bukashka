@@ -16,6 +16,8 @@ live-лента дропов и проверяемая честность. Эт�
 - Валюта «капли»: пополнение рублями 1:1, обратного обмена нет — вывести можно только скины.
 - **Апгрейд** (`/upgrade`): набор до 4 предметов, цель из каталога или множители ×1.5…×50, шанс = набор ÷ цена
   цели (1–90%), кольцевой индикатор, серверный HMAC-ролл с контекстом `upgrade:targetId`, идемпотентность по ключу.
+- **Раскладки** (`/contract`): от 3 до 10 предметов в один, вилка 60–120 % от суммы (в среднем 90 %), ролл через
+  HMAC с контекстом `contract:stakeValue`, результат сразу в инвентаре.
 - **Бонусы** (`/bonus`): капля дня 150 с живым таймером, промокоды `BUBS150 / DROP500 / KAPLYA1000`, список
   использованных; бонусы к депозиту честно помечены «после подключения платежей».
 - **Админка** (`/admin`): сводка, поиск пользователей, корректировка баланса с аудитом, блокировки. Доступ по
@@ -59,11 +61,11 @@ npm run verify         # typecheck + production build
 `INGEST_PORT`, `ADMIN_TOKEN`, `ADMIN_NAME`, `UPGRADE_EDGE`, `WITHDRAW_MIN`, `WITHDRAW_MAX_ACTIVE`,
 `WITHDRAW_HOLD_HOURS`, `WITHDRAW_MIN_DEPOSIT`, `FEED_BOTS`, `STEAM_API_KEY`, `PAYMENT_PROVIDER`, `PAYMENT_SECRET`.
 
-Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/bonus` · `/inventory` · `/deposit` · `/fair` · `/how` · `/legal` · `/admin`.
+Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/contract` · `/bonus` · `/inventory` · `/deposit` · `/fair` · `/how` · `/legal` · `/admin`.
 
 API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/api/items`, `/api/items/nearest`,
 `/api/bonus`, `/api/bonus/daily`, `/api/bonus/promo`, `/api/me`, `/api/me/trade-url`, `/api/fair`,
-`/api/withdrawals`, `/api/withdrawals/:id/cancel`, `/api/inventory/:uid/withdraw`,
+`/api/withdrawals`, `/api/withdrawals/:id/cancel`, `/api/inventory/:uid/withdraw`, `/api/contract`,
 `/api/wallet/invoices`, `/api/wallet/invoices/:id/pay`, `/api/wallet/webhook`,
 `/api/admin/overview`, `/api/admin/users`, `/api/admin/users/:id/{adjust,block}`, `/api/admin/audit`,
 `/api/inventory/:uid/sell`, `/api/feed`, `/api/feed/stream` (SSE), `/api/stats`.

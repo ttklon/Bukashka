@@ -22,6 +22,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'all', label: 'Всё' },
   { id: 'open', label: 'Кейсы' },
   { id: 'upgrade', label: 'Апгрейды' },
+  { id: 'contract', label: 'Раскладки' },
   { id: 'sale', label: 'Продажи' },
   { id: 'withdraw', label: 'Выводы' },
   { id: 'deposit', label: 'Пополнения' },
@@ -31,6 +32,7 @@ const TABS: { id: Tab; label: string }[] = [
 const KIND_LABEL: Record<HistoryEntry['kind'], string> = {
   open: 'кейс',
   upgrade: 'апгрейд',
+  contract: 'раскладка',
   sale: 'продажа',
   withdraw: 'вывод',
   deposit: 'пополнение',
@@ -44,6 +46,7 @@ const LEDGER_LABEL: Record<string, string> = {
   bonus: 'бонус',
   adjust: 'корректировка',
   upgrade: 'апгрейд',
+  contract: 'раскладка',
 };
 
 const STATUS_LABEL: Record<WithdrawalRequest['status'], string> = {
@@ -279,6 +282,10 @@ export function Inventory() {
         <div className="statTile">
           <span>Лучший дроп</span>
           <b>{money(user.stats.best)}</b>
+        </div>
+        <div className="statTile">
+          <span>Раскладок</span>
+          <b>{user.stats.contracts}</b>
         </div>
         <div className="statTile">
           <span>На выводе</span>

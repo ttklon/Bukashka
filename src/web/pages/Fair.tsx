@@ -11,6 +11,12 @@ u      = int(roll[0..8], 16) / 2^32
 u < chance -> желаемый предмет падает в инвентарь
 иначе      -> предметы из набора списываются`;
 
+const contractSnippet = `roll   = HMAC_SHA256(serverSeed, clientSeed + ":" + nonce + ":contract:" + stakeValue)
+u      = int(roll[0..8], 16) / 2^32
+factor = 0.6 + 0.6 * u          // 60–120% от суммы набора, в среднем 90%
+price  = round(stakeValue * factor)
+item   = ближайший предмет каталога к price`;
+
 const snippet = `roll = HMAC_SHA256(serverSeed, clientSeed + ":" + nonce + ":" + caseId)
 u    = int(roll[0..8], 16) / 2^32
 
@@ -174,6 +180,34 @@ export function Fair() {
           </div>
         </div>
       </div>
+
+      <section className="section" aria-labelledby="contract-fair">
+        <div className="sectionHead">
+          <div>
+            <span className="eyebrow">Раскладки</span>
+            <h2 className="sectionTitle" id="contract-fair">
+              Вилка вместо угадайки
+            </h2>
+          </div>
+          <p className="sectionNote">
+            Результат раскладки — предмет из каталога, цена которого ближе всего к доле от суммы набора. Доля
+            выбирается одним числом из HMAC, поэтому вилку нельзя «подкрутить» после сборки.
+          </p>
+        </div>
+        <div className="panel">
+          <pre className="codeBlock">{contractSnippet}</pre>
+          <ul className="noteList">
+            <li>
+              <Check size={15} aria-hidden="true" />
+              Средний возврат — 90% суммы: 10% маржи заложены в саму вилку, а не спрятаны в цене предметов.
+            </li>
+            <li>
+              <Check size={15} aria-hidden="true" />
+              В истории профиля у раскладки видно процент, nonce и число предметов — этого достаточно для пересчёта.
+            </li>
+          </ul>
+        </div>
+      </section>
 
       <section className="section" aria-labelledby="upgrade-fair">
         <div className="sectionHead">

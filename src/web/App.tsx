@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, Backpack, Boxes, Gift, LogIn, Plus, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeftRight, Backpack, Boxes, Gift, Layers, LogIn, Plus, ShieldCheck, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api } from './lib/api.ts';
@@ -19,6 +19,7 @@ import { Bonus } from './pages/Bonus.tsx';
 import { Admin } from './pages/Admin.tsx';
 import { Deposit } from './pages/Deposit.tsx';
 import { Legal } from './pages/Legal.tsx';
+import { Contract } from './pages/Contract.tsx';
 
 function initials(name: string) {
   return name
@@ -57,6 +58,9 @@ function Header() {
           <Link className="navLink" to="/upgrade" aria-current={isActive('/upgrade') ? 'page' : undefined}>
             Апгрейд
           </Link>
+          <Link className="navLink" to="/contract" aria-current={isActive('/contract') ? 'page' : undefined}>
+            Раскладки
+          </Link>
           <Link className="navLink" to="/bonus" aria-current={isActive('/bonus') ? 'page' : undefined}>
             Бонусы
           </Link>
@@ -65,9 +69,6 @@ function Header() {
           </Link>
           <Link className="navLink" to="/fair" aria-current={isActive('/fair') ? 'page' : undefined}>
             Честность
-          </Link>
-          <Link className="navLink" to="/how" aria-current={isActive('/how') ? 'page' : undefined}>
-            Как это работает
           </Link>
         </nav>
 
@@ -139,9 +140,9 @@ function TabBar() {
   const items = [
     { to: '/', label: 'Кейсы', icon: <Boxes size={18} /> },
     { to: '/upgrade', label: 'Апгрейд', icon: <ArrowLeftRight size={18} /> },
+    { to: '/contract', label: 'Раскладки', icon: <Layers size={18} /> },
     { to: '/inventory', label: 'Инвентарь', icon: <Backpack size={18} /> },
     { to: '/bonus', label: 'Бонусы', icon: <Gift size={18} /> },
-    { to: '/fair', label: 'Честность', icon: <ShieldCheck size={18} /> },
   ];
   return (
     <nav className="tabbar" aria-label="Навигация по разделам">
@@ -181,6 +182,7 @@ function Footer() {
               <span>Каталог</span>
               <Link to="/">Все кейсы</Link>
               <Link to="/upgrade">Апгрейд</Link>
+              <Link to="/contract">Раскладки</Link>
               <Link to="/bonus">Бонусы</Link>
               <Link to="/how">Как открыть</Link>
               <Link to="/fair">Проверка честности</Link>
@@ -485,6 +487,7 @@ function Routes() {
 
   if (caseMatch) return <CasePage id={decodeURIComponent(caseMatch[1])} />;
   if (path === '/upgrade') return <Upgrade />;
+  if (path === '/contract') return <Contract />;
   if (path === '/bonus') return <Bonus />;
   if (path === '/admin') return <Admin />;
   if (path === '/deposit') return <Deposit />;

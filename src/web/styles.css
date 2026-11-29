@@ -3887,7 +3887,7 @@ h3 {
 
 .statTiles {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 0.5rem;
   margin-block-start: 0.6rem;
 }
@@ -5309,6 +5309,270 @@ button.adminRow.active {
   }
 
   .ledgerBalance {
+    display: none;
+  }
+}
+
+/* ─────────────────────────── раскладки ─────────────────────────── */
+
+.contractLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.75fr);
+  gap: 0.6rem;
+  align-items: start;
+}
+
+.contractMain {
+  padding: 0.9rem;
+  min-width: 0;
+}
+
+.contractSlots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  padding-block-end: 0.7rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.contractSlot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  width: 84px;
+  min-height: 84px;
+  padding: 0.35rem;
+  border: 1px solid color-mix(in oklab, var(--tier) 38%, var(--line));
+  border-radius: 7px;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--tier) 14%, #16181d), #14161b);
+  font-size: 0.56rem;
+  line-height: 1.2;
+  color: var(--ink-dim);
+  text-align: center;
+}
+
+.contractSlot img {
+  height: 44px;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.contractSlot span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contractSlot i {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  background: rgb(0 0 0 / 0.45);
+  color: var(--ink-dim);
+}
+
+.contractSlotEmpty {
+  border-style: dashed;
+  border-color: #33363f;
+  background: #111318;
+  color: var(--muted);
+  gap: 0.25rem;
+}
+
+.contractSlotGhost {
+  width: 24px;
+  min-height: 84px;
+  border: 1px dashed rgb(255 255 255 / 0.06);
+  background: transparent;
+}
+
+.contractPickerHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block: 0.6rem 0.4rem;
+}
+
+.contractPickerHead h2 {
+  font-size: 0.9rem;
+}
+
+.contractPickerHead span {
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.contractPicker {
+  max-height: 320px;
+}
+
+.contractSide {
+  position: sticky;
+  top: 76px;
+  padding: 0.9rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.contractSum {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.contractSum b {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-family: var(--font-display);
+  font-size: 1.7rem;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+
+.contractSum span {
+  font-size: 0.64rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.band {
+  margin-block: 0.3rem 0.2rem;
+}
+
+.bandTrack {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: #23262d;
+  overflow: hidden;
+}
+
+.bandRange {
+  position: absolute;
+  inset-block: 0;
+  background: linear-gradient(90deg, rgb(255 61 110 / 0.55), rgb(134 223 90 / 0.65));
+  border-radius: 999px;
+}
+
+.bandMean {
+  position: absolute;
+  inset-block: -3px;
+  width: 2px;
+  background: var(--ink);
+  opacity: 0.7;
+}
+
+.bandLabels {
+  position: relative;
+  height: 1.1rem;
+  margin-block-start: 0.2rem;
+  font-size: 0.58rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bandLabels > span {
+  position: absolute;
+  translate: -50% 0;
+  white-space: nowrap;
+}
+
+.bandMeanLabel {
+  color: var(--ink-dim);
+}
+
+.contractFacts {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.2rem 0 0;
+}
+
+.contractFacts div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-block-end: 0.22rem;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 0.72rem;
+}
+
+.contractFacts dt {
+  font-size: 0.66rem;
+  color: var(--muted);
+}
+
+.contractFacts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-dim);
+}
+
+.contractNotes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-block-start: 0.6rem;
+}
+
+.contractNotes .panel {
+  padding: 0.9rem 1rem;
+}
+
+.contractNotes h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-block-end: 0.4rem;
+  font-size: 0.92rem;
+}
+
+.contractNotes h2 svg {
+  color: var(--muted);
+}
+
+.contractNotes p {
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.historyDot.kind-contract {
+  background: var(--gold);
+}
+
+@media (max-width: 1080px) {
+  .contractLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .contractSide {
+    position: static;
+  }
+}
+
+@media (max-width: 720px) {
+  .contractNotes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .contractSlot {
+    width: 74px;
+    min-height: 74px;
+  }
+
+  .contractSlotGhost {
     display: none;
   }
 }

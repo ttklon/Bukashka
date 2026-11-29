@@ -108,7 +108,7 @@ export interface WithdrawalRequest {
 
 export interface HistoryEntry {
   id: string;
-  kind: 'open' | 'upgrade' | 'sale' | 'bonus' | 'withdraw' | 'deposit';
+  kind: 'open' | 'upgrade' | 'contract' | 'sale' | 'bonus' | 'withdraw' | 'deposit';
   title: string;
   item?: Item;
   value: number;
@@ -125,7 +125,7 @@ export interface User {
   balance: number;
   inventory: InventoryItem[];
   history: HistoryEntry[];
-  stats: { opened: number; spent: number; won: number; best: number; upgrades: number };
+  stats: { opened: number; spent: number; won: number; best: number; upgrades: number; contracts: number };
   clientSeed: string;
   serverSeedHash: string;
   nonce: number;
@@ -166,6 +166,15 @@ export interface UpgradeResult {
   removed: string[];
   item?: InventoryItem;
   target: Item;
+}
+
+export interface ContractResult {
+  item: InventoryItem;
+  stakeValue: number;
+  factor: number;
+  roll: string;
+  nonce: number;
+  serverSeedHash: string;
 }
 
 export interface BonusState {

@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type {
   CaseDetails,
+  ContractResult,
   DropEvent,
   HistoryEntry,
   OpenResult,
@@ -577,6 +578,103 @@ app.post('/api/cases/:id/open', async (req, reply) => {
     roll,
   };
 
+  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  return payload;
+});
+
+/* ─────────────────────────── раскладки (контракт) ─────────────────────────── */
+
+const CONTRACT_MIN_ITEMS = 3;
+const CONTRACT_MAX_ITEMS = 10;
+const CONTRACT_BAND_LOW = 0.6;
+const CONTRACT_BAND_HIGH = 1.2;
+
+app.post('/api/contract', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { stakeUids } = (req.body ?? {}) as { stakeUids?: string[] };
+  if (!Array.isArray(stakeUids) || stakeUids.length < CONTRACT_MIN_ITEMS || stakeUids.length > CONTRACT_MAX_ITEMS) {
+    return reply.status(400).send({
+      error: `В раскладке от ${CONTRACT_MIN_ITEMS} до ${CONTRACT_MAX_ITEMS} предметов`,
+      code: 'bad_stake',
+    });
+  }
+  const unique = [...new Set(stakeUids)];
+  if (unique.length !== stakeUids.length) {
+    return reply.status(400).send({ error: 'Предметы не должны повторяться', code: 'duplicate_stake' });
+  }
+  const stakes = unique
+    .map((uid) => user.inventory.find((entry) => entry.uid === uid))
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+  if (stakes.length !== unique.length) {
+    return reply.status(400).send({ error: 'Предмет не найден в инвентаре', code: 'missing_stake' });
+  }
+  if (limited(user.id, 5, 3000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+
+  const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
+  const idempotencyId = idempotencyKey ? `${user.id}:contract:${idempotencyKey}` : '';
+  if (idempotencyId) {
+    const cached = idempotent.get(idempotencyId);
+    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+  }
+
+  const stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
+  user.nonce += 1;
+  const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `contract:${stakeValue}`);
+  const factor = CONTRACT_BAND_LOW + (CONTRACT_BAND_HIGH - CONTRACT_BAND_LOW) * hexToUnit(roll, 0);
+  const targetPrice = Math.max(1, Math.round(stakeValue * factor));
+  const target = nearestTarget(targetPrice);
+  if (!target) return reply.status(503).send({ error: 'Каталог пуст', code: 'empty' });
+
+  const removed = new Set(unique);
+  user.inventory = user.inventory.filter((entry) => !removed.has(entry.uid));
+  const item = {
+    uid: randomUUID(),
+    item: target,
+    caseId: 'contract',
+    caseName: 'Раскладка',
+    obtainedAt: new Date().toISOString(),
+  };
+  user.inventory.unshift(item);
+  user.stats.contracts += 1;
+  user.stats.won += target.price;
+  user.stats.best = Math.max(user.stats.best, target.price);
+
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'contract',
+    title: `Раскладка: ${target.name}`,
+    item: target,
+    value: target.price,
+    at: item.obtainedAt,
+    detail: `${stakes.length} шт. на ${stakeValue} → ${Math.round(factor * 100)}% · nonce ${user.nonce}`,
+  });
+  updateUser(user);
+
+  if (target.price >= 300) {
+    const drop: DropEvent = {
+      id: item.uid,
+      userName: user.name,
+      avatar: user.avatar,
+      item: target,
+      caseName: 'Раскладка',
+      at: item.obtainedAt,
+      demo: false,
+    };
+    pushFeed(drop);
+    broadcast({ type: 'drop', drop });
+  }
+
+  const payload: ContractResult = {
+    item,
+    stakeValue,
+    factor,
+    roll,
+    nonce: user.nonce,
+    serverSeedHash: user.serverSeedHash,
+  };
   if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
   return payload;
 });
