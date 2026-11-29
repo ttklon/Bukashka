@@ -1,0 +1,171 @@
+import { useEffect, useState } from 'react';
+import { Check, Copy, RefreshCw, ShieldCheck } from 'lucide-react';
+import { api, ApiError } from '../lib/api.ts';
+import { useApp } from '../state.tsx';
+
+const snippet = `roll = HMAC_SHA256(serverSeed, clientSeed + ":" + nonce + ":" + caseId)
+u    = int(roll[0..8], 16) / 2^32
+
+u < 0.7992  -> армейское      79,92%
+u < 0.9590  -> запрещённое    15,98%
+u < 0.9910  -> засекреченное   3,20%
+u < 0.9974  -> тайное          0,64%
+u < 1.0000  -> ★ редкое        0,26%`;
+
+interface FairState {
+  serverSeedHash: string;
+  clientSeed: string;
+  nonce: number;
+}
+
+export function Fair() {
+  const { user, setAuthOpen, toast } = useApp();
+  const [fair, setFair] = useState<FairState | null>(null);
+  const [seedInput, setSeedInput] = useState('');
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    void api
+      .get<FairState>('/api/fair')
+      .then((data) => {
+        setFair(data);
+        setSeedInput(data.clientSeed);
+      })
+      .catch(() => undefined);
+  }, [user]);
+
+  const saveSeed = async () => {
+    setBusy(true);
+    try {
+      const data = await api.post<{ clientSeed: string; nonce: number }>('/api/fair/client-seed', {
+        clientSeed: seedInput,
+      });
+      setFair((current) => (current ? { ...current, ...data } : current));
+      toast('Клиентский сид сохранён, nonce сброшен', 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Сид не принят', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rotate = async () => {
+    setBusy(true);
+    try {
+      const data = await api.post<{ revealed: string; hash: string; clientSeed: string; nonce: number }>(
+        '/api/fair/rotate',
+      );
+      setRevealed(data.revealed);
+      setFair({ serverSeedHash: data.hash, clientSeed: data.clientSeed, nonce: data.nonce });
+      toast('Сид раскрыт, новый хеш уже в игре', 'ok');
+    } catch {
+      toast('Не удалось ротировать сид', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copy = async (value: string) => {
+    await navigator.clipboard.writeText(value);
+    toast('Скопировано', 'ok');
+  };
+
+  return (
+    <div className="container page">
+      <span className="eyebrow">Честность</span>
+      <h1 style={{ fontSize: 'clamp(1.8rem, 1.3rem + 2vw, 2.8rem)', marginBlock: '0.4rem 0.6rem' }}>
+        Проверяемый дроп
+      </h1>
+      <p style={{ color: 'var(--muted)', maxWidth: '68ch' }}>
+        Каждый ролл — HMAC-SHA256 от серверного сида, клиентского сида и nonce. Хеш серверного сида показывается
+        заранее, сам сид раскрывается при ротации: так результат нельзя изменить задним числом.
+      </p>
+
+      <div className="fairGrid">
+        <div className="panel">
+          <h2>Ваши сиды</h2>
+          {!user ? (
+            <>
+              <p>Войдите, чтобы увидеть свой хеш, клиентский сид и nonce. Клиентский сид можно менять — он участвует в ролле.</p>
+              <button className="btn btnPrimary" style={{ marginBlockStart: '0.8rem' }} onClick={() => setAuthOpen(true)}>
+                Войти в профиль
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="hashLine">
+                <span>sha256(server seed) · публикуется до открытий</span>
+                {fair?.serverSeedHash ?? '…'}
+              </div>
+              <div className="hashLine">
+                <span>nonce · номер следующего открытия</span>
+                {fair?.nonce ?? 0}
+              </div>
+
+              <label className="field" style={{ marginBlockStart: '1rem' }}>
+                <span>Клиентский сид</span>
+                <div className="seedRow">
+                  <input
+                    value={seedInput}
+                    onChange={(event) => setSeedInput(event.target.value)}
+                    spellCheck={false}
+                    maxLength={32}
+                  />
+                  <button className="btn btnSm" onClick={() => void saveSeed()} disabled={busy || seedInput === fair?.clientSeed}>
+                    Сохранить
+                  </button>
+                </div>
+              </label>
+
+              <button className="btn btnBlock" onClick={() => void rotate()} disabled={busy}>
+                <RefreshCw size={15} />
+                Ротировать серверный сид и раскрыть старый
+              </button>
+
+              {revealed && (
+                <div className="hashLine" style={{ marginBlockStart: '0.8rem' }}>
+                  <span>раскрытый серверный сид · проверьте прошлые роллы</span>
+                  {revealed}
+                  <button className="btn btnSm" onClick={() => void copy(revealed)} style={{ justifySelf: 'start' }}>
+                    <Copy size={13} />
+                    Копировать
+                  </button>
+                </div>
+              )}
+
+              <ul className="noteList">
+                <li>
+                  <Check size={15} aria-hidden="true" />
+                  Ротация сбрасывает nonce: старые роллы остаются проверяемыми со старым сидом.
+                </li>
+                <li>
+                  <Check size={15} aria-hidden="true" />
+                  Клиентский сид сбрасывает nonce, чтобы исключить повторение последовательности.
+                </li>
+              </ul>
+            </>
+          )}
+        </div>
+
+        <div className="panel">
+          <h2>Как пересчитать</h2>
+          <p>
+            Возьмите раскрытый серверный сид, свой клиентский сид и nonce. Строка ролла собирается так же, как на
+            сервере:
+          </p>
+          <pre className="codeBlock">{snippet}</pre>
+          <p>
+            Предмет внутри редкости выбирается вторым блоком байт, float — третьим. Код расчёта открыт:
+            <code>src/shared/catalog.ts</code> и <code>src/shared/rng.ts</code>.
+          </p>
+          <div className="fairStrip">
+            <ShieldCheck size={16} aria-hidden="true" />
+            <span>Сервер никогда не хранит сид в открытом виде до ротации — только его хеш.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

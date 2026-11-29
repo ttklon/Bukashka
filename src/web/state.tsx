@@ -1,0 +1,130 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { User } from '../shared/types.ts';
+import { api, ApiError } from './lib/api.ts';
+import { isMuted, setMuted } from './lib/sound.ts';
+
+type ToastKind = 'info' | 'ok' | 'error';
+interface Toast {
+  id: number;
+  text: string;
+  kind: ToastKind;
+}
+
+interface AppState {
+  user: User | null;
+  loading: boolean;
+  refresh: () => Promise<void>;
+  setUser: (user: User | null) => void;
+  toast: (text: string, kind?: ToastKind) => void;
+  toasts: Toast[];
+  dismissToast: (id: number) => void;
+  authOpen: boolean;
+  setAuthOpen: (open: boolean) => void;
+  depositOpen: boolean;
+  setDepositOpen: (open: boolean) => void;
+  logout: () => Promise<void>;
+  demoLogin: () => Promise<void>;
+  muted: boolean;
+  toggleMuted: () => void;
+  requireUser: () => boolean;
+}
+
+const AppContext = createContext<AppState | null>(null);
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [depositOpen, setDepositOpen] = useState(false);
+  const [muted, setMutedState] = useState(isMuted);
+  const counter = useRef(0);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((list) => list.filter((item) => item.id !== id));
+  }, []);
+
+  const toast = useCallback(
+    (text: string, kind: ToastKind = 'info') => {
+      const id = ++counter.current;
+      setToasts((list) => [...list.slice(-2), { id, text, kind }]);
+      window.setTimeout(() => dismissToast(id), 3600);
+    },
+    [dismissToast],
+  );
+
+  const refresh = useCallback(async () => {
+    try {
+      const data = await api.get<{ user: User }>('/api/me');
+      setUser(data.user);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) setUser(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const demoLogin = useCallback(async () => {
+    try {
+      const data = await api.post<{ user: User }>('/api/auth/demo');
+      setUser(data.user);
+      setAuthOpen(false);
+      toast('Демо-профиль создан: 5 000 ₽ на балансе', 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не удалось войти', 'error');
+    }
+  }, [toast]);
+
+  const logout = useCallback(async () => {
+    await api.post('/api/auth/logout');
+    setUser(null);
+    toast('Вы вышли из профиля');
+  }, [toast]);
+
+  const toggleMuted = useCallback(() => {
+    setMutedState((value) => {
+      setMuted(!value);
+      return !value;
+    });
+  }, []);
+
+  const requireUser = useCallback(() => {
+    if (user) return true;
+    setAuthOpen(true);
+    return false;
+  }, [user]);
+
+  const value = useMemo<AppState>(
+    () => ({
+      user,
+      loading,
+      refresh,
+      setUser,
+      toast,
+      toasts,
+      dismissToast,
+      authOpen,
+      setAuthOpen,
+      depositOpen,
+      setDepositOpen,
+      logout,
+      demoLogin,
+      muted,
+      toggleMuted,
+      requireUser,
+    }),
+    [user, loading, refresh, toast, toasts, dismissToast, authOpen, depositOpen, logout, demoLogin, muted, toggleMuted, requireUser],
+  );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+export function useApp(): AppState {
+  const context = useContext(AppContext);
+  if (!context) throw new Error('useApp вне AppProvider');
+  return context;
+}
