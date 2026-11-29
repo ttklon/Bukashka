@@ -2590,6 +2590,89 @@ app.post('/api/admin/users/:id/kyc', async (req, reply) => {
   return { user: adminView(user) };
 });
 
+/* ─────────────────────────── выгрузки для бухгалтерии ─────────────────────────── */
+
+function csvCell(value: unknown): string {
+  const text = value === null || value === undefined ? '' : String(value);
+  return /[";\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function csvFile(rows: unknown[][], filename: string) {
+  // BOM + «;» — чтобы Excel открыл русскую локаль без танцев с импортом.
+  const body = rows.map((row) => row.map(csvCell).join(';')).join('\r\n');
+  return { body: `\uFEFF${body}\r\n`, filename };
+}
+
+function exportRange(query: { from?: string; to?: string }) {
+  const now = Date.now();
+  const from = query.from ? new Date(query.from) : new Date(now - 30 * 86_400_000);
+  const to = query.to ? new Date(query.to) : new Date(now);
+  const fromMs = Number.isFinite(from.getTime()) ? from.getTime() : now - 30 * 86_400_000;
+  const toMs = Number.isFinite(to.getTime()) ? to.getTime() + 86_399_999 : now;
+  return { fromMs, toMs };
+}
+
+app.get('/api/admin/export-ledger.csv', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const range = exportRange(req.query as { from?: string; to?: string });
+  const rows: unknown[][] = [
+    ['дата', 'пользователь', 'id профиля', 'операция', 'сумма, капель', 'баланс после', 'ссылка', 'комментарий'],
+  ];
+  for (const user of allUsers()) {
+    for (const entry of user.ledger) {
+      const at = new Date(entry.at).getTime();
+      if (at < range.fromMs || at > range.toMs) continue;
+      rows.push([
+        entry.at,
+        user.name,
+        user.id,
+        entry.kind,
+        entry.amount,
+        entry.balanceAfter,
+        entry.ref ?? '',
+        entry.note ?? '',
+      ]);
+    }
+  }
+  rows.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const file = csvFile(rows, `bubs-ledger-${new Date(range.fromMs).toISOString().slice(0, 10)}.csv`);
+  return reply
+    .header('Content-Disposition', `attachment; filename="${file.filename}"`)
+    .type('text/csv; charset=utf-8')
+    .send(file.body);
+});
+
+app.get('/api/admin/export-withdrawals.csv', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const range = exportRange(req.query as { from?: string; to?: string });
+  const rows: unknown[][] = [
+    ['создана', 'обновлена', 'пользователь', 'статус', 'предмет', 'цена, капель', 'trade url', 'оффер', 'комментарий'],
+  ];
+  for (const user of allUsers()) {
+    for (const request of user.withdrawals) {
+      const at = new Date(request.createdAt).getTime();
+      if (at < range.fromMs || at > range.toMs) continue;
+      rows.push([
+        request.createdAt,
+        request.updatedAt,
+        user.name,
+        request.status,
+        request.item.item.name,
+        request.item.item.price,
+        request.tradeUrl,
+        request.offerUrl ?? '',
+        request.note ?? '',
+      ]);
+    }
+  }
+  rows.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const file = csvFile(rows, `bubs-withdrawals-${new Date(range.fromMs).toISOString().slice(0, 10)}.csv`);
+  return reply
+    .header('Content-Disposition', `attachment; filename="${file.filename}"`)
+    .type('text/csv; charset=utf-8')
+    .send(file.body);
+});
+
 app.get('/api/admin/series', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const { days: rawDays } = req.query as { days?: string };

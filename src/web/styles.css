@@ -8318,3 +8318,10 @@ a.topRow:hover {
   border-radius: 2px;
   background: var(--pink);
 }
+
+.adminHeadActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  justify-content: flex-end;
+}

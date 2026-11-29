@@ -273,6 +273,26 @@ export function Admin() {
     }
   };
 
+  const download = async (path: string, filename: string) => {
+    if (!token) return;
+    try {
+      const response = await fetch(path, { headers: adminHeaders(token), credentials: 'same-origin' });
+      if (!response.ok) throw new Error('Экспорт не удался');
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast('Файл скачан', 'ok');
+    } catch (error) {
+      fail(error);
+    }
+  };
+
   const reviewKyc = async (status: 'verified' | 'rejected') => {
     if (!selected || !token) return;
     setBusy(true);
@@ -371,19 +391,30 @@ export function Admin() {
           <h1>Админка</h1>
           <p>Сводка, поиск по пользователям, корректировка баланса с записью в аудит.</p>
         </div>
-        <button
-          className="btn btnSm"
-          onClick={() => {
-            sessionStorage.removeItem(TOKEN_KEY);
-            setToken('');
-            setOverview(null);
-            setUsers([]);
-            setSelected(null);
-          }}
-        >
-          <LogOut size={14} />
-          Выйти
-        </button>
+        <div className="adminHeadActions">
+          <button className="btn btnSm" onClick={() => void download('/api/admin/export-ledger.csv', 'bubs-ledger.csv')}>
+            Леджер CSV
+          </button>
+          <button
+            className="btn btnSm"
+            onClick={() => void download('/api/admin/export-withdrawals.csv', 'bubs-withdrawals.csv')}
+          >
+            Выводы CSV
+          </button>
+          <button
+            className="btn btnSm"
+            onClick={() => {
+              sessionStorage.removeItem(TOKEN_KEY);
+              setToken('');
+              setOverview(null);
+              setUsers([]);
+              setSelected(null);
+            }}
+          >
+            <LogOut size={14} />
+            Выйти
+          </button>
+        </div>
       </div>
 
       {overview && (
