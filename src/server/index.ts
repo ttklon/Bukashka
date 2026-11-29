@@ -141,6 +141,31 @@ app.addHook('onResponse', async (req, reply) => {
 
 /* ─────────────────────────── безопасность ─────────────────────────── */
 
+const ALLOWED_ORIGINS = new Set(
+  [process.env.PUBLIC_URL, process.env.STEAM_REALM]
+    .filter(Boolean)
+    .map((value) => String(value).replace(/\/+$/, '')),
+);
+
+/**
+ * CSRF-страховка поверх SameSite: изменяющие запросы из чужого origin отклоняем.
+ * Вебхуки платёжного провайдера идут без Origin — их не трогаем, они проверяются перезапросом платежа.
+ */
+app.addHook('onRequest', async (req, reply) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return;
+  const origin = req.headers.origin;
+  const site = req.headers['sec-fetch-site'];
+  if (site === 'cross-site') {
+    return reply.status(403).send({ error: 'Запрос с чужого сайта', code: 'bad_origin' });
+  }
+  if (!origin) return;
+  const host = req.headers.host ?? '';
+  const sameHost = origin === `http://${host}` || origin === `https://${host}`;
+  if (!sameHost && !ALLOWED_ORIGINS.has(origin)) {
+    return reply.status(403).send({ error: 'Запрос с чужого сайта', code: 'bad_origin' });
+  }
+});
+
 app.addHook('onSend', async (req, reply, payload) => {
   // хешированные бандлы кешируем навсегда, html — никогда
   if (req.url.startsWith('/assets/')) {
@@ -149,8 +174,13 @@ app.addHook('onSend', async (req, reply, payload) => {
     reply.header('Cache-Control', 'no-cache');
   }
   reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('X-Frame-Options', 'DENY');
+  reply.header('Cross-Origin-Opener-Policy', 'same-origin');
   reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-  reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(self)');
+  if (PUBLIC_URL.startsWith('https://')) {
+    reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   reply.header(
     'Content-Security-Policy',
     [
@@ -162,6 +192,10 @@ app.addHook('onSend', async (req, reply, payload) => {
       "connect-src 'self'",
       "base-uri 'self'",
       "form-action 'self' https://steamcommunity.com",
+      "frame-ancestors 'none'",
+      "object-src 'none'",
+      "manifest-src 'self'",
+      "worker-src 'self'",
     ].join('; '),
   );
 });
@@ -2289,6 +2323,14 @@ app.get('/api/admin/overview', async (req, reply) => {
       opened: users.reduce((sum, user) => sum + user.stats.opened, 0),
       upgrades: users.reduce((sum, user) => sum + user.stats.upgrades, 0),
       spent: users.reduce((sum, user) => sum + user.stats.spent, 0),
+      won: users.reduce((sum, user) => sum + user.stats.won, 0),
+      deposits: users.reduce((sum, user) => sum + user.depositedTotal, 0),
+      funnel: {
+        registered: users.length,
+        deposited: users.filter((user) => user.depositedTotal > 0).length,
+        played: users.filter((user) => user.stats.opened > 0 || user.stats.upgrades > 0).length,
+        withdrew: users.filter((user) => user.withdrawals.length > 0).length,
+      },
       pendingWithdrawals: users.reduce(
         (sum, user) => sum + user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length,
         0,
@@ -2546,6 +2588,68 @@ app.post('/api/admin/users/:id/kyc', async (req, reply) => {
     detail: user.kyc.note ?? '',
   });
   return { user: adminView(user) };
+});
+
+app.get('/api/admin/series', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { days: rawDays } = req.query as { days?: string };
+  const days = Math.max(7, Math.min(60, Math.round(Number(rawDays) || 14)));
+  const start = new Date();
+  start.setUTCHours(0, 0, 0, 0);
+  start.setUTCDate(start.getUTCDate() - (days - 1));
+
+  const dayKey = (iso: string) => new Date(iso).toISOString().slice(0, 10);
+  const buckets = new Map<
+    string,
+    { date: string; stakes: number; sales: number; deposits: number; newUsers: number; active: Set<string> }
+  >();
+  for (let index = 0; index < days; index += 1) {
+    const date = new Date(start.getTime() + index * 86_400_000).toISOString().slice(0, 10);
+    buckets.set(date, { date, stakes: 0, sales: 0, deposits: 0, newUsers: 0, active: new Set() });
+  }
+
+  for (const user of allUsers()) {
+    if (user.createdAt) {
+      const bucket = buckets.get(dayKey(user.createdAt));
+      if (bucket) bucket.newUsers += 1;
+    }
+    for (const entry of user.ledger) {
+      const bucket = buckets.get(dayKey(entry.at));
+      if (!bucket) continue;
+      bucket.active.add(user.id);
+      if ((entry.kind === 'purchase' || entry.kind === 'battle') && entry.amount < 0) {
+        bucket.stakes += -entry.amount;
+      } else if (entry.kind === 'sale' && entry.amount > 0) {
+        bucket.sales += entry.amount;
+      } else if (entry.kind === 'deposit' && entry.amount > 0) {
+        bucket.deposits += entry.amount;
+      }
+    }
+  }
+
+  const series = [...buckets.values()]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((bucket) => ({
+      date: bucket.date,
+      stakes: bucket.stakes,
+      sales: bucket.sales,
+      deposits: bucket.deposits,
+      newUsers: bucket.newUsers,
+      active: bucket.active.size,
+      ggr: Math.max(0, bucket.stakes - bucket.sales),
+    }));
+
+  return {
+    days,
+    series,
+    totals: {
+      stakes: series.reduce((sum, row) => sum + row.stakes, 0),
+      sales: series.reduce((sum, row) => sum + row.sales, 0),
+      deposits: series.reduce((sum, row) => sum + row.deposits, 0),
+      newUsers: series.reduce((sum, row) => sum + row.newUsers, 0),
+      ggr: series.reduce((sum, row) => sum + row.ggr, 0),
+    },
+  };
 });
 
 app.get('/api/admin/audit', async (req, reply) => {

@@ -46,6 +46,22 @@ const KYC_LABEL: Record<AdminUser['kyc']['status'], string> = {
   rejected: 'отклонена',
 };
 
+interface SeriesPoint {
+  date: string;
+  stakes: number;
+  sales: number;
+  deposits: number;
+  newUsers: number;
+  active: number;
+  ggr: number;
+}
+
+interface SeriesPayload {
+  days: number;
+  series: SeriesPoint[];
+  totals: { stakes: number; sales: number; deposits: number; newUsers: number; ggr: number };
+}
+
 type AdminWithdrawal = WithdrawalRequest & { userId: string; userName: string; userBlocked: boolean };
 type AdminDeposit = SkinDeposit & { userName: string; steamId: string | null; tradeUrl: string };
 
@@ -64,6 +80,9 @@ interface Overview {
     openTickets: number;
     kycThreshold: number;
     kycPending: number;
+    won: number;
+    deposits: number;
+    funnel: { registered: number; deposited: number; played: number; withdrew: number };
     multiIp: number;
   };
   users: AdminUser[];
@@ -81,6 +100,7 @@ export function Admin() {
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? '');
   const [input, setInput] = useState('');
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [series, setSeries] = useState<SeriesPayload | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [selected, setSelected] = useState<AdminUser | null>(null);
   const [query, setQuery] = useState('');
@@ -116,18 +136,20 @@ export function Admin() {
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list, queue, skinQueue, ticketQueue] = await Promise.all([
+        const [head, list, queue, skinQueue, ticketQueue, chart] = await Promise.all([
           api.get<Overview>('/api/admin/overview', adminHeaders(key)),
           api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, adminHeaders(key)),
           api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', adminHeaders(key)),
           api.get<{ deposits: AdminDeposit[] }>('/api/admin/deposits', adminHeaders(key)),
           api.get<{ tickets: AdminTicket[] }>('/api/admin/tickets', adminHeaders(key)),
+          api.get<SeriesPayload>('/api/admin/series?days=14', adminHeaders(key)),
         ]);
         setOverview(head);
         setUsers(list.users);
         setWithdrawals(queue.requests);
         setDeposits(skinQueue.deposits);
         setTickets(ticketQueue.tickets);
+        setSeries(chart);
         setSelected((current) => {
           if (!current) return current;
           const fresh = list.users.find((user) => user.id === current.id);
@@ -409,6 +431,89 @@ export function Admin() {
               <span>KYC на проверке</span>
               <b>{overview.totals.kycPending}</b>
             </div>
+          </div>
+
+          {series && (
+            <div className="panel adminChart">
+              <div className="historyHead">
+                <h2>Динамика 14 дней</h2>
+                <span className="historyHint">
+                  ставки {money(series.totals.stakes)} · продажи {money(series.totals.sales)} · новые {series.totals.newUsers}
+                </span>
+              </div>
+              <div className="chartBars" role="img" aria-label="Ставки по дням за 14 дней">
+                {series.series.map((point) => {
+                  const max = Math.max(1, ...series.series.map((row) => row.stakes));
+                  const height = Math.max(3, Math.round((point.stakes / max) * 100));
+                  return (
+                    <div
+                      className="chartCol"
+                      key={point.date}
+                      title={`${point.date}: ставки ${money(point.stakes)}, продажи ${money(point.sales)}, игроков ${point.active}, новых ${point.newUsers}`}
+                    >
+                      <span className="chartBar">
+                        <i style={{ height: `${height}%` }} />
+                      </span>
+                      <em>{point.date.slice(8)}.{point.date.slice(5, 7)}</em>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="chartLegend">
+                <span>
+                  <i className="chartSwatch" /> ставки за день
+                </span>
+                <span>маржa {money(series.totals.ggr)} за период · наведите на столбик</span>
+              </div>
+            </div>
+          )}
+
+          <div className="panel adminFunnel">
+            <div className="historyHead">
+              <h2>Воронка</h2>
+              <span className="historyHint">регистрация → пополнение → игра → вывод</span>
+            </div>
+            <div className="funnel">
+              {[
+                { key: 'registered', label: 'Профили', value: overview.totals.funnel.registered },
+                { key: 'deposited', label: 'Пополнили', value: overview.totals.funnel.deposited },
+                { key: 'played', label: 'Играли', value: overview.totals.funnel.played },
+                { key: 'withdrew', label: 'Вывели', value: overview.totals.funnel.withdrew },
+              ].map((step, index, list) => {
+                const previous = index === 0 ? step.value : list[index - 1].value;
+                const share = previous > 0 ? Math.round((step.value / previous) * 100) : 0;
+                return (
+                  <div className="funnelStep" key={step.key}>
+                    <span className="funnelLabel">{step.label}</span>
+                    <b>{step.value}</b>
+                    <span className="funnelBar" aria-hidden="true">
+                      <i style={{ width: `${overview.totals.funnel.registered > 0 ? Math.max(2, Math.round((step.value / overview.totals.funnel.registered) * 100)) : 0}%` }} />
+                    </span>
+                    <em>{index === 0 ? '100%' : `${share}% от прошлого шага`}</em>
+                  </div>
+                );
+              })}
+            </div>
+            <dl className="adminMoney">
+              <div>
+                <dt>Ставки всего</dt>
+                <dd>{money(overview.totals.spent)}</dd>
+              </div>
+              <div>
+                <dt>Выдано скинами</dt>
+                <dd>{money(overview.totals.won)}</dd>
+              </div>
+              <div>
+                <dt>Маржа (ставки − выдача)</dt>
+                <dd className={overview.totals.spent - overview.totals.won >= 0 ? 'moneyPlus' : 'moneyMinus'}>
+                  {money(overview.totals.spent - overview.totals.won)}
+                </dd>
+              </div>
+              <div>
+                <dt>Пополнения</dt>
+                <dd>{money(overview.totals.deposits)}</dd>
+              </div>
+            </dl>
           </div>
 
           <div className="adminLayout">

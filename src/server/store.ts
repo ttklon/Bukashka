@@ -50,8 +50,19 @@ const emptyState: Persisted = {
 
 /** Состояние из старой версии могло не знать про поля профиля — добиваем дефолтами. */
 function normalizeUser(raw: User): User {
+  /** Старые профили не знали createdAt — берём самую раннюю дату из их же записей. */
+  const earliest = raw.createdAt
+    ? raw.createdAt
+    : [
+        ...(raw.history ?? []).map((entry) => entry.at),
+        ...(raw.ledger ?? []).map((entry) => entry.at),
+        ...(raw.withdrawals ?? []).map((entry) => entry.createdAt),
+      ]
+        .filter((value): value is string => Boolean(value))
+        .sort()[0] ?? null;
   return {
     ...raw,
+    createdAt: earliest,
     tradeUrl: raw.tradeUrl ?? '',
     inventory: raw.inventory ?? [],
     history: raw.history ?? [],
@@ -169,6 +180,7 @@ export function createUser(input: {
   const serverSeed = newServerSeed();
   const user: User = {
     id,
+    createdAt: new Date().toISOString(),
     name: input.name?.slice(0, 28) || `Гость ${id.slice(0, 4)}`,
     avatar: '',
     steamId: input.steamId ?? null,

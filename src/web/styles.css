@@ -8139,3 +8139,182 @@ a.topRow:hover {
     display: none;
   }
 }
+
+/* ─────────────────────────── воронка в админке ─────────────────────────── */
+
+.adminFunnel {
+  margin-bottom: 1rem;
+}
+
+.funnel {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.7rem;
+  margin-top: 0.6rem;
+}
+
+.funnelStep {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-lift);
+}
+
+.funnelLabel {
+  font-size: 0.6rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.funnelStep b {
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.funnelBar {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.07);
+  overflow: hidden;
+}
+
+.funnelBar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--pink), var(--gold));
+}
+
+.funnelStep em {
+  font-style: normal;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.adminMoney {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.7rem;
+  margin: 0.8rem 0 0;
+}
+
+.adminMoney > div {
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.adminMoney dt {
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.adminMoney dd {
+  margin: 0.2rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.moneyPlus {
+  color: var(--mint);
+}
+
+.moneyMinus {
+  color: var(--danger);
+}
+
+@media (max-width: 900px) {
+  .funnel,
+  .adminMoney {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ─────────────────────────── график в админке ─────────────────────────── */
+
+.adminChart {
+  margin-bottom: 1rem;
+}
+
+.chartBars {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.3rem;
+  height: 120px;
+  margin-top: 0.8rem;
+  padding-top: 0.4rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.chartCol {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.3rem;
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+}
+
+.chartBar {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  height: 100%;
+}
+
+.chartBar i {
+  display: block;
+  width: 100%;
+  min-height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: linear-gradient(180deg, var(--pink), color-mix(in oklab, var(--pink) 45%, #101114));
+  opacity: 0.85;
+}
+
+.chartCol:hover .chartBar i {
+  opacity: 1;
+}
+
+.chartCol:hover {
+  background: rgb(255 255 255 / 0.03);
+}
+
+.chartCol em {
+  font-style: normal;
+  font-size: 0.55rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chartLegend {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.45rem;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.chartLegend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.chartSwatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--pink);
+}

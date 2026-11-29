@@ -139,6 +139,7 @@ export interface KycState {
 
 export interface User {
   id: string;
+  createdAt: string | null;
   name: string;
   avatar: string;
   steamId: string | null;
