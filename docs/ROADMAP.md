@@ -46,6 +46,7 @@
 | Prometheus + Alertmanager + Grafana | `deploy/monitoring/` | готово |
 | Публичная страница дропа с OG | `/drop/<uid>` | готово |
 | KYC-порог с ручной проверкой и аудитом | `/inventory`, `/admin`, `KYC_THRESHOLD` | готово |
+| PWA-манифест и иконки | `public/manifest.webmanifest` | готово |
 
 Оценка того, что осталось до «можно включать реальные деньги»: **190–260 часов** (6–8 недель при 30–35 ч/нед).
 
