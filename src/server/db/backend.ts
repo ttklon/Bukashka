@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { AuditEntry, Battle, DropEvent, Invoice, SkinDeposit, Ticket, User } from '../../shared/types.ts';
+import type { AuditEntry, Battle, DropEvent, Invoice, PromoCode, SkinDeposit, Ticket, User } from '../../shared/types.ts';
 
 /**
  * Два бэкенда хранилища с одинаковым контрактом:
@@ -22,6 +22,7 @@ export interface Persisted {
   deposits: SkinDeposit[];
   tickets: Ticket[];
   battles: Battle[];
+  promos: PromoCode[];
 }
 
 export interface DirtyState {
@@ -33,6 +34,7 @@ export interface DirtyState {
   deposits: Set<string>;
   tickets: Set<string>;
   battles: Set<string>;
+  promos: Set<string>;
   feed: Set<string>;
   audit: Set<string>;
 }
@@ -47,6 +49,7 @@ export function emptyDirty(): DirtyState {
     deposits: new Set(),
     tickets: new Set(),
     battles: new Set(),
+    promos: new Set(),
     feed: new Set(),
     audit: new Set(),
   };
@@ -62,6 +65,7 @@ export function dirtyCount(dirty: DirtyState): number {
     dirty.deposits.size +
     dirty.tickets.size +
     dirty.battles.size +
+    dirty.promos.size +
     dirty.feed.size +
     dirty.audit.size
   );
@@ -209,6 +213,12 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
        on conflict (id) do update set doc = excluded.doc, updated_at = now()`,
       [battle.id, JSON.stringify(battle)],
     );
+  const upsertPromo = (client: Queryable, promo: PromoCode) =>
+    client.query(
+      `insert into promo_codes (id, doc, updated_at) values ($1, $2::jsonb, now())
+       on conflict (id) do update set doc = excluded.doc, updated_at = now()`,
+      [promo.id, JSON.stringify(promo)],
+    );
   const insertFeed = (client: Queryable, event: DropEvent) =>
     client.query(
       `insert into feed_events (id, doc, created_at) values ($1, $2::jsonb, $3::timestamptz)
@@ -242,7 +252,7 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
     kind: 'postgres',
 
     async load() {
-      const [users, sessions, seeds, invoices, deposits, tickets, battles, feed, audit] = await Promise.all([
+      const [users, sessions, seeds, invoices, deposits, tickets, battles, promos, feed, audit] = await Promise.all([
         pool.query('select doc from users'),
         pool.query('select token, user_id from sessions'),
         pool.query('select user_id, seed from server_seeds'),
@@ -250,6 +260,7 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
         pool.query('select doc from skin_deposits'),
         pool.query('select doc from tickets'),
         pool.query('select doc from battles'),
+        pool.query('select doc from promo_codes'),
         pool.query('select doc from feed_events order by created_at desc limit $1', [FEED_LIMIT]),
         pool.query('select doc from audit_log order by created_at desc limit $1', [AUDIT_LIMIT]),
       ]);
@@ -261,6 +272,7 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
         deposits: deposits.rows.map((row) => row.doc as SkinDeposit),
         tickets: tickets.rows.map((row) => row.doc as Ticket),
         battles: battles.rows.map((row) => row.doc as Battle),
+        promos: promos.rows.map((row) => row.doc as PromoCode),
         feed: feed.rows.map((row) => row.doc as DropEvent),
         audit: audit.rows.map((row) => row.doc as AuditEntry),
       };
@@ -300,6 +312,10 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
         for (const id of dirty.battles) {
           const battle = snapshot.battles.find((entry) => entry.id === id);
           if (battle) await upsertBattle(client, battle);
+        }
+        for (const id of dirty.promos) {
+          const promo = snapshot.promos.find((entry) => entry.id === id);
+          if (promo) await upsertPromo(client, promo);
         }
         for (const id of dirty.feed) {
           const event = snapshot.feed.find((entry) => entry.id === id);

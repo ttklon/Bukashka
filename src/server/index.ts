@@ -38,11 +38,19 @@ import {
   skinByMarketHashName,
 } from '../shared/catalog.ts';
 import { CURRENCY } from '../shared/currency.ts';
+import {
+  checkPromo,
+  normalizePromoCode,
+  promoCodeValid,
+  PROMO_MAX_AMOUNT,
+  PROMO_MIN_AMOUNT,
+} from '../shared/promos.ts';
 import { hash256, hexToUnit, hmac256, newServerSeed, provableRoll } from '../shared/rng.ts';
 import {
   addAudit,
   addHistory,
   allBattles,
+  allPromos,
   allDeposits,
   allInvoices,
   allUsers,
@@ -53,6 +61,7 @@ import {
   createBattle,
   createDeposit,
   createInvoice,
+  createPromo,
   createSession,
   createTicket,
   depositById,
@@ -68,6 +77,7 @@ import {
   inventoryItemByUid,
   saveBattle,
   saveDeposit,
+  savePromo,
   saveInvoice,
   createUser,
   dropSession,
@@ -75,6 +85,7 @@ import {
   flushNow,
   pendingChanges,
   ledgerPending,
+  promoByCode,
   pushFeed,
   reconcileLedger,
   rotateSeed,
@@ -2220,11 +2231,6 @@ app.post('/api/upgrade', async (req, reply) => {
 /* ─────────────────────────── бонусы ─────────────────────────── */
 
 const DAILY_AMOUNT = 150;
-const PROMO_CODES: Record<string, number> = {
-  BUBS150: 150,
-  DROP500: 500,
-  KAPLYA1000: 1000,
-};
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function nextDailyAt(user: User): string {
@@ -2269,24 +2275,49 @@ app.post('/api/bonus/promo', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
   if (!requireAdult(user, reply)) return;
-  const { code } = (req.body ?? {}) as { code?: string };
-  const clean = (code ?? '').trim().toUpperCase();
-  const amount = PROMO_CODES[clean];
-  if (!amount) return reply.status(404).send({ error: 'Такого промокода нет', code: 'unknown_promo' });
-  if (user.promos.includes(clean)) {
-    return reply.status(409).send({ error: 'Этот промокод уже использован', code: 'promo_used' });
+  if (limited(`promo:${user.id}`, 10, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком много попыток. Подождите минуту.', code: 'rate_limited' });
   }
+  const { code } = (req.body ?? {}) as { code?: string };
+  const clean = normalizePromoCode(String(code ?? ''));
+  if (!promoCodeValid(clean)) {
+    return reply.status(400).send({ error: 'Код — от 4 до 24 букв и цифр', code: 'bad_promo' });
+  }
+  const promo = promoByCode(clean);
+  if (!promo) return reply.status(404).send({ error: 'Такого промокода нет', code: 'unknown_promo' });
+  const check = checkPromo({ ...promo, code: clean, usedCodes: user.promos });
+  if (!check.ok) {
+    const map = {
+      used: { status: 409, error: 'Этот промокод уже использован', code: 'promo_used' },
+      exhausted: { status: 409, error: 'Лимит погашений исчерпан', code: 'promo_exhausted' },
+      expired: { status: 410, error: 'Срок действия промокода истёк', code: 'promo_expired' },
+      inactive: { status: 410, error: 'Промокод отключён', code: 'promo_inactive' },
+      unknown: { status: 404, error: 'Такого промокода нет', code: 'unknown_promo' },
+    } as const;
+    const answer = map[check.reason];
+    return reply.status(answer.status).send({ error: answer.error, code: answer.code });
+  }
+  promo.uses += 1;
+  savePromo(promo);
   user.promos.push(clean);
-  applyBalance(user, amount, 'bonus', `промокод ${clean}`);
+  applyBalance(user, promo.amount, 'bonus', `промокод ${clean}`);
   addHistory(user, {
     id: randomUUID(),
     kind: 'bonus',
     title: `Промокод ${clean}`,
-    value: amount,
+    value: promo.amount,
     at: new Date().toISOString(),
   });
   updateUser(user);
-  return { balance: user.balance, amount, code: clean };
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: user.name,
+    action: 'promo_redeemed',
+    target: clean,
+    detail: `+${promo.amount} капель · ${promo.uses}/${promo.maxUses}`,
+  });
+  return { balance: user.balance, amount: promo.amount, code: clean };
 });
 
 /* ─────────────────────────── профиль ─────────────────────────── */
@@ -3067,6 +3098,75 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_tickets_open', 'Открытых обращений', 'gauge', [['', allTickets().filter((ticket) => ticket.status !== 'closed').length]]);
   reply.type('text/plain; version=0.0.4; charset=utf-8');
   return `${lines.join('\n')}\n`;
+});
+
+/* ─────────────────────────── промокоды (админка) ─────────────────────────── */
+
+app.get('/api/admin/promos', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return { promos: allPromos() };
+});
+
+app.post('/api/admin/promos', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { code?: string; amount?: number; maxUses?: number; expiresAt?: string | null };
+  const code = normalizePromoCode(String(body.code ?? ''));
+  if (!promoCodeValid(code)) {
+    return reply.status(400).send({ error: 'Код — от 4 до 24 букв и цифр, без пробелов и дефисов', code: 'bad_promo' });
+  }
+  if (promoByCode(code)) {
+    return reply.status(409).send({ error: 'Такой промокод уже есть', code: 'promo_exists' });
+  }
+  const amount = Math.round(Number(body.amount));
+  if (!Number.isFinite(amount) || amount < PROMO_MIN_AMOUNT || amount > PROMO_MAX_AMOUNT) {
+    return reply
+      .status(400)
+      .send({ error: `Сумма — от ${PROMO_MIN_AMOUNT} до ${PROMO_MAX_AMOUNT} капель`, code: 'bad_amount' });
+  }
+  const maxUses = Math.round(Number(body.maxUses ?? 1));
+  if (!Number.isFinite(maxUses) || maxUses < 1 || maxUses > 100_000) {
+    return reply.status(400).send({ error: 'Погашений — от 1 до 100 000', code: 'bad_uses' });
+  }
+  let expiresAt: string | null = null;
+  if (body.expiresAt) {
+    const when = new Date(body.expiresAt);
+    if (Number.isNaN(when.getTime())) {
+      return reply.status(400).send({ error: 'Дата окончания не разобрана', code: 'bad_expires' });
+    }
+    if (when.getTime() <= Date.now()) {
+      return reply.status(400).send({ error: 'Дата окончания уже прошла', code: 'expires_past' });
+    }
+    expiresAt = when.toISOString();
+  }
+  const promo = createPromo({ code, amount, maxUses, expiresAt, createdBy: process.env.ADMIN_NAME ?? 'admin' });
+  addAudit({
+    id: randomUUID(),
+    at: promo.createdAt,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'promo_created',
+    target: promo.code,
+    detail: `${promo.amount} капель · ${promo.maxUses} погашений${expiresAt ? ` · до ${expiresAt.slice(0, 10)}` : ''}`,
+  });
+  return { promo };
+});
+
+app.post('/api/admin/promos/:id/active', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const promo = allPromos().find((entry) => entry.id === id);
+  if (!promo) return reply.status(404).send({ error: 'Промокод не найден', code: 'not_found' });
+  const active = Boolean((req.body as { active?: boolean } | null)?.active);
+  promo.active = active;
+  savePromo(promo);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: active ? 'promo_enabled' : 'promo_disabled',
+    target: promo.code,
+    detail: `${promo.uses}/${promo.maxUses}`,
+  });
+  return { promo };
 });
 
 /* ─────────────────────────── сверка леджера ─────────────────────────── */

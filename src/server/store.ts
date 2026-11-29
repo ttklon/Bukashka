@@ -9,11 +9,13 @@ import type {
   LedgerEntry,
   LedgerKind,
   NotificationItem,
+  PromoCode,
   SkinDeposit,
   Ticket,
   User,
 } from '../shared/types.ts';
 import { newClientSeed, newServerSeed, hash256 } from '../shared/rng.ts';
+import { normalizePromoCode } from '../shared/promos.ts';
 import {
   createBackend,
   dirtyCount,
@@ -40,6 +42,7 @@ const emptyState: Persisted = {
   deposits: [],
   tickets: [],
   battles: [],
+  promos: [],
 };
 
 /** Состояние из старой версии могло не знать про поля профиля — добиваем дефолтами. */
@@ -108,6 +111,13 @@ function normalizeState(parsed: Partial<Persisted> | null): Persisted {
       totalValue: battle.totalValue ?? 0,
       status: battle.status ?? 'waiting',
     })),
+    promos: (parsed.promos ?? []).map((promo) => ({
+      ...promo,
+      uses: promo.uses ?? 0,
+      maxUses: promo.maxUses ?? 1,
+      active: promo.active ?? true,
+      expiresAt: promo.expiresAt ?? null,
+    })),
     deposits: (parsed.deposits ?? []).map((deposit) => ({
       ...deposit,
       items: deposit.items ?? [],
@@ -131,6 +141,7 @@ const secrets = new Map<string, string>(Object.entries(state.seeds));
 const invoices = new Map<string, Invoice>(state.invoices.slice(-500).map((invoice) => [invoice.id, invoice]));
 const deposits = new Map<string, SkinDeposit>(state.deposits.slice(-1000).map((deposit) => [deposit.id, deposit]));
 const tickets = new Map<string, Ticket>((state.tickets ?? []).slice(-2000).map((ticket) => [ticket.id, ticket]));
+const promos = new Map<string, PromoCode>((state.promos ?? []).map((promo) => [promo.id, promo]));
 const battles = new Map<string, Battle>((state.battles ?? []).slice(-500).map((battle) => [battle.id, battle]));
 
 let flushTimer: NodeJS.Timeout | null = null;
@@ -147,6 +158,7 @@ function snapshot(): Persisted {
     audit: audit.slice(0, 300),
     seeds: Object.fromEntries(secrets),
     invoices: [...invoices.values()].slice(-500),
+    promos: [...promos.values()],
     deposits: [...deposits.values()].slice(-1000),
     tickets: [...tickets.values()].slice(-2000),
     battles: [...battles.values()].slice(-500),
@@ -513,6 +525,50 @@ export function battleById(id: string): Battle | null {
 
 export function allBattles(): Battle[] {
   return [...battles.values()];
+}
+
+/* ─────────────────────────── промокоды ─────────────────────────── */
+
+export function allPromos(): PromoCode[] {
+  return [...promos.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function promoByCode(raw: string): PromoCode | null {
+  const code = normalizePromoCode(raw);
+  for (const promo of promos.values()) {
+    if (promo.code === code) return promo;
+  }
+  return null;
+}
+
+export function createPromo(input: {
+  code: string;
+  amount: number;
+  maxUses: number;
+  expiresAt: string | null;
+  createdBy: string;
+}): PromoCode {
+  const promo: PromoCode = {
+    id: randomUUID(),
+    code: normalizePromoCode(input.code),
+    amount: Math.round(input.amount),
+    maxUses: Math.max(1, Math.round(input.maxUses)),
+    uses: 0,
+    createdAt: new Date().toISOString(),
+    createdBy: input.createdBy,
+    expiresAt: input.expiresAt,
+    active: true,
+  };
+  promos.set(promo.id, promo);
+  dirty.promos.add(promo.id);
+  flush();
+  return promo;
+}
+
+export function savePromo(promo: PromoCode) {
+  promos.set(promo.id, promo);
+  dirty.promos.add(promo.id);
+  flush();
 }
 
 export function saveBattle(battle: Battle) {

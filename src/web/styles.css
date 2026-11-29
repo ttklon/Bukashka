@@ -4398,6 +4398,87 @@ h3 {
   margin-block-start: 0.2rem;
 }
 
+.adminPromos {
+  display: grid;
+  gap: 0.8rem;
+  margin-block-start: 0.6rem;
+  padding: 0.9rem 1rem;
+}
+
+.adminPromosHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.adminPromosHead h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.adminPromosHead p {
+  margin: 0.3rem 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.adminPromosHead > span {
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.adminPromoForm {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) repeat(3, minmax(110px, 0.7fr)) auto;
+  align-items: end;
+  gap: 0.6rem;
+}
+
+.adminPromoRows {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.adminPromoRow {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) 90px 90px minmax(110px, 0.8fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.adminPromoRow b {
+  letter-spacing: 0.08em;
+}
+
+.adminPromoOff {
+  opacity: 0.55;
+}
+
+@media (max-width: 900px) {
+  .adminPromoForm {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .adminPromoForm > .btn {
+    grid-column: 1 / -1;
+  }
+
+  .adminPromoRow {
+    grid-template-columns: 1fr 1fr auto;
+  }
+
+  .adminPromoRow > span:nth-of-type(3) {
+    display: none;
+  }
+}
+
 .adminLedger {
   display: flex;
   flex-wrap: wrap;

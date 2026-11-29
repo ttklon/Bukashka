@@ -226,7 +226,7 @@ create table payments (
 | Контракт | `src/server/db/backend.ts` | `StoreBackend` (`kind`, `load`, `save`, `close`), `DirtyState`, `createBackend()` |
 | JSON | там же | атомарная запись (tmp + rename), по умолчанию для разработки |
 | Postgres | там же | одна транзакция на `save`, upsert только изменённых строк, prune ленты и аудита |
-| Схема | `migrations/001_init.sql`, `002_ledger_indexes.sql`, `003_ledger.sql` | `users`, `sessions`, `server_seeds`, `invoices`, `skin_deposits`, `tickets`, `battles`, `feed_events`, `audit_log`, `ledger_entries` |
+| Схема | `migrations/001_init.sql`, `002_ledger_indexes.sql`, `003_ledger.sql` | `users`, `sessions`, `server_seeds`, `invoices`, `skin_deposits`, `tickets`, `battles`, `feed_events`, `audit_log`, `ledger_entries`, `promo_codes` |
 | Мигратор | `tools/db-migrate.ts` | `npm run db:migrate`: `schema_migrations`, advisory lock `727272`, транзакция на файл, `--dry` |
 | Состояние | `src/server/store.ts` | память + очередь грязных ключей, `flushNow()`, `pendingChanges()` |
 | Леджер | `store.applyBalance` → `backend.appendLedger` | append-only события баланса: Postgres `ledger_entries`, для JSON — `var/state-ledger.jsonl` |

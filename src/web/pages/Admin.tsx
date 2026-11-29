@@ -90,6 +90,18 @@ interface Overview {
   feed: { userName: string; caseName: string; item: { name: string; price: number } }[];
 }
 
+interface AdminPromo {
+  id: string;
+  code: string;
+  amount: number;
+  maxUses: number;
+  uses: number;
+  createdAt: string;
+  createdBy: string;
+  expiresAt: string | null;
+  active: boolean;
+}
+
 interface LedgerCheck {
   ok: boolean;
   checkedAt: string;
@@ -129,6 +141,12 @@ export function Admin() {
   const [code, setCode] = useState(adminCodeValue);
   const [ledgerCheck, setLedgerCheck] = useState<LedgerCheck | null>(null);
   const [ledgerBusy, setLedgerBusy] = useState<'check' | 'backfill' | null>(null);
+  const [promos, setPromos] = useState<AdminPromo[]>([]);
+  const [promoCode, setPromoCode] = useState('');
+  const [promoAmount, setPromoAmount] = useState('500');
+  const [promoUses, setPromoUses] = useState('10');
+  const [promoExpires, setPromoExpires] = useState('');
+  const [promoBusy, setPromoBusy] = useState(false);
 
   const fail = useCallback(
     (error: unknown) => {
@@ -176,13 +194,14 @@ export function Admin() {
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list, queue, skinQueue, ticketQueue, chart] = await Promise.all([
+        const [head, list, queue, skinQueue, ticketQueue, chart, promoList] = await Promise.all([
           api.get<Overview>('/api/admin/overview', adminHeaders(key)),
           api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, adminHeaders(key)),
           api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', adminHeaders(key)),
           api.get<{ deposits: AdminDeposit[] }>('/api/admin/deposits', adminHeaders(key)),
           api.get<{ tickets: AdminTicket[] }>('/api/admin/tickets', adminHeaders(key)),
           api.get<SeriesPayload>('/api/admin/series?days=14', adminHeaders(key)),
+          api.get<{ promos: AdminPromo[] }>('/api/admin/promos', adminHeaders(key)),
         ]);
         setOverview(head);
         setUsers(list.users);
@@ -190,6 +209,7 @@ export function Admin() {
         setDeposits(skinQueue.deposits);
         setTickets(ticketQueue.tickets);
         setSeries(chart);
+        setPromos(promoList.promos);
         setSelected((current) => {
           if (!current) return current;
           const fresh = list.users.find((user) => user.id === current.id);
@@ -206,6 +226,44 @@ export function Admin() {
     if (token) void load(token, query);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  const createPromoCode = async () => {
+    if (!token) return;
+    setPromoBusy(true);
+    try {
+      await api.post(
+        '/api/admin/promos',
+        {
+          code: promoCode,
+          amount: Math.round(Number(promoAmount)),
+          maxUses: Math.round(Number(promoUses)),
+          expiresAt: promoExpires ? new Date(promoExpires).toISOString() : null,
+        },
+        adminHeaders(token),
+      );
+      setPromoCode('');
+      toast('Промокод создан', 'ok');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setPromoBusy(false);
+    }
+  };
+
+  const togglePromo = async (promo: AdminPromo) => {
+    if (!token) return;
+    try {
+      const data = await api.post<{ promo: AdminPromo }>(
+        `/api/admin/promos/${promo.id}/active`,
+        { active: !promo.active },
+        adminHeaders(token),
+      );
+      setPromos((list) => list.map((entry) => (entry.id === promo.id ? data.promo : entry)));
+    } catch (error) {
+      fail(error);
+    }
+  };
 
   const open = async () => {
     const key = input.trim();
@@ -620,6 +678,87 @@ export function Admin() {
               <button className="btn btnSm" onClick={() => void checkLedger('backfill')} disabled={ledgerBusy !== null}>
                 {ledgerBusy === 'backfill' ? 'Пишем…' : 'Вступительные остатки'}
               </button>
+            </div>
+          </section>
+
+          <section className="panel adminPromos" aria-label="Промокоды">
+            <div className="adminPromosHead">
+              <div>
+                <h2>Промокоды</h2>
+                <p>Коды создаются здесь и живут в хранилище: лимит погашений, срок и отключение без удаления.</p>
+              </div>
+              <span>{promos.length ? `${promos.length} шт.` : 'пусто'}</span>
+            </div>
+
+            <form
+              className="adminPromoForm"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void createPromoCode();
+              }}
+            >
+              <label className="field">
+                <span>Код</span>
+                <input
+                  value={promoCode}
+                  onChange={(event) => setPromoCode(event.target.value.toUpperCase())}
+                  placeholder="DROP2026"
+                  maxLength={24}
+                  autoComplete="off"
+                />
+              </label>
+              <label className="field">
+                <span>Капель</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100000}
+                  value={promoAmount}
+                  onChange={(event) => setPromoAmount(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Погашений</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100000}
+                  value={promoUses}
+                  onChange={(event) => setPromoUses(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Действует до</span>
+                <input
+                  type="datetime-local"
+                  value={promoExpires}
+                  onChange={(event) => setPromoExpires(event.target.value)}
+                />
+              </label>
+              <button className="btn btnSm btnGreen" disabled={promoBusy || !promoCode.trim()}>
+                {promoBusy ? 'Создаём…' : 'Создать'}
+              </button>
+            </form>
+
+            <div className="adminPromoRows">
+              {promos.map((promo) => (
+                <div key={promo.id} className={`adminPromoRow${promo.active ? '' : ' adminPromoOff'}`}>
+                  <b>{promo.code}</b>
+                  <span>{money(promo.amount)}</span>
+                  <span>
+                    {promo.uses} / {promo.maxUses}
+                  </span>
+                  <span>{promo.expiresAt ? when(promo.expiresAt) : 'без срока'}</span>
+                  <button className="btn btnSm" onClick={() => void togglePromo(promo)}>
+                    {promo.active ? 'Выключить' : 'Включить'}
+                  </button>
+                </div>
+              ))}
+              {promos.length === 0 && (
+                <p className="adminEmpty">
+                  Ни одного кода. Публичных кодов «из воздуха» больше нет — только созданные здесь и записанные в аудит.
+                </p>
+              )}
             </div>
           </section>
 

@@ -106,6 +106,19 @@ export interface Invoice {
   cancelledAt?: string;
 }
 
+/** Промокод создаётся в админке; начисления идут через леджер, как любая другая операция. */
+export interface PromoCode {
+  id: string;
+  code: string;
+  amount: number;
+  maxUses: number;
+  uses: number;
+  createdAt: string;
+  createdBy: string;
+  expiresAt: string | null;
+  active: boolean;
+}
+
 export interface WithdrawalRequest {
   id: string;
   item: InventoryItem;
