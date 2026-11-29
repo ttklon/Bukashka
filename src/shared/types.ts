@@ -94,6 +94,16 @@ export interface User {
   nonce: number;
   dailyClaimedAt: string | null;
   promos: string[];
+  blocked: boolean;
+}
+
+export interface AuditEntry {
+  id: string;
+  at: string;
+  actor: string;
+  action: string;
+  target?: string;
+  detail?: string;
 }
 
 export interface DropEvent {

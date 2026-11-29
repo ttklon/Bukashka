@@ -15,6 +15,7 @@ import { Fair } from './pages/Fair.tsx';
 import { HowItWorks } from './pages/HowItWorks.tsx';
 import { Upgrade } from './pages/Upgrade.tsx';
 import { Bonus } from './pages/Bonus.tsx';
+import { Admin } from './pages/Admin.tsx';
 
 function initials(name: string) {
   return name
@@ -180,6 +181,7 @@ function Footer() {
               <span>Аккаунт</span>
               <Link to="/inventory">Инвентарь</Link>
               <Link to="/fair">Сиды и nonce</Link>
+              <Link to="/admin">Админка</Link>
               <a href="mailto:support@bubsdrop.fan">Поддержка</a>
             </nav>
           </div>
@@ -432,6 +434,7 @@ function Routes() {
   if (caseMatch) return <CasePage id={decodeURIComponent(caseMatch[1])} />;
   if (path === '/upgrade') return <Upgrade />;
   if (path === '/bonus') return <Bonus />;
+  if (path === '/admin') return <Admin />;
   if (path === '/inventory') return <Inventory />;
   if (path === '/fair') return <Fair />;
   if (path === '/how') return <HowItWorks />;
@@ -451,6 +454,7 @@ function Routes() {
 }
 
 export function App() {
+  const { user } = useApp();
   return (
     <div className="appShell">
       <Sidebar />
@@ -458,6 +462,17 @@ export function App() {
         <Header />
         <FeedStrip />
         <main id="main">
+          {user?.blocked && (
+            <div className="container">
+              <div className="noticeBar blockedBar" role="status">
+                <span>
+                  Аккаунт заблокирован: открытие кейсов и апгрейд недоступны. Если это ошибка — напишите в поддержку,
+                  указав id профиля.
+                </span>
+                <span className="blockedId">{user.id.slice(0, 8)}</span>
+              </div>
+            </div>
+          )}
           <Routes />
         </main>
         <Footer />

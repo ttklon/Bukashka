@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyCookie from '@fastify/cookie';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { CaseDetails, DropEvent, HistoryEntry, OpenResult, UpgradeResult, User } from '../shared/types.ts';
@@ -21,7 +21,10 @@ import {
 import { CURRENCY } from '../shared/currency.ts';
 import { hexToUnit, provableRoll } from '../shared/rng.ts';
 import {
+  addAudit,
   addHistory,
+  allUsers,
+  auditSnapshot,
   createSession,
   createUser,
   dropSession,
@@ -30,7 +33,9 @@ import {
   rotateSeed,
   secretOf,
   sellItem,
+  sessionCount,
   updateUser,
+  userById,
   userBySession,
 } from './store.ts';
 
@@ -103,6 +108,10 @@ function requireUser(
 ): User | null {
   const user = currentUser(req);
   if (!user) reply.status(401).send({ error: 'Нужен вход через Steam', code: 'unauthorized' });
+  else if (user.blocked) {
+    reply.status(403).send({ error: 'Аккаунт заблокирован — напишите в поддержку', code: 'blocked' });
+    return null;
+  }
   return user;
 }
 
@@ -636,6 +645,148 @@ function broadcast(event: unknown) {
     }
   }
 }
+
+/* ─────────────────────────── админка ─────────────────────────── */
+
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN ?? '';
+
+function adminOk(req: { headers: Record<string, unknown> }): boolean {
+  if (!ADMIN_TOKEN) return false;
+  const provided = Buffer.from(String(req.headers['x-admin-token'] ?? ''));
+  const expected = Buffer.from(ADMIN_TOKEN);
+  return provided.length === expected.length && timingSafeEqual(provided, expected);
+}
+
+function adminGate(reply: { status: (code: number) => { send: (body: unknown) => unknown } }): boolean {
+  if (!ADMIN_TOKEN) {
+    reply.status(503).send({ error: 'Админка выключена: задайте ADMIN_TOKEN', code: 'admin_disabled' });
+    return false;
+  }
+  return true;
+}
+
+function adminView(user: User) {
+  return {
+    id: user.id,
+    name: user.name,
+    steamId: user.steamId,
+    avatar: user.avatar,
+    balance: user.balance,
+    blocked: user.blocked,
+    tradeUrl: user.tradeUrl,
+    inventory: user.inventory.length,
+    inventoryValue: user.inventory.reduce((sum, entry) => sum + entry.item.price, 0),
+    stats: user.stats,
+    promos: user.promos,
+    nonce: user.nonce,
+    risk: user.history.filter((entry) => entry.kind === 'upgrade').length,
+  };
+}
+
+app.get('/api/admin/overview', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  const users = allUsers();
+  return {
+    totals: {
+      users: users.length,
+      blocked: users.filter((user) => user.blocked).length,
+      sessions: sessionCount(),
+      balance: users.reduce((sum, user) => sum + user.balance, 0),
+      inventory: users.reduce(
+        (sum, user) => sum + user.inventory.reduce((inner, entry) => inner + entry.item.price, 0),
+        0,
+      ),
+      opened: users.reduce((sum, user) => sum + user.stats.opened, 0),
+      upgrades: users.reduce((sum, user) => sum + user.stats.upgrades, 0),
+      spent: users.reduce((sum, user) => sum + user.stats.spent, 0),
+    },
+    users: users
+      .slice()
+      .sort((a, b) => b.stats.spent - a.stats.spent)
+      .slice(0, 24)
+      .map(adminView),
+    audit: auditSnapshot(20),
+    feed: feedSnapshot(8),
+  };
+});
+
+app.get('/api/admin/users', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  const { q, limit } = req.query as { q?: string; limit?: string };
+  const needle = (q ?? '').trim().toLowerCase();
+  const size = Math.min(100, Math.max(1, Number(limit) || 50));
+  const list = allUsers()
+    .filter((user) => {
+      if (!needle) return true;
+      return (
+        user.name.toLowerCase().includes(needle) ||
+        user.id.toLowerCase().includes(needle) ||
+        (user.steamId ?? '').includes(needle)
+      );
+    })
+    .sort((a, b) => b.stats.spent - a.stats.spent)
+    .slice(0, size)
+    .map(adminView);
+  return { users: list, total: allUsers().length };
+});
+
+app.post('/api/admin/users/:id/adjust', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  const user = userById((req.params as { id: string }).id);
+  if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'not_found' });
+  const { delta, note } = (req.body ?? {}) as { delta?: number; note?: string };
+  const amount = Math.round(Number(delta));
+  if (!Number.isFinite(amount) || amount === 0) {
+    return reply.status(400).send({ error: 'Нужна ненулевая сумма', code: 'bad_delta' });
+  }
+  if (Math.abs(amount) > 100_000) {
+    return reply.status(400).send({ error: 'Максимум 100 000 капель за операцию', code: 'delta_limit' });
+  }
+  const next = user.balance + amount;
+  if (next < 0 || next > 10_000_000) {
+    return reply.status(400).send({ error: 'Баланс вышел за допустимые границы', code: 'balance_limit' });
+  }
+  user.balance = next;
+  updateUser(user);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'balance',
+    target: `${user.name} (${user.id.slice(0, 8)})`,
+    detail: `${amount > 0 ? '+' : ''}${amount} → ${next}${note ? ` · ${note.slice(0, 120)}` : ''}`,
+  });
+  return { user: adminView(user) };
+});
+
+app.post('/api/admin/users/:id/block', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  const user = userById((req.params as { id: string }).id);
+  if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'not_found' });
+  const { blocked, note } = (req.body ?? {}) as { blocked?: boolean; note?: string };
+  user.blocked = Boolean(blocked);
+  updateUser(user);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: user.blocked ? 'block' : 'unblock',
+    target: `${user.name} (${user.id.slice(0, 8)})`,
+    detail: note?.slice(0, 160),
+  });
+  return { user: adminView(user) };
+});
+
+app.get('/api/admin/audit', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  const { limit } = req.query as { limit?: string };
+  return { audit: auditSnapshot(Math.min(200, Math.max(1, Number(limit) || 40))) };
+});
 
 app.get('/api/feed', async () => ({ drops: feedSnapshot(20) }));
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { DropEvent, HistoryEntry, InventoryItem, User } from '../shared/types.ts';
+import type { AuditEntry, DropEvent, HistoryEntry, InventoryItem, User } from '../shared/types.ts';
 import { newClientSeed, newServerSeed, hash256 } from '../shared/rng.ts';
 
 /**
@@ -15,15 +15,41 @@ interface Persisted {
   users: User[];
   sessions: Record<string, string>;
   feed: DropEvent[];
+  audit: AuditEntry[];
 }
 
-const emptyState: Persisted = { users: [], sessions: {}, feed: [] };
+const emptyState: Persisted = { users: [], sessions: {}, feed: [], audit: [] };
+
+/** Состояние из старой версии могло не знать про поля профиля — добиваем дефолтами. */
+function normalizeUser(raw: User): User {
+  return {
+    ...raw,
+    tradeUrl: raw.tradeUrl ?? '',
+    inventory: raw.inventory ?? [],
+    history: raw.history ?? [],
+    stats: {
+      opened: raw.stats?.opened ?? 0,
+      spent: raw.stats?.spent ?? 0,
+      won: raw.stats?.won ?? 0,
+      best: raw.stats?.best ?? 0,
+      upgrades: raw.stats?.upgrades ?? 0,
+    },
+    dailyClaimedAt: raw.dailyClaimedAt ?? null,
+    promos: raw.promos ?? [],
+    blocked: raw.blocked ?? false,
+  };
+}
 
 function load(): Persisted {
   try {
     if (!existsSync(STATE_PATH)) return structuredClone(emptyState);
-    const parsed = JSON.parse(readFileSync(STATE_PATH, 'utf8')) as Persisted;
-    return { ...structuredClone(emptyState), ...parsed };
+    const parsed = JSON.parse(readFileSync(STATE_PATH, 'utf8')) as Partial<Persisted>;
+    return {
+      users: (parsed.users ?? []).map(normalizeUser),
+      sessions: parsed.sessions ?? {},
+      feed: parsed.feed ?? [],
+      audit: parsed.audit ?? [],
+    };
   } catch {
     return structuredClone(emptyState);
   }
@@ -33,6 +59,7 @@ const state = load();
 const users = new Map(state.users.map((u) => [u.id, u]));
 const sessions = new Map(Object.entries(state.sessions));
 const feed: DropEvent[] = state.feed.slice(0, 40);
+const audit: AuditEntry[] = state.audit.slice(0, 300);
 
 let flushTimer: NodeJS.Timeout | null = null;
 
@@ -44,7 +71,12 @@ function flush() {
       mkdirSync(dirname(STATE_PATH), { recursive: true });
       writeFileSync(
         STATE_PATH,
-        JSON.stringify({ users: [...users.values()], sessions: Object.fromEntries(sessions), feed: feed.slice(0, 40) }),
+        JSON.stringify({
+          users: [...users.values()],
+          sessions: Object.fromEntries(sessions),
+          feed: feed.slice(0, 40),
+          audit: audit.slice(0, 300),
+        }),
       );
     } catch (error) {
       console.error('[store] не удалось сохранить состояние', error);
@@ -70,6 +102,7 @@ export function createUser(input: { name?: string; steamId?: string; balance?: n
     nonce: 0,
     dailyClaimedAt: null,
     promos: [],
+    blocked: false,
   };
   users.set(id, user);
   secrets.set(id, serverSeed);
@@ -120,8 +153,31 @@ export function dropSession(token?: string) {
 }
 
 export function addHistory(user: User, entry: HistoryEntry) {
+  if (!user.history) user.history = [];
   user.history.unshift(entry);
   if (user.history.length > 60) user.history.length = 60;
+}
+
+export function userById(id: string): User | null {
+  return users.get(id) ?? null;
+}
+
+export function allUsers(): User[] {
+  return [...users.values()];
+}
+
+export function sessionCount(): number {
+  return sessions.size;
+}
+
+export function addAudit(entry: AuditEntry) {
+  audit.unshift(entry);
+  if (audit.length > 300) audit.length = 300;
+  flush();
+}
+
+export function auditSnapshot(limit = 40): AuditEntry[] {
+  return audit.slice(0, limit);
 }
 
 export function updateUser(user: User) {

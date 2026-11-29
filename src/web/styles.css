@@ -4272,3 +4272,366 @@ h3 {
   text-decoration-color: rgb(255 61 110 / 0.6);
   text-underline-offset: 2px;
 }
+
+/* ─────────────────────────── админка ─────────────────────────── */
+
+.adminGate {
+  max-width: 520px;
+  margin: clamp(1rem, 5vh, 3rem) auto 0;
+  padding: 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgb(255 61 110 / 0.08), transparent 60%),
+    var(--surface);
+}
+
+.adminGate h1 {
+  margin-block: 0.3rem 0.5rem;
+  font-size: clamp(1.5rem, 1.2rem + 1.4vw, 2rem);
+  letter-spacing: -0.04em;
+}
+
+.adminGate p {
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.adminGate code,
+.adminHint code {
+  padding: 0.05rem 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #0d0e12;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.72rem;
+  color: var(--ink-dim);
+}
+
+.adminGateForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.5rem;
+  margin-block-start: 0.8rem;
+}
+
+.adminGateForm .btn {
+  height: 42px;
+}
+
+.adminHint {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.3rem;
+  margin-block-start: 0.7rem;
+  font-size: 0.68rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.adminHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
+.adminHead h1 {
+  margin-block-start: 0.25rem;
+  font-size: clamp(1.6rem, 1.3rem + 1.4vw, 2.2rem);
+  letter-spacing: -0.04em;
+}
+
+.adminHead p {
+  margin-block-start: 0.2rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.adminTiles {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin-block-start: 0.8rem;
+}
+
+.adminLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.7fr);
+  gap: 0.6rem;
+  margin-block-start: 0.6rem;
+  align-items: start;
+}
+
+.adminList {
+  padding: 0.85rem;
+  min-width: 0;
+}
+
+.adminListHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.adminListHead h2 {
+  font-size: 0.95rem;
+}
+
+.adminSearch {
+  max-width: 260px;
+  min-width: 180px;
+}
+
+.adminRows {
+  display: grid;
+  gap: 0.15rem;
+  margin-block-start: 0.6rem;
+}
+
+.adminRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px 42px 46px 46px;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  text-align: left;
+  font-size: 0.74rem;
+  color: var(--ink-dim);
+}
+
+.adminRowHead {
+  font-size: 0.56rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+}
+
+button.adminRow:hover {
+  background: rgb(255 255 255 / 0.03);
+}
+
+button.adminRow.active {
+  border-color: rgb(255 61 110 / 0.45);
+  background: rgb(255 61 110 / 0.07);
+}
+
+.adminWho {
+  display: grid;
+  gap: 0.02rem;
+  min-width: 0;
+}
+
+.adminWho b {
+  overflow: hidden;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.adminWho em {
+  font-style: normal;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.58rem;
+  color: var(--muted);
+}
+
+.adminNum {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.badgeBlocked {
+  justify-self: start;
+  padding: 0 0.3rem;
+  border-radius: 3px;
+  background: rgb(255 107 93 / 0.16);
+  color: var(--danger);
+  font-size: 0.54rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.adminPanel {
+  padding: 0.9rem;
+}
+
+.adminPanel h2 {
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.adminPanelId {
+  margin-block: 0.15rem 0.6rem;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.6rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.adminFacts {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0 0 0.7rem;
+}
+
+.adminFacts div {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 0.4rem;
+  font-size: 0.72rem;
+}
+
+.adminFacts dt {
+  color: var(--muted);
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding-block-start: 0.1rem;
+}
+
+.adminFacts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.adminPanel .field {
+  margin-block-end: 0.5rem;
+}
+
+.adminPanel .field input {
+  height: 36px;
+}
+
+.adminActions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  margin-block: 0.5rem;
+}
+
+.btnBlock + .btnBlock {
+  margin-block-start: 0.4rem;
+}
+
+.adminEmpty {
+  padding: 1rem 0.4rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.btnDanger {
+  --btn-bg: rgb(255 107 93 / 0.14);
+  --btn-ink: var(--danger);
+  --btn-line: rgb(255 107 93 / 0.4);
+}
+
+.btnDanger:hover {
+  background: rgb(255 107 93 / 0.22);
+  border-color: rgb(255 107 93 / 0.55);
+}
+
+.auditList {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.auditRow {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1.3fr) auto;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.35rem 0.45rem;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 0.7rem;
+}
+
+.auditAction {
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.auditAction.action-balance {
+  color: var(--mint);
+}
+
+.auditAction.action-block {
+  color: var(--danger);
+}
+
+.auditTarget {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auditDetail {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.auditTime {
+  font-size: 0.62rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 1080px) {
+  .adminTiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .adminLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .adminTiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .adminRow {
+    grid-template-columns: minmax(0, 1fr) 72px 34px 38px 38px;
+    font-size: 0.68rem;
+  }
+
+  .auditRow {
+    grid-template-columns: 56px minmax(0, 1fr) auto;
+  }
+
+  .auditDetail {
+    display: none;
+  }
+}
+
+.blockedBar {
+  margin-block: 0.8rem 0;
+  border-color: rgb(255 107 93 / 0.4);
+  background: rgb(255 107 93 / 0.08);
+}
+
+.blockedId {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.68rem;
+  color: var(--danger);
+}

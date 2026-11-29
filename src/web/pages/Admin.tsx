@@ -1,0 +1,408 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Ban, CheckCircle2, KeyRound, LogOut, Search, ShieldAlert, Wallet } from 'lucide-react';
+import type { AuditEntry } from '../../shared/types.ts';
+import { api, ApiError } from '../lib/api.ts';
+import { money } from '../lib/format.ts';
+import { useApp } from '../state.tsx';
+
+const TOKEN_KEY = 'bubs:admin-token';
+
+interface AdminUser {
+  id: string;
+  name: string;
+  steamId: string | null;
+  balance: number;
+  blocked: boolean;
+  tradeUrl: string;
+  inventory: number;
+  inventoryValue: number;
+  stats: { opened: number; spent: number; won: number; best: number; upgrades: number };
+  promos: string[];
+  nonce: number;
+  risk: number;
+}
+
+interface Overview {
+  totals: {
+    users: number;
+    blocked: number;
+    sessions: number;
+    balance: number;
+    inventory: number;
+    opened: number;
+    upgrades: number;
+    spent: number;
+  };
+  users: AdminUser[];
+  audit: AuditEntry[];
+  feed: { userName: string; caseName: string; item: { name: string; price: number } }[];
+}
+
+const when = (iso: string) => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+};
+
+export function Admin() {
+  const { toast } = useApp();
+  const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? '');
+  const [input, setInput] = useState('');
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [selected, setSelected] = useState<AdminUser | null>(null);
+  const [query, setQuery] = useState('');
+  const [delta, setDelta] = useState('500');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const fail = useCallback(
+    (error: unknown) => {
+      const message = error instanceof ApiError ? error.message : 'Запрос не прошёл';
+      if (error instanceof ApiError && (error.status === 401 || error.status === 503)) {
+        sessionStorage.removeItem(TOKEN_KEY);
+        setToken('');
+        setOverview(null);
+      }
+      toast(message, 'error');
+    },
+    [toast],
+  );
+
+  const load = useCallback(
+    async (key: string, search = '') => {
+      if (!key) return;
+      try {
+        const [head, list] = await Promise.all([
+          api.get<Overview>('/api/admin/overview', { 'x-admin-token': key }),
+          api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, {
+            'x-admin-token': key,
+          }),
+        ]);
+        setOverview(head);
+        setUsers(list.users);
+        setSelected((current) => {
+          if (!current) return current;
+          const fresh = list.users.find((user) => user.id === current.id);
+          return fresh ?? current;
+        });
+      } catch (error) {
+        fail(error);
+      }
+    },
+    [fail],
+  );
+
+  useEffect(() => {
+    if (token) void load(token, query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  const open = () => {
+    const key = input.trim();
+    if (!key) return;
+    sessionStorage.setItem(TOKEN_KEY, key);
+    setToken(key);
+    setInput('');
+  };
+
+  const adjust = async (sign: 1 | -1) => {
+    if (!selected || !token) return;
+    const amount = Math.abs(Math.round(Number(delta) || 0)) * sign;
+    if (!amount) {
+      toast('Введите сумму', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const data = await api.post<{ user: AdminUser }>(`/api/admin/users/${selected.id}/adjust`, { delta: amount, note }, {
+        'x-admin-token': token,
+      });
+      setSelected(data.user);
+      setDelta('500');
+      setNote('');
+      toast(`${amount > 0 ? '+' : ''}${money(amount)} капель: ${data.user.name}`, 'ok');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleBlock = async () => {
+    if (!selected || !token) return;
+    setBusy(true);
+    try {
+      const data = await api.post<{ user: AdminUser }>(`/api/admin/users/${selected.id}/block`, {
+        blocked: !selected.blocked,
+        note,
+      }, { 'x-admin-token': token });
+      setSelected(data.user);
+      setNote('');
+      toast(data.user.blocked ? 'Пользователь заблокирован' : 'Блокировка снята', 'ok');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!token) {
+    return (
+      <div className="container page">
+        <div className="adminGate">
+          <span className="eyebrow">Служебное</span>
+          <h1>Админка</h1>
+          <p>
+            Доступ по токену <code>ADMIN_TOKEN</code> из окружения сервера. Токен хранится только в этой вкладке и
+            уходит в заголовке, в cookie не попадает. Если переменная не задана — раздел выключен.
+          </p>
+          <form
+            className="adminGateForm"
+            onSubmit={(event) => {
+              event.preventDefault();
+              open();
+            }}
+          >
+            <label className="field">
+              <span>Токен</span>
+              <input
+                type="password"
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                placeholder="из ADMIN_TOKEN"
+                autoComplete="off"
+                autoFocus
+              />
+            </label>
+            <button className="btn btnPrimary" type="submit" disabled={!input.trim()}>
+              <KeyRound size={15} />
+              Открыть
+            </button>
+          </form>
+          <p className="adminHint">
+            В демо на VPS запустите сервер с <code>ADMIN_TOKEN=…</code> и откройте этот адрес заново.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="container page">
+      <div className="adminHead">
+        <div>
+          <span className="eyebrow">Служебное</span>
+          <h1>Админка</h1>
+          <p>Сводка, поиск по пользователям, корректировка баланса с записью в аудит.</p>
+        </div>
+        <button
+          className="btn btnSm"
+          onClick={() => {
+            sessionStorage.removeItem(TOKEN_KEY);
+            setToken('');
+            setOverview(null);
+            setUsers([]);
+            setSelected(null);
+          }}
+        >
+          <LogOut size={14} />
+          Выйти
+        </button>
+      </div>
+
+      {overview && (
+        <>
+          <div className="statTiles adminTiles">
+            <div className="statTile">
+              <span>Пользователей</span>
+              <b>{overview.totals.users}</b>
+            </div>
+            <div className="statTile">
+              <span>Сессий</span>
+              <b>{overview.totals.sessions}</b>
+            </div>
+            <div className="statTile">
+              <span>Балансы</span>
+              <b>{money(overview.totals.balance)}</b>
+            </div>
+            <div className="statTile">
+              <span>Инвентарь</span>
+              <b>{money(overview.totals.inventory)}</b>
+            </div>
+            <div className="statTile">
+              <span>Открыто / апгрейдов</span>
+              <b>
+                {overview.totals.opened} / {overview.totals.upgrades}
+              </b>
+            </div>
+            <div className="statTile">
+              <span>Заблокировано</span>
+              <b>{overview.totals.blocked}</b>
+            </div>
+          </div>
+
+          <div className="adminLayout">
+            <section className="panel adminList">
+              <div className="adminListHead">
+                <h2>Пользователи</h2>
+                <label className="searchField adminSearch">
+                  <Search size={15} aria-hidden="true" />
+                  <span className="visually-hidden">Поиск пользователя</span>
+                  <input
+                    type="search"
+                    value={query}
+                    placeholder="Имя, id, Steam"
+                    onChange={(event) => setQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') void load(token, query);
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div className="adminRows">
+                <div className="adminRow adminRowHead" aria-hidden="true">
+                  <span>пользователь</span>
+                  <span>баланс</span>
+                  <span>инв.</span>
+                  <span>откр.</span>
+                  <span>апр.</span>
+                </div>
+                {users.map((user) => (
+                  <button
+                    key={user.id}
+                    className={`adminRow${selected?.id === user.id ? ' active' : ''}`}
+                    onClick={() => setSelected(user)}
+                  >
+                    <span className="adminWho">
+                      <b>{user.name}</b>
+                      <em>{user.steamId ? `steam ${user.steamId.slice(0, 6)}…` : user.id.slice(0, 8)}</em>
+                      {user.blocked && <span className="badgeBlocked">блок</span>}
+                    </span>
+                    <span className="adminNum">{money(user.balance)}</span>
+                    <span className="adminNum">{user.inventory}</span>
+                    <span className="adminNum">{user.stats.opened}</span>
+                    <span className="adminNum">{user.stats.upgrades}</span>
+                  </button>
+                ))}
+                {users.length === 0 && <p className="adminEmpty">Никого не нашли.</p>}
+              </div>
+            </section>
+
+            <aside className="panel adminPanel">
+              {selected ? (
+                <>
+                  <h2>{selected.name}</h2>
+                  <p className="adminPanelId">{selected.id}</p>
+                  <dl className="adminFacts">
+                    <div>
+                      <dt>Баланс</dt>
+                      <dd>{money(selected.balance)}</dd>
+                    </div>
+                    <div>
+                      <dt>Инвентарь</dt>
+                      <dd>
+                        {selected.inventory} · {money(selected.inventoryValue)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Потрачено</dt>
+                      <dd>{money(selected.stats.spent)}</dd>
+                    </div>
+                    <div>
+                      <dt>Trade URL</dt>
+                      <dd>{selected.tradeUrl ? 'привязана' : 'нет'}</dd>
+                    </div>
+                    <div>
+                      <dt>Промокоды</dt>
+                      <dd>{selected.promos.length ? selected.promos.join(', ') : '—'}</dd>
+                    </div>
+                    <div>
+                      <dt>nonce</dt>
+                      <dd>{selected.nonce}</dd>
+                    </div>
+                  </dl>
+
+                  <label className="field">
+                    <span>Корректировка, капель (+/−)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100000}
+                      step={100}
+                      value={delta}
+                      onChange={(event) => setDelta(event.target.value)}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Комментарий для аудита</span>
+                    <input
+                      value={note}
+                      maxLength={120}
+                      onChange={(event) => setNote(event.target.value)}
+                      placeholder="причина операции"
+                    />
+                  </label>
+                  <div className="adminActions">
+                    <button className="btn btnGreen btnSm" onClick={() => void adjust(1)} disabled={busy}>
+                      <Wallet size={14} />
+                      Начислить
+                    </button>
+                    <button className="btn btnSm" onClick={() => void adjust(-1)} disabled={busy}>
+                      Списать
+                    </button>
+                  </div>
+                  <button
+                    className={`btn btnSm btnBlock ${selected.blocked ? 'btnGreen' : 'btnDanger'}`}
+                    onClick={() => void toggleBlock()}
+                    disabled={busy}
+                  >
+                    {selected.blocked ? (
+                      <>
+                        <CheckCircle2 size={14} /> Снять блокировку
+                      </>
+                    ) : (
+                      <>
+                        <Ban size={14} /> Заблокировать
+                      </>
+                    )}
+                  </button>
+                  <p className="adminHint">
+                    <ShieldAlert size={13} aria-hidden="true" /> Каждое действие попадает в аудит с вашим именем и
+                    временем. Лимит — 100 000 капель за операцию.
+                  </p>
+                </>
+              ) : (
+                <p className="adminEmpty">Выберите пользователя в списке.</p>
+              )}
+            </aside>
+          </div>
+
+          <section className="section">
+            <div className="panel">
+              <h2>Аудит</h2>
+              {overview.audit.length === 0 ? (
+                <p className="adminEmpty">Пока пусто: действия из админки будут здесь.</p>
+              ) : (
+                <ul className="auditList">
+                  {overview.audit.map((entry) => (
+                    <li key={entry.id} className="auditRow">
+                      <span className={`auditAction action-${entry.action}`}>{entry.action}</span>
+                      <span className="auditTarget">{entry.target ?? '—'}</span>
+                      <span className="auditDetail">{entry.detail ?? ''}</span>
+                      <span className="auditTime">
+                        {entry.actor} · {when(entry.at)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

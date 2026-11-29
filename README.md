@@ -18,6 +18,9 @@ live-лента дропов и проверяемая честность. Эт�
   цели (1–90%), кольцевой индикатор, серверный HMAC-ролл с контекстом `upgrade:targetId`, идемпотентность по ключу.
 - **Бонусы** (`/bonus`): капля дня 150 с живым таймером, промокоды `BUBS150 / DROP500 / KAPLYA1000`, список
   использованных; бонусы к депозиту честно помечены «после подключения платежей».
+- **Админка** (`/admin`): сводка, поиск пользователей, корректировка баланса с аудитом, блокировки. Доступ по
+  заголовку `x-admin-token`, сверка с `ADMIN_TOKEN` через timing-safe compare; без переменной раздел выключен.
+  В демо на preview токен — `bubs-admin-demo`, на VPS задайте свой.
 - **Профиль** (`/inventory`): статистические плитки, Trade URL с проверкой формата, история операций с фильтрами
   по типу, бейджи износа, продажа за 90% зелёной кнопкой.
 - Проверяемая честность: хеш серверного сида до игры, клиентский сид, nonce, ротация с раскрытием, страница с формулой.
@@ -36,12 +39,13 @@ npm run typecheck
 ```
 
 Переменные окружения: `PORT`, `HOST`, `STATE_PATH`, `STEAM_REALM`, `AUTH_DEMO=off`, `DEMO_TOPUP=off`, `LOG_LEVEL`,
-`INGEST_PORT`.
+`INGEST_PORT`, `ADMIN_TOKEN`, `ADMIN_NAME`.
 
 Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/bonus` · `/inventory` · `/fair` · `/how`.
 
 API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/api/items`, `/api/items/nearest`,
 `/api/bonus`, `/api/bonus/daily`, `/api/bonus/promo`, `/api/me`, `/api/me/trade-url`, `/api/fair`,
+`/api/admin/overview`, `/api/admin/users`, `/api/admin/users/:id/{adjust,block}`, `/api/admin/audit`,
 `/api/inventory/:uid/sell`, `/api/feed`, `/api/feed/stream` (SSE), `/api/stats`.
 
 ## Структура
