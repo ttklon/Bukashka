@@ -123,6 +123,8 @@ export function Inventory() {
   const excluded = Boolean(excludedUntil && excludedUntil.getTime() > Date.now());
   const [pauseAsk, setPauseAsk] = useState(false);
   const [limitsBusy, setLimitsBusy] = useState(false);
+  const [eraseAsk, setEraseAsk] = useState(false);
+  const [eraseConfirm, setEraseConfirm] = useState('');
 
   const saveLimit = async (dailySpend: number) => {
     setLimitsBusy(true);
@@ -132,6 +134,20 @@ export function Inventory() {
       void refresh();
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не сохранилось', 'error');
+    } finally {
+      setLimitsBusy(false);
+    }
+  };
+
+  const eraseAccount = async () => {
+    setLimitsBusy(true);
+    try {
+      await api.post('/api/me/erase', { confirm: eraseConfirm });
+      toast('Персональные данные удалены, профиль закрыт', 'ok');
+      setEraseAsk(false);
+      window.location.href = '/';
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не получилось удалить данные', 'error');
     } finally {
       setLimitsBusy(false);
     }
@@ -552,6 +568,36 @@ export function Inventory() {
           <p className="rgWarn">
             Пауза необратима: до конца срока вы не сможете играть и пополнять баланс. Выберите срок осознанно.
           </p>
+        )}
+        <div className="rgRow">
+          <span className="rgLabel">Мои данные</span>
+          <div className="rgChoices">
+            <a className="chip" href="/api/me/export.csv">
+              Скачать операции CSV
+            </a>
+            <button className={`chip${eraseAsk ? ' isOn' : ''}`} disabled={limitsBusy} onClick={() => setEraseAsk((value) => !value)}>
+              Удалить профиль
+            </button>
+          </div>
+        </div>
+        {eraseAsk && (
+          <div className="rgErase">
+            <p>
+              Удаляем имя, аватар, Steam ID и Trade URL, аккаунт закрывается. Финансовые записи (леджер) сохраняем —
+              этого требует учёт. Баланс должен быть нулевым, активных выводов быть не должно.
+            </p>
+            <label className="field">
+              <span>Введите УДАЛИТЬ для подтверждения</span>
+              <input value={eraseConfirm} onChange={(event) => setEraseConfirm(event.target.value)} placeholder="УДАЛИТЬ" />
+            </label>
+            <button
+              className="btn btnSm btnDanger"
+              disabled={limitsBusy || eraseConfirm !== 'УДАЛИТЬ'}
+              onClick={() => void eraseAccount()}
+            >
+              Удалить безвозвратно
+            </button>
+          </div>
         )}
         <p className="historyHint" style={{ marginBlockStart: '0.4rem' }}>
           Нужна помощь? Напишите на help@bubsdrop.example — отвечаем в течение дня.

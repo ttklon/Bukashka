@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyCookie from '@fastify/cookie';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type {
   CaseDetails,
@@ -357,6 +357,61 @@ app.get('/api/me', async (req, reply) => {
   const user = currentUser(req);
   if (!user) return reply.status(401).send({ error: 'Гость', code: 'unauthorized' });
   return { user: publicUser(user) };
+});
+
+app.get('/api/me/export.csv', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const escape = (value: string | number | undefined) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+  const lines = ['дата;операция;сумма;остаток;комментарий'];
+  for (const entry of [...user.ledger].reverse()) {
+    lines.push(
+      [entry.at, entry.kind, entry.amount, entry.balanceAfter, entry.note ?? entry.ref ?? ''].map(escape).join(';'),
+    );
+  }
+  reply
+    .header('content-type', 'text/csv; charset=utf-8')
+    .header('content-disposition', 'attachment; filename="bubs-operations.csv"');
+  return `\uFEFF${lines.join('\r\n')}`;
+});
+
+app.post('/api/me/erase', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { confirm } = (req.body ?? {}) as { confirm?: string };
+  if (confirm !== 'УДАЛИТЬ') {
+    return reply.status(400).send({ error: 'Введите УДАЛИТЬ заглавными, чтобы подтвердить', code: 'confirm_required' });
+  }
+  const active = user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent');
+  if (active.length > 0) {
+    return reply.status(409).send({
+      error: 'Сначала дождитесь завершения вывода или отмените заявку',
+      code: 'withdrawals_active',
+    });
+  }
+  if (user.balance > 0) {
+    return reply.status(409).send({
+      error: 'На балансе есть капли. Потратьте их или напишите в поддержку — баланс не выводится деньгами',
+      code: 'balance_not_empty',
+    });
+  }
+  user.name = 'Удалённый профиль';
+  user.avatar = '';
+  user.tradeUrl = '';
+  user.steamId = null;
+  user.blocked = true;
+  updateUser(user);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'system',
+    action: 'account_erased',
+    target: user.id.slice(0, 8),
+    detail: 'персональные данные удалены, финансовые записи сохранены',
+  });
+  dropSession(req.cookies[SESSION_COOKIE]);
+  reply.clearCookie(SESSION_COOKIE, { path: '/' });
+  return { ok: true };
 });
 
 app.post('/api/me/name', async (req, reply) => {
@@ -1698,11 +1753,91 @@ app.get('/api/feed/stream', async (req, reply) => {
   return reply;
 });
 
+/* ─────────────────────────── SEO-оболочка ─────────────────────────── */
+
+const SHELL_PATH = `${DIST}/index.html`;
+const PAGE_META: Record<string, { title: string; description: string }> = {
+  '/': {
+    title: 'BUBS DROP — кейсы CS2 с честными шансами',
+    description:
+      'Открывай кейсы Counter-Strike 2 с официальными шансами Valve, проверяемой честностью и мгновенной продажей скинов.',
+  },
+  '/upgrade': { title: 'Апгрейд скинов CS2 — BUBS DROP', description: 'Апгрейдь скины CS2: видимый шанс, HMAC-ролл и проверяемая история.' },
+  '/contract': { title: 'Раскладки скинов CS2 — BUBS DROP', description: 'Собери один скин из нескольких: вилка 60–120% от суммы и честный ролл.' },
+  '/bonus': { title: 'Бонусы и промокоды — BUBS DROP', description: 'Ежедневная капля и промокоды на капли для кейсов CS2.' },
+  '/deposit': { title: 'Пополнение и приём скинов — BUBS DROP', description: 'Пополнение через ЮKassa и приём скинов из Steam-инвентаря.' },
+  '/inventory': { title: 'Инвентарь и вывод — BUBS DROP', description: 'Ваши скины, история операций, вывод через Steam-обмен.' },
+  '/fair': { title: 'Проверяемая честность — BUBS DROP', description: 'Формула ролла, сиды и nonce: проверьте любой дроп сами.' },
+  '/how': { title: 'Как это работает — BUBS DROP', description: 'Как устроены кейсы, капли, шансы и вывод скинов.' },
+  '/legal': { title: 'Правила и 18+ — BUBS DROP', description: 'Правила площадки, капли, вывод скинов и ответственная игра.' },
+};
+
+function esc(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function publicOrigin(req: { protocol: string; headers: Record<string, unknown> }): string {
+  if (PUBLIC_URL) return PUBLIC_URL;
+  const host = String(req.headers.host ?? 'localhost:3000');
+  return `${req.protocol}://${host}`;
+}
+
+function renderShell(
+  req: { protocol: string; headers: Record<string, unknown> },
+  meta: { title: string; description: string; image?: string; path: string; jsonLd?: unknown },
+): string | null {
+  if (!existsSync(SHELL_PATH)) return null;
+  const origin = publicOrigin(req);
+  const image = meta.image ? (meta.image.startsWith('http') ? meta.image : `${origin}${meta.image}`) : `${origin}/art/mascot.png`;
+  let html = readFileSync(SHELL_PATH, 'utf8');
+  html = html.replace(/<title>.*?<\/title>/, `<title>${esc(meta.title)}</title>`);
+  html = html.replace(/(<meta name="description" content=")[^"]*(")/, `$1${esc(meta.description)}$2`);
+  html = html.replace(/(<meta property="og:title" content=")[^"]*(")/, `$1${esc(meta.title)}$2`);
+  html = html.replace(/(<meta property="og:description" content=")[^"]*(")/, `$1${esc(meta.description)}$2`);
+  html = html.replace(/(<meta property="og:image" content=")[^"]*(")/, `$1${esc(image)}$2`);
+  const extra = [
+    `<meta property="og:url" content="${esc(origin + meta.path)}" />`,
+    `<link rel="canonical" href="${esc(origin + meta.path)}" />`,
+    meta.jsonLd ? `<script type="application/ld+json">${JSON.stringify(meta.jsonLd)}</script>` : '',
+  ]
+    .filter(Boolean)
+    .join('\n    ');
+  html = html.replace('</head>', `    ${extra}\n  </head>`);
+  return html;
+}
+
 /* ─────────────────────────── SPA ─────────────────────────── */
 
 app.setNotFoundHandler(async (req, reply) => {
   if (req.method === 'GET' && !req.url.startsWith('/api/')) {
-    if (existsSync(`${DIST}/index.html`)) return reply.type('text/html').sendFile('index.html');
+    const path = req.url.split('?')[0].replace(/\/+$/, '') || '/';
+    if (path.startsWith('/case/')) {
+      const details = getCase(path.slice('/case/'.length));
+      if (details) {
+        const html = renderShell(req, {
+          title: `${details.name} — открыть кейс CS2 | BUBS DROP`,
+          description: `${details.name}: ${details.items} предметов, цена ${details.price} капель, шансы Valve и проверяемый ролл.`,
+          image: details.image,
+          path,
+          jsonLd: {
+            '@context': 'https://schema.org',
+            '@type': 'Product',
+            name: details.name,
+            image: details.image,
+            description: `Кейс Counter-Strike 2 «${details.name}»`,
+            offers: { '@type': 'Offer', price: details.price, priceCurrency: 'RUB', availability: 'https://schema.org/InStock' },
+          },
+        });
+        if (html) return reply.type('text/html; charset=utf-8').send(html);
+      }
+    }
+    const meta = PAGE_META[path];
+    const html = renderShell(req, {
+      title: meta?.title ?? 'BUBS DROP — кейсы CS2',
+      description: meta?.description ?? 'Кейсы Counter-Strike 2: проверяемая честность, апгрейд, раскладки и вывод скинов.',
+      path,
+    });
+    if (html) return reply.type('text/html; charset=utf-8').send(html);
     return reply
       .status(503)
       .type('text/html')
@@ -1711,9 +1846,26 @@ app.setNotFoundHandler(async (req, reply) => {
   return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
 });
 
-app.get('/', async (_req, reply) => {
-  if (existsSync(`${DIST}/index.html`)) return reply.type('text/html').sendFile('index.html');
+app.get('/', async (req, reply) => {
+  const meta = PAGE_META['/'];
+  const html = renderShell(req, { ...meta, path: '/' });
+  if (html) return reply.type('text/html; charset=utf-8').send(html);
   return reply.status(503).type('text/html').send('<h1>Сборка не найдена</h1>');
+});
+
+app.get('/robots.txt', async (req) => {
+  const origin = publicOrigin(req);
+  return `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`;
+});
+
+app.get('/sitemap.xml', async (req) => {
+  const origin = publicOrigin(req);
+  const paths = ['/', '/upgrade', '/contract', '/bonus', '/deposit', '/inventory', '/fair', '/how', '/legal'];
+  const casePaths = listCases().map((entry) => `/case/${entry.id}`);
+  const urls = [...paths, ...casePaths]
+    .map((path) => `  <url><loc>${origin}${path}</loc><changefreq>daily</changefreq></url>`)
+    .join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
 });
 
 await app.listen({ port: PORT, host: HOST });

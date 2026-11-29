@@ -12,8 +12,9 @@
     "start": "NODE_ENV=production node --experimental-strip-types src/server/index.ts",
     "ingest": "node --experimental-strip-types tools/video-ingest/server.ts",
     "typecheck": "tsc --noEmit",
-    "verify": "npm run typecheck && npm run build",
-    "backup": "bash deploy/backup.sh"
+    "verify": "npm run typecheck && npm test && npm run build",
+    "backup": "bash deploy/backup.sh",
+    "test": "node --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
