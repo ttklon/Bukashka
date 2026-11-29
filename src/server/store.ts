@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
 import type {
   AuditEntry,
   Battle,
@@ -16,25 +14,20 @@ import type {
   User,
 } from '../shared/types.ts';
 import { newClientSeed, newServerSeed, hash256 } from '../shared/rng.ts';
+import {
+  createBackend,
+  dirtyCount,
+  emptyDirty,
+  mergeDirty,
+  type DirtyState,
+  type Persisted,
+} from './db/backend.ts';
 
 /**
- * Хранилище прототипа: JSON-файл с атомарной записью.
- * Контракт совпадает с будущим Postgres-адаптером (см. docs/ARCHITECTURE.md).
+ * Хранилище: состояние в памяти + изменённые строки в бэкенд.
+ * Бэкенд выбирается через env: `STORE_DRIVER=json` (файл) или `STORE_DRIVER=postgres` (DATABASE_URL).
+ * Контракт одинаковый, поэтому роуты не знают, где лежат данные.
  */
-
-const STATE_PATH = process.env.STATE_PATH ?? 'var/state.json';
-
-interface Persisted {
-  users: User[];
-  sessions: Record<string, string>;
-  feed: DropEvent[];
-  audit: AuditEntry[];
-  seeds: Record<string, string>;
-  invoices: Invoice[];
-  deposits: SkinDeposit[];
-  tickets: Ticket[];
-  battles: Battle[];
-}
 
 const emptyState: Persisted = {
   users: [],
@@ -97,38 +90,35 @@ function normalizeUser(raw: User): User {
   };
 }
 
-function load(): Persisted {
-  try {
-    if (!existsSync(STATE_PATH)) return structuredClone(emptyState);
-    const parsed = JSON.parse(readFileSync(STATE_PATH, 'utf8')) as Partial<Persisted>;
-    return {
-      users: (parsed.users ?? []).map(normalizeUser),
-      sessions: parsed.sessions ?? {},
-      feed: parsed.feed ?? [],
-      audit: parsed.audit ?? [],
-      seeds: parsed.seeds ?? {},
-      invoices: parsed.invoices ?? [],
-      tickets: parsed.tickets ?? [],
-      battles: (parsed.battles ?? []).map((battle) => ({
-        ...battle,
-        players: (battle.players ?? []).map((player) => ({ ...player, value: player.value ?? 0 })),
-        totalValue: battle.totalValue ?? 0,
-        status: battle.status ?? 'waiting',
-      })),
-      deposits: (parsed.deposits ?? []).map((deposit) => ({
-        ...deposit,
-        items: deposit.items ?? [],
-        totalValue: deposit.totalValue ?? 0,
-        status: deposit.status ?? 'pending',
-        updatedAt: deposit.updatedAt ?? deposit.createdAt,
-      })),
-    };
-  } catch {
-    return structuredClone(emptyState);
-  }
+function normalizeState(parsed: Partial<Persisted> | null): Persisted {
+  if (!parsed) return structuredClone(emptyState);
+  return {
+    users: (parsed.users ?? []).map(normalizeUser),
+    sessions: parsed.sessions ?? {},
+    feed: (parsed.feed ?? []).filter((event) => !(event as DropEvent & { demo?: boolean }).demo),
+    audit: parsed.audit ?? [],
+    seeds: parsed.seeds ?? {},
+    invoices: parsed.invoices ?? [],
+    tickets: parsed.tickets ?? [],
+    battles: (parsed.battles ?? []).map((battle) => ({
+      ...battle,
+      players: (battle.players ?? []).map((player) => ({ ...player, value: player.value ?? 0 })),
+      totalValue: battle.totalValue ?? 0,
+      status: battle.status ?? 'waiting',
+    })),
+    deposits: (parsed.deposits ?? []).map((deposit) => ({
+      ...deposit,
+      items: deposit.items ?? [],
+      totalValue: deposit.totalValue ?? 0,
+      status: deposit.status ?? 'pending',
+      updatedAt: deposit.updatedAt ?? deposit.createdAt,
+    })),
+  };
 }
 
-const state = load();
+const backend = await createBackend({});
+const state = normalizeState(await backend.load());
+
 const users = new Map(state.users.map((u) => [u.id, u]));
 const sessions = new Map(Object.entries(state.sessions));
 /** Старые состояния могли хранить фейковые дропы ботов — в ленту они не попадают. */
@@ -142,31 +132,73 @@ const tickets = new Map<string, Ticket>((state.tickets ?? []).slice(-2000).map((
 const battles = new Map<string, Battle>((state.battles ?? []).slice(-500).map((battle) => [battle.id, battle]));
 
 let flushTimer: NodeJS.Timeout | null = null;
+let flushing = false;
+const dirty: DirtyState = emptyDirty();
 
-function flush() {
+function snapshot(): Persisted {
+  return {
+    users: [...users.values()],
+    sessions: Object.fromEntries(sessions),
+    feed: feed.slice(0, 40),
+    audit: audit.slice(0, 300),
+    seeds: Object.fromEntries(secrets),
+    invoices: [...invoices.values()].slice(-500),
+    deposits: [...deposits.values()].slice(-1000),
+    tickets: [...tickets.values()].slice(-2000),
+    battles: [...battles.values()].slice(-500),
+  };
+}
+
+function takeDirty(): DirtyState {
+  const taken = emptyDirty();
+  mergeDirty(taken, dirty);
+  for (const key of Object.keys(dirty) as (keyof DirtyState)[]) dirty[key].clear();
+  return taken;
+}
+
+async function persistOnce() {
+  if (flushing) return;
+  if (dirtyCount(dirty) === 0) return;
+  flushing = true;
+  const changes = takeDirty();
+  try {
+    await backend.save(snapshot(), changes);
+  } catch (error) {
+    mergeDirty(dirty, changes);
+    console.error('[store] не удалось сохранить изменения', error);
+  } finally {
+    flushing = false;
+    if (dirtyCount(dirty) > 0) scheduleFlush();
+  }
+}
+
+function scheduleFlush() {
   if (flushTimer) return;
   flushTimer = setTimeout(() => {
     flushTimer = null;
-    try {
-      mkdirSync(dirname(STATE_PATH), { recursive: true });
-      writeFileSync(
-        STATE_PATH,
-        JSON.stringify({
-          users: [...users.values()],
-          sessions: Object.fromEntries(sessions),
-          feed: feed.slice(0, 40),
-          audit: audit.slice(0, 300),
-          seeds: Object.fromEntries(secrets),
-          invoices: [...invoices.values()].slice(-500),
-          deposits: [...deposits.values()].slice(-1000),
-          tickets: [...tickets.values()].slice(-2000),
-          battles: [...battles.values()].slice(-500),
-        }),
-      );
-    } catch (error) {
-      console.error('[store] не удалось сохранить состояние', error);
-    }
+    void persistOnce();
   }, 120);
+}
+
+function flush() {
+  scheduleFlush();
+}
+
+/** Дождаться записи перед выключением: SIGTERM, тесты, ручные скрипты. */
+export async function flushNow(): Promise<void> {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (flushing) {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+  await persistOnce();
+}
+
+/** Счётчик несохранённых изменений — для healthcheck и тестов. */
+export function pendingChanges(): number {
+  return dirtyCount(dirty);
 }
 
 export function createUser(input: {
@@ -211,6 +243,8 @@ export function createUser(input: {
   };
   users.set(id, user);
   secrets.set(id, serverSeed);
+  dirty.users.add(id);
+  dirty.seeds.add(id);
   flush();
   return user;
 }
@@ -220,8 +254,12 @@ export function secretOf(userId: string): string {
   if (!secret) {
     secret = newServerSeed();
     secrets.set(userId, secret);
+    dirty.seeds.add(userId);
     const user = users.get(userId);
-    if (user) user.serverSeedHash = hash256(secret);
+    if (user) {
+      user.serverSeedHash = hash256(secret);
+      dirty.users.add(userId);
+    }
   }
   return secret;
 }
@@ -230,8 +268,10 @@ export function rotateSeed(user: User): { revealed: string; hash: string } {
   const previous = secretOf(user.id);
   const next = newServerSeed();
   secrets.set(user.id, next);
+  dirty.seeds.add(user.id);
   user.serverSeedHash = hash256(next);
   user.nonce = 0;
+  dirty.users.add(user.id);
   flush();
   return { revealed: previous, hash: user.serverSeedHash };
 }
@@ -239,6 +279,8 @@ export function rotateSeed(user: User): { revealed: string; hash: string } {
 export function createSession(userId: string): string {
   const token = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
   sessions.set(token, userId);
+  dirty.sessions.add(token);
+  dirty.droppedSessions.delete(token);
   flush();
   return token;
 }
@@ -250,7 +292,10 @@ export function userBySession(token?: string): User | null {
 }
 
 export function dropSession(token?: string) {
-  if (token) sessions.delete(token);
+  if (!token) return;
+  sessions.delete(token);
+  dirty.sessions.delete(token);
+  dirty.droppedSessions.add(token);
   flush();
 }
 
@@ -258,6 +303,7 @@ export function addHistory(user: User, entry: HistoryEntry) {
   if (!user.history) user.history = [];
   user.history.unshift(entry);
   if (user.history.length > 60) user.history.length = 60;
+  dirty.users.add(user.id);
 }
 
 export function createInvoice(userId: string, amount: number, provider: string): Invoice {
@@ -270,6 +316,7 @@ export function createInvoice(userId: string, amount: number, provider: string):
     createdAt: new Date().toISOString(),
   };
   invoices.set(invoice.id, invoice);
+  dirty.invoices.add(invoice.id);
   flush();
   return invoice;
 }
@@ -285,6 +332,7 @@ export function invoiceFor(userId: string, id: string): Invoice | null {
 
 export function saveInvoice(invoice: Invoice) {
   invoices.set(invoice.id, invoice);
+  dirty.invoices.add(invoice.id);
   flush();
 }
 
@@ -315,6 +363,7 @@ export function createDeposit(input: { userId: string; items: SkinDeposit['items
     updatedAt: at,
   };
   deposits.set(deposit.id, deposit);
+  dirty.deposits.add(deposit.id);
   flush();
   return deposit;
 }
@@ -325,6 +374,7 @@ export function depositById(id: string): SkinDeposit | null {
 
 export function saveDeposit(deposit: SkinDeposit) {
   deposits.set(deposit.id, deposit);
+  dirty.deposits.add(deposit.id);
   flush();
 }
 
@@ -347,6 +397,7 @@ export function notify(user: User, input: Omit<NotificationItem, 'id' | 'at' | '
   if (!user.notifications) user.notifications = [];
   user.notifications.unshift(item);
   if (user.notifications.length > 50) user.notifications.length = 50;
+  dirty.users.add(user.id);
   updateUser(user);
   return item;
 }
@@ -372,6 +423,7 @@ export function createTicket(input: { userId: string; subject: string; text: str
     messages: [{ id: randomUUID(), at, author: 'user', text: input.text.slice(0, 2000) }],
   };
   tickets.set(ticket.id, ticket);
+  dirty.tickets.add(ticket.id);
   flush();
   return ticket;
 }
@@ -391,6 +443,7 @@ export function allTickets(): Ticket[] {
 export function saveTicket(ticket: Ticket) {
   ticket.updatedAt = new Date().toISOString();
   tickets.set(ticket.id, ticket);
+  dirty.tickets.add(ticket.id);
   flush();
 }
 
@@ -405,6 +458,7 @@ export function sessionCount(): number {
 export function addAudit(entry: AuditEntry) {
   audit.unshift(entry);
   if (audit.length > 300) audit.length = 300;
+  dirty.audit.add(entry.id);
   flush();
 }
 
@@ -414,13 +468,17 @@ export function auditSnapshot(limit = 40): AuditEntry[] {
 
 export function updateUser(user: User) {
   users.set(user.id, user);
+  dirty.users.add(user.id);
   flush();
 }
 
 export function pushFeed(event: DropEvent, persist = true) {
   feed.unshift(event);
   if (feed.length > 40) feed.length = 40;
-  if (persist) flush();
+  if (persist) {
+    dirty.feed.add(event.id);
+    flush();
+  }
 }
 
 export function feedSnapshot(limit = 18): DropEvent[] {
@@ -429,6 +487,7 @@ export function feedSnapshot(limit = 18): DropEvent[] {
 
 export function createBattle(battle: Battle): Battle {
   battles.set(battle.id, battle);
+  dirty.battles.add(battle.id);
   flush();
   return battle;
 }
@@ -443,6 +502,7 @@ export function allBattles(): Battle[] {
 
 export function saveBattle(battle: Battle) {
   battles.set(battle.id, battle);
+  dirty.battles.add(battle.id);
   flush();
 }
 
@@ -485,5 +545,6 @@ export function applyBalance(
   if (!user.ledger) user.ledger = [];
   user.ledger.unshift(entry);
   if (user.ledger.length > 200) user.ledger.length = 200;
+  dirty.users.add(user.id);
   return entry;
 }

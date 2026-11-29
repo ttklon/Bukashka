@@ -1,0 +1,309 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type { AuditEntry, Battle, DropEvent, Invoice, SkinDeposit, Ticket, User } from '../../shared/types.ts';
+
+/**
+ * Два бэкенда хранилища с одинаковым контрактом:
+ *  - json     — файл с атомарной записью, по умолчанию для разработки и маленьких инсталляций;
+ *  - postgres — таблицы с jsonb-документами, пофайловые upsert'ы одной транзакцией (STORE_DRIVER=postgres).
+ *
+ * Сервис держит состояние в памяти и пишет только изменённые строки — это осознанный этап 1:
+ * API остаётся синхронным, а данные уже переживают падение процесса и попадают в pg_dump.
+ * Этап 2 (нормализация леджера, SERIALIZABLE-транзакции) описан в docs/ARCHITECTURE.md.
+ */
+
+export interface Persisted {
+  users: User[];
+  sessions: Record<string, string>;
+  feed: DropEvent[];
+  audit: AuditEntry[];
+  seeds: Record<string, string>;
+  invoices: Invoice[];
+  deposits: SkinDeposit[];
+  tickets: Ticket[];
+  battles: Battle[];
+}
+
+export interface DirtyState {
+  users: Set<string>;
+  sessions: Set<string>;
+  droppedSessions: Set<string>;
+  seeds: Set<string>;
+  invoices: Set<string>;
+  deposits: Set<string>;
+  tickets: Set<string>;
+  battles: Set<string>;
+  feed: Set<string>;
+  audit: Set<string>;
+}
+
+export function emptyDirty(): DirtyState {
+  return {
+    users: new Set(),
+    sessions: new Set(),
+    droppedSessions: new Set(),
+    seeds: new Set(),
+    invoices: new Set(),
+    deposits: new Set(),
+    tickets: new Set(),
+    battles: new Set(),
+    feed: new Set(),
+    audit: new Set(),
+  };
+}
+
+export function dirtyCount(dirty: DirtyState): number {
+  return (
+    dirty.users.size +
+    dirty.sessions.size +
+    dirty.droppedSessions.size +
+    dirty.seeds.size +
+    dirty.invoices.size +
+    dirty.deposits.size +
+    dirty.tickets.size +
+    dirty.battles.size +
+    dirty.feed.size +
+    dirty.audit.size
+  );
+}
+
+export function mergeDirty(target: DirtyState, source: DirtyState) {
+  for (const key of Object.keys(source) as (keyof DirtyState)[]) {
+    for (const value of source[key]) target[key].add(value);
+  }
+}
+
+export interface StoreBackend {
+  kind: 'json' | 'postgres';
+  load(): Promise<Partial<Persisted> | null>;
+  save(snapshot: Persisted, dirty: DirtyState): Promise<void>;
+  close(): Promise<void>;
+}
+
+/* ─────────────────────────── JSON ─────────────────────────── */
+
+export function createJsonBackend(path: string): StoreBackend {
+  return {
+    kind: 'json',
+    async load() {
+      if (!existsSync(path)) return null;
+      try {
+        return JSON.parse(readFileSync(path, 'utf8')) as Partial<Persisted>;
+      } catch (error) {
+        console.error('[store] JSON повреждён, начинаем с пустого состояния', error);
+        return null;
+      }
+    },
+    async save(snapshot) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify(snapshot));
+    },
+    async close() {},
+  };
+}
+
+/* ─────────────────────────── Postgres ─────────────────────────── */
+
+export interface Queryable {
+  query(text: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
+}
+
+export interface Connectable extends Queryable {
+  connect(): Promise<Queryable & { release: () => void }>;
+}
+
+const FEED_LIMIT = 40;
+const AUDIT_LIMIT = 300;
+
+export function createPostgresBackend(pool: Connectable): StoreBackend {
+  // Разные таблицы имеют разные дополнительные колонки — проще явные запросы.
+  const upsertUser = (client: Queryable, user: User) =>
+    client.query(
+      `insert into users (id, doc, updated_at) values ($1, $2::jsonb, now())
+       on conflict (id) do update set doc = excluded.doc, updated_at = now()`,
+      [user.id, JSON.stringify(user)],
+    );
+  const upsertSession = (client: Queryable, token: string, userId: string) =>
+    client.query(
+      `insert into sessions (token, user_id) values ($1, $2)
+       on conflict (token) do update set user_id = excluded.user_id`,
+      [token, userId],
+    );
+  const upsertSeed = (client: Queryable, userId: string, seed: string) =>
+    client.query(
+      `insert into server_seeds (user_id, seed, updated_at) values ($1, $2, now())
+       on conflict (user_id) do update set seed = excluded.seed, updated_at = now()`,
+      [userId, seed],
+    );
+  const upsertInvoice = (client: Queryable, invoice: Invoice) =>
+    client.query(
+      `insert into invoices (id, user_id, doc, updated_at) values ($1, $2, $3::jsonb, now())
+       on conflict (id) do update set doc = excluded.doc, updated_at = now()`,
+      [invoice.id, invoice.userId, JSON.stringify(invoice)],
+    );
+  const upsertDeposit = (client: Queryable, deposit: SkinDeposit) =>
+    client.query(
+      `insert into skin_deposits (id, user_id, doc, updated_at) values ($1, $2, $3::jsonb, now())
+       on conflict (id) do update set doc = excluded.doc, updated_at = now()`,
+      [deposit.id, deposit.userId, JSON.stringify(deposit)],
+    );
+  const upsertTicket = (client: Queryable, ticket: Ticket) =>
+    client.query(
+      `insert into tickets (id, user_id, doc, updated_at) values ($1, $2, $3::jsonb, now())
+       on conflict (id) do update set doc = excluded.doc, updated_at = now()`,
+      [ticket.id, ticket.userId, JSON.stringify(ticket)],
+    );
+  const upsertBattle = (client: Queryable, battle: Battle) =>
+    client.query(
+      `insert into battles (id, doc, updated_at) values ($1, $2::jsonb, now())
+       on conflict (id) do update set doc = excluded.doc, updated_at = now()`,
+      [battle.id, JSON.stringify(battle)],
+    );
+  const insertFeed = (client: Queryable, event: DropEvent) =>
+    client.query(
+      `insert into feed_events (id, doc, created_at) values ($1, $2::jsonb, $3::timestamptz)
+       on conflict (id) do nothing`,
+      [event.id, JSON.stringify(event), event.at],
+    );
+  const insertAudit = (client: Queryable, entry: AuditEntry) =>
+    client.query(
+      `insert into audit_log (id, doc, created_at) values ($1, $2::jsonb, $3::timestamptz)
+       on conflict (id) do nothing`,
+      [entry.id, JSON.stringify(entry), entry.at],
+    );
+
+  /**
+   * Держим в базе столько же строк, сколько в памяти. Список id считаем в JS и удаляем пачками:
+   * так запрос одинаково работает и в Postgres, и в pg-mem, и не зависит от LIMIT в подзапросе.
+   */
+  async function prune(client: Queryable, table: string, keep: number) {
+    const rows = await client.query(`select id from ${table} order by created_at asc`);
+    const extra = rows.rows.length - keep;
+    if (extra <= 0) return;
+    const ids = rows.rows.slice(0, extra).map((row) => String(row.id));
+    for (let index = 0; index < ids.length; index += 100) {
+      const chunk = ids.slice(index, index + 100);
+      const placeholders = chunk.map((_, position) => `$${position + 1}`).join(', ');
+      await client.query(`delete from ${table} where id in (${placeholders})`, chunk);
+    }
+  }
+
+  return {
+    kind: 'postgres',
+
+    async load() {
+      const [users, sessions, seeds, invoices, deposits, tickets, battles, feed, audit] = await Promise.all([
+        pool.query('select doc from users'),
+        pool.query('select token, user_id from sessions'),
+        pool.query('select user_id, seed from server_seeds'),
+        pool.query('select doc from invoices'),
+        pool.query('select doc from skin_deposits'),
+        pool.query('select doc from tickets'),
+        pool.query('select doc from battles'),
+        pool.query('select doc from feed_events order by created_at desc limit $1', [FEED_LIMIT]),
+        pool.query('select doc from audit_log order by created_at desc limit $1', [AUDIT_LIMIT]),
+      ]);
+      return {
+        users: users.rows.map((row) => row.doc as User),
+        sessions: Object.fromEntries(sessions.rows.map((row) => [String(row.token), String(row.user_id)])),
+        seeds: Object.fromEntries(seeds.rows.map((row) => [String(row.user_id), String(row.seed)])),
+        invoices: invoices.rows.map((row) => row.doc as Invoice),
+        deposits: deposits.rows.map((row) => row.doc as SkinDeposit),
+        tickets: tickets.rows.map((row) => row.doc as Ticket),
+        battles: battles.rows.map((row) => row.doc as Battle),
+        feed: feed.rows.map((row) => row.doc as DropEvent),
+        audit: audit.rows.map((row) => row.doc as AuditEntry),
+      };
+    },
+
+    async save(snapshot, dirty) {
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        for (const id of dirty.users) {
+          const user = snapshot.users.find((entry) => entry.id === id);
+          if (user) await upsertUser(client, user);
+        }
+        for (const token of dirty.droppedSessions) {
+          await client.query('delete from sessions where token = $1', [token]);
+        }
+        for (const token of dirty.sessions) {
+          const userId = snapshot.sessions[token];
+          if (userId) await upsertSession(client, token, userId);
+        }
+        for (const id of dirty.seeds) {
+          const seed = snapshot.seeds[id];
+          if (seed) await upsertSeed(client, id, seed);
+        }
+        for (const id of dirty.invoices) {
+          const invoice = snapshot.invoices.find((entry) => entry.id === id);
+          if (invoice) await upsertInvoice(client, invoice);
+        }
+        for (const id of dirty.deposits) {
+          const deposit = snapshot.deposits.find((entry) => entry.id === id);
+          if (deposit) await upsertDeposit(client, deposit);
+        }
+        for (const id of dirty.tickets) {
+          const ticket = snapshot.tickets.find((entry) => entry.id === id);
+          if (ticket) await upsertTicket(client, ticket);
+        }
+        for (const id of dirty.battles) {
+          const battle = snapshot.battles.find((entry) => entry.id === id);
+          if (battle) await upsertBattle(client, battle);
+        }
+        for (const id of dirty.feed) {
+          const event = snapshot.feed.find((entry) => entry.id === id);
+          if (event) await insertFeed(client, event);
+        }
+        for (const id of dirty.audit) {
+          const entry = snapshot.audit.find((item) => item.id === id);
+          if (entry) await insertAudit(client, entry);
+        }
+        await prune(client, 'feed_events', FEED_LIMIT);
+        await prune(client, 'audit_log', AUDIT_LIMIT);
+        await client.query('commit');
+      } catch (error) {
+        try {
+          await client.query('rollback');
+        } catch {
+          /* соединение уже могло умереть */
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    async close() {
+      const maybePool = pool as Connectable & { end?: () => Promise<void> };
+      if (typeof maybePool.end === 'function') await maybePool.end();
+    },
+  };
+}
+
+/* ─────────────────────────── выбор бэкенда ─────────────────────────── */
+
+export async function createBackend(options: {
+  driver?: string;
+  statePath?: string;
+  databaseUrl?: string;
+}): Promise<StoreBackend> {
+  const driver = (options.driver ?? process.env.STORE_DRIVER ?? 'json').toLowerCase();
+  if (driver === 'json') {
+    return createJsonBackend(options.statePath ?? process.env.STATE_PATH ?? 'var/state.json');
+  }
+  if (driver === 'postgres' || driver === 'pg') {
+    const url = options.databaseUrl ?? process.env.DATABASE_URL ?? '';
+    if (!url) {
+      throw new Error('STORE_DRIVER=postgres требует DATABASE_URL');
+    }
+    const { Pool } = await import('pg');
+    const pool = new Pool({
+      connectionString: url,
+      max: Number(process.env.DATABASE_POOL ?? 5),
+      ssl: process.env.DATABASE_SSL === 'require' ? { rejectUnauthorized: false } : undefined,
+    });
+    return createPostgresBackend(pool as unknown as Connectable);
+  }
+  throw new Error(`Неизвестный STORE_DRIVER=${driver}: ожидается json или postgres`);
+}

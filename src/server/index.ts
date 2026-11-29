@@ -71,6 +71,8 @@ import {
   createUser,
   dropSession,
   feedSnapshot,
+  flushNow,
+  pendingChanges,
   pushFeed,
   rotateSeed,
   secretOf,
@@ -206,7 +208,13 @@ app.setErrorHandler((error: Error & { statusCode?: number }, _req, reply) => {
   reply.status(status).send({ error: status >= 500 ? 'Внутренняя ошибка' : error.message, code: 'error' });
 });
 
-app.get('/api/health', async () => ({ ok: true, uptime: Math.round(process.uptime()), cases: caseCount() }));
+app.get('/api/health', async () => ({
+  ok: true,
+  uptime: Math.round(process.uptime()),
+  cases: caseCount(),
+  store: process.env.STORE_DRIVER ?? 'json',
+  pendingWrites: pendingChanges(),
+}));
 
 /* ─────────────────────────── сессии ─────────────────────────── */
 
@@ -2979,6 +2987,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     app.log.info(`получен ${signal}, закрываемся`);
     try {
       await app.close();
+      await flushNow();
     } finally {
       process.exit(0);
     }

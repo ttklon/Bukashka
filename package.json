@@ -16,7 +16,8 @@
     "backup": "bash deploy/backup.sh",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "loadtest": "node --experimental-strip-types tools/load-test.ts",
-    "sync-prices": "node --experimental-strip-types tools/sync-prices.ts"
+    "sync-prices": "node --experimental-strip-types tools/sync-prices.ts",
+    "db:migrate": "node --experimental-strip-types tools/db-migrate.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
@@ -25,15 +26,18 @@
     "@fontsource-variable/unbounded": "^5.3.0",
     "fastify": "^5.12.8",
     "lucide-react": "^0.468.0",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.7.0",
     "lightningcss": "^1.33.0",
+    "pg-mem": "^3.0.14",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vite": "^7.3.8"

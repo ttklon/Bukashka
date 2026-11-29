@@ -62,7 +62,9 @@
 
 - [x] Docker Compose + systemd, Caddy, healthcheck, бэкапы, graceful shutdown, атомарная запись состояния.
 - [x] Переменные окружения описаны в `deploy/.env.example` и `docs/DEPLOY.md`.
-- [ ] (код) Postgres вместо JSON-файла, Redis для сессий и лимитов, миграции.
+- [x] Postgres вместо JSON-файла: `STORE_DRIVER=postgres`, jsonb-документы, миграции (`npm run db:migrate`),
+      пофайловые upsert'ы одной транзакцией, `flushNow` на выключении, `pendingWrites` в `/api/health`.
+- [ ] (код) Нормализация леджера (`wallets`/`ledger_entries`, SERIALIZABLE) и Redis для сессий, лимитов и pub/sub.
 - [x] Синк цен Steam Market: `npm run sync-prices`, пауза, backoff, частичное сохранение и resume.
 - [x] Тесты (`node:test`): ролл, каталог, леджер, продажа, разбор цен; CI на GitHub Actions (`npm run verify`).
 - [x] Метрики `/metrics` (Prometheus), счётчики по играм, платежам, баттлам и очередям; токен `METRICS_TOKEN`.

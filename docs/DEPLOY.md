@@ -368,10 +368,71 @@ curl -s https://<домен>/api/stats | head -c 300
 
 ---
 
+## Хранилище: Postgres
+
+По умолчанию сайт пишет в JSON-файл (`STORE_DRIVER=json`, `STATE_PATH`). Этого достаточно для одного процесса,
+но Postgres включается одной переменной и уже покрыт миграциями.
+
+### Вариант A. Контейнер в общем compose
+
+```bash
+cd /opt/bubs-drop
+nano deploy/.env
+# STORE_DRIVER=postgres
+# DATABASE_URL=postgres://bubs:<пароль>@postgres:5432/bubs
+# POSTGRES_PASSWORD=<тот же пароль>
+
+docker compose -f deploy/docker-compose.yml --profile db up -d postgres
+docker compose -f deploy/docker-compose.yml run --rm app npm run db:migrate
+docker compose -f deploy/docker-compose.yml up -d app
+docker compose -f deploy/docker-compose.yml exec -T app wget -qO- http://127.0.0.1:3000/api/health
+```
+
+Ожидаемый ответ: `{"ok":true,...,"store":"postgres","pendingWrites":0}`. Профиль `db` не запускается сам —
+без него compose работает как раньше, на файле.
+
+### Вариант B. Внешний managed-Postgres
+
+```bash
+export DATABASE_URL='postgres://user:pass@host:6432/bubs?sslmode=require'
+DATABASE_SSL=require npm run db:migrate      # идемпотентно, можно в CI/деплой-скрипте
+```
+
+`DATABASE_SSL=require` включает TLS без проверки цепочки (managed-инстансы часто с самоподписанным корнем);
+`DATABASE_POOL=5` — размер пула на процесс. Мигратор берёт advisory lock `727272`, поэтому безопасно гонять
+его из нескольких деплоев одновременно; применённые файлы фиксируются в `schema_migrations`.
+Проверить без изменений: `npm run db:migrate -- --dry`.
+
+### Переезд с JSON на Postgres
+
+1. Остановите приложение (на SIGTERM оно дописывает очередь и закрывает пул).
+2. Накатите схему: `npm run db:migrate`.
+3. Перенесите данные одноразовым импортом из `var/state.json` (структура документов совпадает с таблицами;
+   импорт пишет по строке на пользователя/инвойс/…).
+4. Включите `STORE_DRIVER=postgres`, поднимите приложение, проверьте `/api/health` и выборочно — профиль,
+   леджер, заявки на вывод.
+5. Файл `var/state.json` оставьте как снимок на неделю: это дешёвая страховка.
+
+### Бэкап Postgres
+
+```bash
+# каждый день в 3:30, хранение 14 дней
+30 3 * * * docker compose -f /opt/bubs-drop/deploy/docker-compose.yml --profile db exec -T postgres \
+  pg_dump -U bubs -Fc bubs > /var/backups/bubs-$(date +\%F).dump
+# проверка восстановления на отдельной базе
+createdb bubs_restore && pg_restore -d bubs_restore /var/backups/bubs-2026-11-30.dump
+```
+
+WAL-архив и PITR — на managed-инстансе или через `archive_command`; целиться в RPO ≤ 5 минут имеет смысл
+после включения реальных платежей.
+
+---
+
 ## Ограничения текущей сборки
 
-- Хранилище — JSON-файл с атомарной записью. Для одного процесса это надёжно, для нескольких реплик — нет.
-  Следующий шаг: Postgres + Redis (схема и план в `docs/ARCHITECTURE.md`).
+- Хранилище: JSON-файл (по умолчанию) или Postgres с jsonb-документами (`STORE_DRIVER=postgres`). Запись идёт
+  только по изменённым строкам одной транзакцией, но модель пока не нормализована: несколько реплик API
+  одновременно писать одно состояние не должны. Нормализация леджера — этап 2 в `docs/ARCHITECTURE.md`.
 - Трейд-бота нет: и вывод, и приём скинов подтверждаются вручную в админке. Очередь депозитов и поле
   «ссылка на обмен» для вывода уже есть, статусы размечены под автоматизацию.
 - Steam-вход работает; трейд-лок проверяется глазами администратора при подтверждении обмена.

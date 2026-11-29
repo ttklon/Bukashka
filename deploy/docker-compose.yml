@@ -19,6 +19,10 @@ services:
       ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
       METRICS_TOKEN: ${METRICS_TOKEN:-}
       STEAM_API_KEY: ${STEAM_API_KEY:-}
+      STORE_DRIVER: ${STORE_DRIVER:-json}
+      DATABASE_URL: ${DATABASE_URL:-}
+      DATABASE_POOL: ${DATABASE_POOL:-5}
+      DATABASE_SSL: ${DATABASE_SSL:-}
     volumes:
       - state:/app/var
     expose:
@@ -29,6 +33,31 @@ services:
       timeout: 3s
       retries: 3
       start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Postgres включается профилем db: `docker compose --profile db up -d`.
+  # Для json-хранилища профиль не нужен, контейнер не запускается.
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["db"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bubs}
+      POSTGRES_USER: ${POSTGRES_USER:-bubs}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bubs} -d ${POSTGRES_DB:-bubs}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    expose:
+      - "5432"
     logging:
       driver: json-file
       options:
@@ -106,6 +135,7 @@ services:
 
 volumes:
   state:
+  pgdata:
   caddy_data:
   caddy_config:
   prometheus_data:

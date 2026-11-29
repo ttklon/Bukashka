@@ -97,8 +97,12 @@ npm run loadtest -- --url http://localhost:3000 --seconds 10 --concurrency 20
 Переменные окружения: `PORT`,`HOST`,`STATE_PATH`,`LOG_LEVEL`,`PUBLIC_URL`,`STEAM_REALM`,`STEAM_API_KEY`,
 `YOOKASSA_SHOP_ID`,`YOOKASSA_SECRET_KEY`,`ADMIN_TOKEN`,`ADMIN_NAME`,`UPGRADE_EDGE`,`WITHDRAW_MIN`,
 `WITHDRAW_MAX_ACTIVE`,`WITHDRAW_HOLD_HOURS`,`WITHDRAW_MIN_DEPOSIT`,`INGEST_PORT`,`ADMIN_TOTP_SECRET`,
-`DEPOSIT_BONUS_PERCENT`,`DEPOSIT_BONUS_MAX`. `DEV_LOGIN=on` включает
-тестовый вход только при `NODE_ENV!=production`.
+`DEPOSIT_BONUS_PERCENT`,`DEPOSIT_BONUS_MAX`,`STORE_DRIVER`,`DATABASE_URL`,`DATABASE_POOL`,`DATABASE_SSL`.
+`DEV_LOGIN=on` включает тестовый вход только при `NODE_ENV!=production`.
+
+Хранилище: по умолчанию JSON-файл (`STATE_PATH`). Postgres включается `STORE_DRIVER=postgres` +
+`DATABASE_URL`, схема накатывается `npm run db:migrate` (идемпотентно, `--dry` для проверки). Подробности —
+[`docs/DEPLOY.md`](docs/DEPLOY.md#хранилище-postgres).
 
 Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/contract` · `/bonus` · `/inventory` · `/deposit` · `/fair` · `/how` · `/legal` · `/admin`.
 
@@ -118,7 +122,7 @@ API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/ap
 
 ```
 src/shared/      типы контракта, каталог, экономика, provably-fair RNG
-src/server/      Fastify API, статика, SSE, сессии, JSON-хранилище
+src/server/      Fastify API, статика, SSE, сессии, хранилище (JSON или Postgres)
 src/web/         React-приложение: шапка, страницы, рулетка, дизайн-система
 data/            каталог skins/cases (снимок ByMykel/CSGO-API)
 tools/video-ingest/  отдельный сервер приёмки видео + сториборд + расшифровка

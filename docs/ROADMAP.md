@@ -97,7 +97,7 @@
 
 | Задачи | Часы |
 | --- | --- |
-| Postgres + миграции: users, wallets, ledger, inventory, opens, payments | 10 |
+| Postgres + миграции: users, wallets, ledger, inventory, opens, payments — **сделано в объёме jsonb-этапа 1** (`migrations/`, `npm run db:migrate`) | 10 |
 | Двойная запись, SERIALIZABLE-транзакции, ежедневная сверка, алерты на расхождение | 10 |
 | Платёжный адаптер: интерфейс `PaymentProvider`, sandbox-режим, вебхук с подписью, идемпотентность | 12 |
 | Вывод: заявки, резерв, статусы, ручное подтверждение, лимиты | 8 |
