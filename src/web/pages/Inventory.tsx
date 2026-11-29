@@ -119,6 +119,38 @@ export function Inventory() {
     void loadWithdrawals();
   }, [loadWithdrawals]);
 
+  const excludedUntil = user?.limits.selfExclusionUntil ? new Date(user.limits.selfExclusionUntil) : null;
+  const excluded = Boolean(excludedUntil && excludedUntil.getTime() > Date.now());
+  const [pauseAsk, setPauseAsk] = useState(false);
+  const [limitsBusy, setLimitsBusy] = useState(false);
+
+  const saveLimit = async (dailySpend: number) => {
+    setLimitsBusy(true);
+    try {
+      await api.post('/api/me/limits', { dailySpend });
+      toast(dailySpend > 0 ? `Лимит ${money(dailySpend)} капель в сутки` : 'Лимит снят', 'ok');
+      void refresh();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не сохранилось', 'error');
+    } finally {
+      setLimitsBusy(false);
+    }
+  };
+
+  const startPause = async (hours: number) => {
+    setLimitsBusy(true);
+    try {
+      await api.post('/api/me/self-exclusion', { hours });
+      toast('Пауза включена. Игра и пополнения выключены до конца срока.', 'ok');
+      setPauseAsk(false);
+      void refresh();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не получилось', 'error');
+    } finally {
+      setLimitsBusy(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="container page">
@@ -451,6 +483,78 @@ export function Inventory() {
         )}
         <p className="historyHint" style={{ marginBlockStart: '0.4rem' }}>
           Леджер неизменяем: каждая строка — одна операция с балансом и остатком после неё.
+        </p>
+      </section>
+
+      <section className="section rgPanel">
+        <div className="historyHead">
+          <h2 className="sectionTitle">Ответственная игра</h2>
+          <span className="rgStatus">{excluded ? 'пауза активна' : 'лимиты работают'}</span>
+        </div>
+
+        {excluded && excludedUntil ? (
+          <p className="rgCallout">
+            Пауза до {excludedUntil.toLocaleDateString('ru-RU')}. Открытия кейсов, апгрейды, раскладки и пополнения
+            заблокированы — снять паузу досрочно нельзя.
+          </p>
+        ) : (
+          <p className="rgCallout">
+            Лимит считается по покупкам кейсов за сутки (UTC). Когда он выбран, кнопка открытия вернёт отказ — это
+            нормально, а не баг.
+          </p>
+        )}
+
+        <div className="rgRow">
+          <span className="rgLabel">Дневной лимит</span>
+          <div className="rgChoices">
+            {[0, 1000, 5000, 10_000].map((value) => (
+              <button
+                key={value}
+                className={`chip${user.limits.dailySpend === value ? ' isOn' : ''}`}
+                disabled={limitsBusy || excluded}
+                onClick={() => void saveLimit(value)}
+              >
+                {value === 0 ? 'без лимита' : money(value)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="rgRow">
+          <span className="rgLabel">Пауза</span>
+          <div className="rgChoices">
+            {pauseAsk ? (
+              <>
+                <button className="chip isOn" disabled={limitsBusy} onClick={() => void startPause(24)}>
+                  24 часа
+                </button>
+                <button className="chip" disabled={limitsBusy} onClick={() => void startPause(168)}>
+                  7 дней
+                </button>
+                <button className="chip" disabled={limitsBusy} onClick={() => void startPause(720)}>
+                  30 дней
+                </button>
+                <button className="chip" disabled={limitsBusy} onClick={() => void startPause(4320)}>
+                  6 месяцев
+                </button>
+                <button className="chip" onClick={() => setPauseAsk(false)}>
+                  отмена
+                </button>
+              </>
+            ) : (
+              <button className="chip" disabled={limitsBusy || excluded} onClick={() => setPauseAsk(true)}>
+                {excluded ? 'уже на паузе' : 'взять паузу'}
+              </button>
+            )}
+          </div>
+        </div>
+        {pauseAsk && (
+          <p className="rgWarn">
+            Пауза необратима: до конца срока вы не сможете играть и пополнять баланс. Выберите срок осознанно.
+          </p>
+        )}
+        <p className="historyHint" style={{ marginBlockStart: '0.4rem' }}>
+          Нужна помощь? Напишите на help@bubsdrop.example — отвечаем в течение дня.
         </p>
       </section>
 

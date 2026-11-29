@@ -43,6 +43,10 @@ function normalizeUser(raw: User): User {
     withdrawals: raw.withdrawals ?? [],
     depositedTotal: raw.depositedTotal ?? 0,
     ledger: raw.ledger ?? [],
+    limits: {
+      dailySpend: raw.limits?.dailySpend ?? 0,
+      selfExclusionUntil: raw.limits?.selfExclusionUntil ?? null,
+    },
   };
 }
 
@@ -119,6 +123,7 @@ export function createUser(input: { name?: string; steamId?: string; balance?: n
     withdrawals: [],
     depositedTotal: 0,
     ledger: [],
+    limits: { dailySpend: 0, selfExclusionUntil: null },
   };
   users.set(id, user);
   secrets.set(id, serverSeed);

@@ -144,6 +144,9 @@ app.post('/api/auth/demo', async (req, reply) => {
   if (process.env.AUTH_DEMO === 'off') {
     return reply.status(403).send({ error: 'Демо-вход отключён', code: 'demo_off' });
   }
+  if (limited(`ip:${req.ip}`, 20, 600_000)) {
+    return reply.status(429).send({ error: 'Слишком много демо-профилей с одного адреса', code: 'rate_limited' });
+  }
   const body = (req.body ?? {}) as { name?: string };
   const user = createUser({ name: typeof body.name === 'string' ? body.name : undefined });
   const token = createSession(user.id);
@@ -345,6 +348,9 @@ app.post('/api/me/name', async (req, reply) => {
 app.post('/api/wallet/demo-topup', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  if (selfExcluded(user)) {
+    return reply.status(403).send({ error: 'Пополнения выключены на время паузы', code: 'self_excluded' });
+  }
   if (process.env.DEMO_TOPUP === 'off') {
     return reply.status(403).send({ error: 'Демо-пополнение отключено', code: 'demo_off' });
   }
@@ -362,6 +368,87 @@ app.post('/api/wallet/demo-topup', async (req, reply) => {
   });
   updateUser(user);
   return { balance: user.balance, depositedTotal: user.depositedTotal };
+});
+
+
+/* ─────────────────────────── ответственная игра ─────────────────────────── */
+
+function selfExcluded(user: User): boolean {
+  return Boolean(user.limits.selfExclusionUntil && new Date(user.limits.selfExclusionUntil).getTime() > Date.now());
+}
+
+function spentToday(user: User): number {
+  const start = new Date();
+  start.setUTCHours(0, 0, 0, 0);
+  return user.ledger
+    .filter((entry) => entry.kind === 'purchase' && new Date(entry.at).getTime() >= start.getTime())
+    .reduce((sum, entry) => sum - entry.amount, 0);
+}
+
+function guardPlay(
+  user: User,
+  reply: { status: (code: number) => { send: (body: unknown) => unknown } },
+  price = 0,
+): boolean {
+  if (selfExcluded(user)) {
+    reply.status(403).send({
+      error: `Пауза до ${new Date(user.limits.selfExclusionUntil as string).toLocaleDateString('ru-RU')}. Игра и пополнения выключены.`,
+      code: 'self_excluded',
+    });
+    return false;
+  }
+  if (user.limits.dailySpend > 0 && price > 0) {
+    const spent = spentToday(user);
+    if (spent + price > user.limits.dailySpend) {
+      reply.status(403).send({
+        error: `Дневной лимит: потрачено ${spent} из ${user.limits.dailySpend}. Лимит меняется в профиле.`,
+        code: 'daily_limit',
+      });
+      return false;
+    }
+  }
+  return true;
+}
+
+app.get('/api/me/limits', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  return { limits: user.limits, spentToday: spentToday(user), excluded: selfExcluded(user) };
+});
+
+app.post('/api/me/limits', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { dailySpend } = (req.body ?? {}) as { dailySpend?: number };
+  const value = Math.max(0, Math.min(1_000_000, Math.round(Number(dailySpend) || 0)));
+  user.limits.dailySpend = value;
+  updateUser(user);
+  return { limits: user.limits };
+});
+
+app.post('/api/me/self-exclusion', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { hours } = (req.body ?? {}) as { hours?: number };
+  const allowed = [24, 168, 720, 4320];
+  const span = Number(hours);
+  if (!allowed.includes(span)) {
+    return reply.status(400).send({ error: 'Доступны паузы 24 ч, 7 дней, 30 дней и 6 месяцев', code: 'bad_duration' });
+  }
+  if (selfExcluded(user)) {
+    return reply.status(409).send({ error: 'Пауза уже идёт — продлить её нельзя, только дождаться', code: 'already_excluded' });
+  }
+  user.limits.selfExclusionUntil = new Date(Date.now() + span * 3_600_000).toISOString();
+  updateUser(user);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: user.name,
+    action: 'self_exclusion',
+    target: `${user.name} (${user.id.slice(0, 8)})`,
+    detail: `${span} ч`,
+  });
+  return { limits: user.limits };
 });
 
 /* ─────────────────────────── счета на оплату ─────────────────────────── */
@@ -397,6 +484,9 @@ function settleInvoice(invoiceId: string) {
 app.post('/api/wallet/invoices', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  if (selfExcluded(user)) {
+    return reply.status(403).send({ error: 'Пополнения выключены на время паузы', code: 'self_excluded' });
+  }
   const { amount } = (req.body ?? {}) as { amount?: number };
   const value = Math.min(50_000, Math.max(100, Math.round(Number(amount) || 1000)));
   const invoice = createInvoice(user.id, value, PAYMENT_PROVIDER);
@@ -520,6 +610,8 @@ app.post('/api/cases/:id/open', async (req, reply) => {
     if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
   }
 
+  if (!guardPlay(user, reply, record.price)) return;
+
   if (user.balance < record.price) {
     return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
   }
@@ -593,6 +685,7 @@ app.post('/api/contract', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
   const { stakeUids } = (req.body ?? {}) as { stakeUids?: string[] };
+  if (!guardPlay(user, reply)) return;
   if (!Array.isArray(stakeUids) || stakeUids.length < CONTRACT_MIN_ITEMS || stakeUids.length > CONTRACT_MAX_ITEMS) {
     return reply.status(400).send({
       error: `В раскладке от ${CONTRACT_MIN_ITEMS} до ${CONTRACT_MAX_ITEMS} предметов`,
@@ -822,6 +915,8 @@ app.post('/api/upgrade', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
   const { stakeUids, targetId } = (req.body ?? {}) as { stakeUids?: string[]; targetId?: string };
+
+  if (!guardPlay(user, reply)) return;
 
   const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
   const idempotencyId = idempotencyKey ? `${user.id}:${idempotencyKey}` : '';

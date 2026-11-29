@@ -135,6 +135,7 @@ export interface User {
   withdrawals: WithdrawalRequest[];
   depositedTotal: number;
   ledger: LedgerEntry[];
+  limits: { dailySpend: number; selfExclusionUntil: string | null };
 }
 
 export interface AuditEntry {

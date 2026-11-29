@@ -25,6 +25,8 @@ live-лента дропов и проверяемая честность. Эт�
   В демо на preview токен — `bubs-admin-demo`, на VPS задайте свой.
 - **Пополнение** (`/deposit`): счёт на оплату, касса-заглушка, вебхук с HMAC-подписью, идемпотентное начисление,
   леджер операций; методы (СБП, карта, крипта) как честный план до подключения провайдера.
+- **Ответственная игра**: дневной лимит трат, пауза 24 ч / 7 / 30 дней / 6 месяцев (без досрочного снятия),
+  блокировка игры и пополнений на время паузы; всё в профиле.
 - **Леджер**: каждая операция с балансом пишется строкой с остатком — видно в профиле и в истории.
 - **Правила** (`/legal`): статус демо, капли и курс, вывод скинами, 18+, трейд-лок, отношение к Valve, данные и
   самоисключение — без «юридического тумана».
@@ -67,6 +69,7 @@ API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/ap
 `/api/bonus`, `/api/bonus/daily`, `/api/bonus/promo`, `/api/me`, `/api/me/trade-url`, `/api/fair`,
 `/api/withdrawals`, `/api/withdrawals/:id/cancel`, `/api/inventory/:uid/withdraw`, `/api/contract`,
 `/api/wallet/invoices`, `/api/wallet/invoices/:id/pay`, `/api/wallet/webhook`,
+`/api/me/limits`, `/api/me/self-exclusion`,
 `/api/admin/overview`, `/api/admin/users`, `/api/admin/users/:id/{adjust,block}`, `/api/admin/audit`,
 `/api/inventory/:uid/sell`, `/api/feed`, `/api/feed/stream` (SSE), `/api/stats`.
 

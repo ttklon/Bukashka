@@ -5576,3 +5576,65 @@ button.adminRow.active {
     display: none;
   }
 }
+
+/* ─────────────────────────── ответственная игра ─────────────────────────── */
+
+.rgPanel {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.85rem 0.95rem;
+  background: #121419;
+}
+
+.rgStatus {
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.rgStatus::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 0.35rem;
+  border-radius: 50%;
+  background: var(--mint);
+  vertical-align: 1px;
+}
+
+.rgCallout {
+  margin-block: 0.35rem 0.6rem;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.rgRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block: 0.3rem;
+}
+
+.rgLabel {
+  min-width: 108px;
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.rgChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.rgWarn {
+  margin-block-start: 0.3rem;
+  font-size: 0.72rem;
+  color: var(--danger);
+}
