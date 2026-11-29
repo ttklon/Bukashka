@@ -71,7 +71,7 @@ export interface InventoryItem {
 
 export type WithdrawalStatus = 'pending' | 'sent' | 'done' | 'cancelled' | 'failed';
 
-export type LedgerKind = 'deposit' | 'purchase' | 'sale' | 'bonus' | 'adjust' | 'upgrade';
+export type LedgerKind = 'deposit' | 'purchase' | 'sale' | 'bonus' | 'adjust' | 'upgrade' | 'referral';
 
 export interface LedgerEntry {
   id: string;
@@ -140,6 +140,41 @@ export interface User {
   depositedTotal: number;
   ledger: LedgerEntry[];
   limits: { dailySpend: number; selfExclusionUntil: string | null };
+  notifications: NotificationItem[];
+  refCode: string;
+  referredBy: string | null;
+  referralEarned: number;
+  referralCredited: boolean;
+  depositBonusUsed: boolean;
+  regIp: string | null;
+}
+
+export interface NotificationItem {
+  id: string;
+  at: string;
+  kind: 'deposit' | 'withdraw' | 'ticket' | 'referral' | 'bonus';
+  title: string;
+  body?: string;
+  read: boolean;
+}
+
+export type TicketStatus = 'open' | 'answered' | 'closed';
+
+export interface TicketMessage {
+  id: string;
+  at: string;
+  author: 'user' | 'support';
+  text: string;
+}
+
+export interface Ticket {
+  id: string;
+  userId: string;
+  subject: string;
+  status: TicketStatus;
+  createdAt: string;
+  updatedAt: string;
+  messages: TicketMessage[];
 }
 
 export interface AuditEntry {

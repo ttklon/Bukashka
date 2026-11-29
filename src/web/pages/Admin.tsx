@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Ban, CheckCircle2, KeyRound, LogOut, Search, ShieldAlert, Wallet } from 'lucide-react';
-import type { AuditEntry, SkinDeposit, WithdrawalRequest } from '../../shared/types.ts';
+import type { AuditEntry, SkinDeposit, Ticket, WithdrawalRequest } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
 
 const TOKEN_KEY = 'bubs:admin-token';
+const CODE_KEY = 'bubs:admin-code';
+
+/** Код 2FA читается заголовком при каждом запросе; пустая строка — сервер просит код. */
+let adminCodeValue = sessionStorage.getItem(CODE_KEY) ?? '';
+function adminHeaders(token: string): Record<string, string> {
+  return { 'x-admin-token': token, ...(adminCodeValue ? { 'x-admin-code': adminCodeValue } : {}) };
+}
+
+type AdminTicket = Ticket & { userName: string; userBlocked: boolean };
 
 interface AdminUser {
   id: string;
@@ -66,6 +75,11 @@ export function Admin() {
   const [wdBusy, setWdBusy] = useState<string | null>(null);
   const [deposits, setDeposits] = useState<AdminDeposit[]>([]);
   const [depBusy, setDepBusy] = useState<string | null>(null);
+  const [tickets, setTickets] = useState<AdminTicket[]>([]);
+  const [activeTicket, setActiveTicket] = useState<string | null>(null);
+  const [ticketReply, setTicketReply] = useState('');
+  const [ticketBusy, setTicketBusy] = useState<string | null>(null);
+  const [code, setCode] = useState(adminCodeValue);
 
   const fail = useCallback(
     (error: unknown) => {
@@ -84,18 +98,18 @@ export function Admin() {
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list, queue, skinQueue] = await Promise.all([
-          api.get<Overview>('/api/admin/overview', { 'x-admin-token': key }),
-          api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, {
-            'x-admin-token': key,
-          }),
-          api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', { 'x-admin-token': key }),
-          api.get<{ deposits: AdminDeposit[] }>('/api/admin/deposits', { 'x-admin-token': key }),
+        const [head, list, queue, skinQueue, ticketQueue] = await Promise.all([
+          api.get<Overview>('/api/admin/overview', adminHeaders(key)),
+          api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, adminHeaders(key)),
+          api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', adminHeaders(key)),
+          api.get<{ deposits: AdminDeposit[] }>('/api/admin/deposits', adminHeaders(key)),
+          api.get<{ tickets: AdminTicket[] }>('/api/admin/tickets', adminHeaders(key)),
         ]);
         setOverview(head);
         setUsers(list.users);
         setWithdrawals(queue.requests);
         setDeposits(skinQueue.deposits);
+        setTickets(ticketQueue.tickets);
         setSelected((current) => {
           if (!current) return current;
           const fresh = list.users.find((user) => user.id === current.id);
@@ -113,10 +127,25 @@ export function Admin() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
-  const open = () => {
+  const open = async () => {
     const key = input.trim();
     if (!key) return;
+    adminCodeValue = code.trim();
     sessionStorage.setItem(TOKEN_KEY, key);
+    if (adminCodeValue) sessionStorage.setItem(CODE_KEY, adminCodeValue);
+    else sessionStorage.removeItem(CODE_KEY);
+    try {
+      await api.post('/api/admin/session', { token: key, code: adminCodeValue });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'admin_totp') {
+        toast('Код 2FA неверный или устарел — введите свежий', 'error');
+        return;
+      }
+      if (error instanceof ApiError && error.status === 401) {
+        toast('Токен не подошёл', 'error');
+        return;
+      }
+    }
     setToken(key);
     setInput('');
   };
@@ -131,7 +160,7 @@ export function Admin() {
     setBusy(true);
     try {
       const data = await api.post<{ user: AdminUser }>(`/api/admin/users/${selected.id}/adjust`, { delta: amount, note }, {
-        'x-admin-token': token,
+        ...adminHeaders(token),
       });
       setSelected(data.user);
       setDelta('500');
@@ -152,7 +181,7 @@ export function Admin() {
       await api.post(
         `/api/admin/withdrawals/${id}/status`,
         { status, note: adminNote || undefined, offerUrl: offerUrl || undefined },
-        { 'x-admin-token': token },
+        adminHeaders(token),
       );
       toast(status === 'done' ? 'Вывод закрыт как выданный' : status === 'sent' ? 'Оффер помечен отправленным' : 'Заявка отклонена', 'ok');
       setAdminNote('');
@@ -172,7 +201,7 @@ export function Admin() {
       const data = await api.post<{ credited?: number; deposit: AdminDeposit }>(
         `/api/admin/deposits/${id}/${action}`,
         action === 'reject' ? { note: adminNote || 'обмен не получен' } : {},
-        { 'x-admin-token': token },
+        adminHeaders(token),
       );
       toast(
         action === 'accept'
@@ -189,6 +218,21 @@ export function Admin() {
     }
   };
 
+  const replyAdminTicket = async (id: string, close = false) => {
+    if (!token) return;
+    setTicketBusy(id);
+    try {
+      await api.post(`/api/admin/tickets/${id}/reply`, { text: ticketReply, close }, adminHeaders(token));
+      toast(close ? 'Обращение закрыто' : 'Ответ отправлен', 'ok');
+      setTicketReply('');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setTicketBusy(null);
+    }
+  };
+
   const toggleBlock = async () => {
     if (!selected || !token) return;
     setBusy(true);
@@ -196,7 +240,7 @@ export function Admin() {
       const data = await api.post<{ user: AdminUser }>(`/api/admin/users/${selected.id}/block`, {
         blocked: !selected.blocked,
         note,
-      }, { 'x-admin-token': token });
+      }, adminHeaders(token));
       setSelected(data.user);
       setNote('');
       toast(data.user.blocked ? 'Пользователь заблокирован' : 'Блокировка снята', 'ok');
@@ -222,7 +266,7 @@ export function Admin() {
             className="adminGateForm"
             onSubmit={(event) => {
               event.preventDefault();
-              open();
+              void open();
             }}
           >
             <label className="field">
@@ -234,6 +278,16 @@ export function Admin() {
                 placeholder="из ADMIN_TOKEN"
                 autoComplete="off"
                 autoFocus
+              />
+            </label>
+            <label className="field">
+              <span>Код 2FA (если включён ADMIN_TOTP_SECRET)</span>
+              <input
+                inputMode="numeric"
+                value={code}
+                onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="123456"
+                autoComplete="one-time-code"
               />
             </label>
             <button className="btn btnPrimary" type="submit" disabled={!input.trim()}>
@@ -514,6 +568,78 @@ export function Admin() {
                       </span>
                     </li>
                   ))}
+                </ul>
+              )}
+            </div>
+          </section>
+
+          <section className="section">
+            <div className="panel">
+              <div className="historyHead">
+                <h2>Обращения в поддержку</h2>
+                <span className="historyHint">
+                  открытых: {tickets.filter((ticket) => ticket.status !== 'closed').length}
+                </span>
+              </div>
+              {tickets.length === 0 ? (
+                <p className="adminEmpty">Обращений нет.</p>
+              ) : (
+                <ul className="ticketList adminTicketList">
+                  {tickets.map((ticket) => {
+                    const open = activeTicket === ticket.id;
+                    return (
+                      <li className={`ticketRow status-${ticket.status}`} key={ticket.id}>
+                        <button className="ticketHead" onClick={() => setActiveTicket(open ? null : ticket.id)} aria-expanded={open}>
+                          <span className="ticketSubject">{ticket.subject}</span>
+                          <span className="ticketUser">
+                            {ticket.userName}
+                            {ticket.userBlocked ? ' · заблокирован' : ''}
+                          </span>
+                          <span className={`ticketStatus status-${ticket.status}`}>
+                            {ticket.status === 'open' ? 'ждёт ответа' : ticket.status === 'answered' ? 'отвечено' : 'закрыто'}
+                          </span>
+                          <span className="ticketTime">{when(ticket.updatedAt)}</span>
+                        </button>
+                        {open && (
+                          <div className="ticketThread">
+                            {ticket.messages.map((message) => (
+                              <div className={`ticketMessage from-${message.author}`} key={message.id}>
+                                <span>{message.author === 'support' ? 'Поддержка' : ticket.userName}</span>
+                                <p>{message.text}</p>
+                                <em>{when(message.at)}</em>
+                              </div>
+                            ))}
+                            {ticket.status !== 'closed' && (
+                              <div className="ticketReply">
+                                <textarea
+                                  rows={3}
+                                  value={ticketReply}
+                                  onChange={(event) => setTicketReply(event.target.value)}
+                                  placeholder="Ответ пользователю"
+                                />
+                                <div className="inlineActions">
+                                  <button
+                                    className="btn btnSm btnGreen"
+                                    disabled={ticketBusy === ticket.id || ticketReply.trim().length < 2}
+                                    onClick={() => void replyAdminTicket(ticket.id)}
+                                  >
+                                    Ответить
+                                  </button>
+                                  <button
+                                    className="btn btnSm"
+                                    disabled={ticketBusy === ticket.id || ticketReply.trim().length < 2}
+                                    onClick={() => void replyAdminTicket(ticket.id, true)}
+                                  >
+                                    Ответить и закрыть
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, LogIn, PackageOpen, Plus, Send, Wallet, X } from 'lucide-react';
-import type { HistoryEntry, InventoryItem, WithdrawalRequest } from '../../shared/types.ts';
+import type { HistoryEntry, InventoryItem, Ticket, WithdrawalRequest } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money, RARITY_RU, RARITY_TINT, shortName, WEAR_RU, floatText } from '../lib/format.ts';
 import { Coins } from '../components/Coins.tsx';
@@ -125,6 +125,13 @@ export function Inventory() {
   const [limitsBusy, setLimitsBusy] = useState(false);
   const [eraseAsk, setEraseAsk] = useState(false);
   const [eraseConfirm, setEraseConfirm] = useState('');
+  const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [ticketForm, setTicketForm] = useState(false);
+  const [tSubject, setTSubject] = useState('');
+  const [tText, setTText] = useState('');
+  const [activeTicket, setActiveTicket] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState('');
+  const [ticketBusy, setTicketBusy] = useState(false);
 
   const saveLimit = async (dailySpend: number) => {
     setLimitsBusy(true);
@@ -136,6 +143,50 @@ export function Inventory() {
       toast(error instanceof ApiError ? error.message : 'Не сохранилось', 'error');
     } finally {
       setLimitsBusy(false);
+    }
+  };
+
+  const loadTickets = useCallback(async () => {
+    if (!user) return;
+    try {
+      const data = await api.get<{ tickets: Ticket[] }>('/api/support/tickets');
+      setTickets(data.tickets);
+    } catch {
+      /* гость */
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadTickets();
+  }, [loadTickets]);
+
+  const createTicket = async () => {
+    setTicketBusy(true);
+    try {
+      const data = await api.post<{ ticket: Ticket }>('/api/support/tickets', { subject: tSubject, text: tText });
+      toast('Обращение создано — ответим в этом же окне', 'ok');
+      setTicketForm(false);
+      setTSubject('');
+      setTText('');
+      setActiveTicket(data.ticket.id);
+      void loadTickets();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не удалось отправить', 'error');
+    } finally {
+      setTicketBusy(false);
+    }
+  };
+
+  const replyTicket = async (id: string) => {
+    setTicketBusy(true);
+    try {
+      await api.post(`/api/support/tickets/${id}/reply`, { text: replyText });
+      setReplyText('');
+      void loadTickets();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не удалось ответить', 'error');
+    } finally {
+      setTicketBusy(false);
     }
   };
 
@@ -602,6 +653,90 @@ export function Inventory() {
         <p className="historyHint" style={{ marginBlockStart: '0.4rem' }}>
           Нужна помощь? Напишите на help@bubsdrop.example — отвечаем в течение дня.
         </p>
+      </section>
+
+      <section className="section supportPanel">
+        <div className="historyHead">
+          <h2 className="sectionTitle">Поддержка</h2>
+          <div className="supportActions">
+            <span className="historyHint">
+              открытых: {tickets.filter((ticket) => ticket.status !== 'closed').length}
+            </span>
+            <button className="btn btnSm" onClick={() => setTicketForm((value) => !value)}>
+              {ticketForm ? 'Свернуть' : 'Новое обращение'}
+            </button>
+          </div>
+        </div>
+
+        {ticketForm && (
+          <div className="ticketForm">
+            <label className="field">
+              <span>Тема</span>
+              <input value={tSubject} maxLength={120} onChange={(event) => setTSubject(event.target.value)} placeholder="Например: не пришёл обмен" />
+            </label>
+            <label className="field">
+              <span>Что случилось</span>
+              <textarea
+                value={tText}
+                maxLength={2000}
+                rows={4}
+                onChange={(event) => setTText(event.target.value)}
+                placeholder="Опишите шаги, время и номер заявки"
+              />
+            </label>
+            <button className="btn btnGreen btnSm" disabled={ticketBusy || tSubject.trim().length < 3 || tText.trim().length < 10} onClick={() => void createTicket()}>
+              Отправить
+            </button>
+          </div>
+        )}
+
+        {tickets.length === 0 ? (
+          <p className="historyEmpty">Обращений нет. Пишите сюда — ответ появится в этом же окне и в уведомлениях.</p>
+        ) : (
+          <ul className="ticketList">
+            {tickets.map((ticket) => {
+              const open = activeTicket === ticket.id;
+              return (
+                <li className={`ticketRow status-${ticket.status}`} key={ticket.id}>
+                  <button className="ticketHead" onClick={() => setActiveTicket(open ? null : ticket.id)} aria-expanded={open}>
+                    <span className="ticketSubject">{ticket.subject}</span>
+                    <span className={`ticketStatus status-${ticket.status}`}>
+                      {ticket.status === 'open' ? 'ждёт ответа' : ticket.status === 'answered' ? 'ответ поддержки' : 'закрыто'}
+                    </span>
+                    <span className="ticketTime">{new Date(ticket.updatedAt).toLocaleDateString('ru-RU')}</span>
+                  </button>
+                  {open && (
+                    <div className="ticketThread">
+                      {ticket.messages.map((message) => (
+                        <div className={`ticketMessage from-${message.author}`} key={message.id}>
+                          <span>{message.author === 'support' ? 'Поддержка' : 'Вы'}</span>
+                          <p>{message.text}</p>
+                          <em>{new Date(message.at).toLocaleString('ru-RU')}</em>
+                        </div>
+                      ))}
+                      {ticket.status !== 'closed' ? (
+                        <div className="ticketReply">
+                          <textarea
+                            rows={3}
+                            value={replyText}
+                            maxLength={2000}
+                            onChange={(event) => setReplyText(event.target.value)}
+                            placeholder="Дополнить обращение"
+                          />
+                          <button className="btn btnSm" disabled={ticketBusy || replyText.trim().length < 2} onClick={() => void replyTicket(ticket.id)}>
+                            Ответить
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="historyHint">Обращение закрыто. Если проблема осталась — создайте новое.</p>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </section>
 
       <section className="section">

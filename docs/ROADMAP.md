@@ -36,6 +36,8 @@
 | SEO: мета и OG для кейсов, sitemap, robots, JSON-LD | `src/server` | готово |
 | Тесты и CI: node:test, GitHub Actions | `tests/`, `.github/workflows/ci.yml` | готово |
 | Данные: CSV-экспорт, удаление профиля, напоминание о сессии | `/inventory`, `src/server` | готово |
+| Уведомления, поддержка тикетами, рефералка, бонус к депозиту | `/inventory`, `/bonus`, `src/server` | готово |
+| 2FA админки (TOTP) и cookie-сессия | `/admin`, `/api/admin/session` | готово |
 
 Оценка того, что осталось до «можно включать реальные деньги»: **190–260 часов** (6–8 недель при 30–35 ч/нед).
 

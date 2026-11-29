@@ -10,7 +10,9 @@ import type {
   DepositItem,
   DropEvent,
   HistoryEntry,
+  NotificationItem,
   OpenResult,
+  Ticket,
   SteamAsset,
   UpgradeResult,
   User,
@@ -47,8 +49,15 @@ import {
   createDeposit,
   createInvoice,
   createSession,
+  createTicket,
   depositById,
   depositsFor,
+  allTickets,
+  notify,
+  saveTicket,
+  ticketById,
+  ticketsFor,
+  userByRefCode,
   invoiceById,
   invoiceFor,
   saveDeposit,
@@ -68,12 +77,16 @@ import {
 } from './store.ts';
 import { createProviderPayment, fetchProviderPayment, paymentsConfigured } from './payments.ts';
 import { fetchSteamInventory } from './steam.ts';
+import { totpSecretFrom, verifyTotp } from './totp.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const STEAM_OPENID_BASE = (process.env.STEAM_OPENID_BASE ?? 'https://steamcommunity.com').replace(/\/+$/, '');
+const DEPOSIT_BONUS_PERCENT = Math.max(0, Math.min(50, Number(process.env.DEPOSIT_BONUS_PERCENT ?? 10)));
+const DEPOSIT_BONUS_MAX = Math.max(0, Number(process.env.DEPOSIT_BONUS_MAX ?? 5000));
 const HOST = process.env.HOST ?? '0.0.0.0';
 const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
 const SESSION_COOKIE = 'bubs_sid';
+const REF_COOKIE = 'bubs_ref';
 const TRADE_URL_RE = /^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/;
 const UPGRADE_EDGE = Math.min(0.3, Math.max(0, Number(process.env.UPGRADE_EDGE ?? 0.05)));
 const UPGRADE_MIN_CHANCE = 0.01;
@@ -168,9 +181,12 @@ app.post('/api/auth/dev', async (req, reply) => {
     return reply.status(429).send({ error: 'Слишком много dev-профилей с одного адреса', code: 'rate_limited' });
   }
   const body = (req.body ?? {}) as { name?: string };
+  const referrer = userByRefCode(String(req.cookies[REF_COOKIE] ?? ''));
   const user = createUser({
     name: typeof body.name === 'string' ? body.name : undefined,
     balance: Number(process.env.DEV_LOGIN_BALANCE ?? 5000),
+    referredBy: referrer?.id ?? null,
+    regIp: req.ip,
   });
   const token = createSession(user.id);
   reply.setCookie(SESSION_COOKIE, token, {
@@ -249,7 +265,14 @@ app.get('/auth/steam/callback', async (req, reply) => {
   const steamId = match[1];
   let user = userBySteamId(steamId);
   if (!user) {
-    user = createUser({ steamId, name: `Steam ${steamId.slice(-4)}`, balance: 0 });
+    const referrer = userByRefCode(String(req.cookies[REF_COOKIE] ?? ''));
+    user = createUser({
+      steamId,
+      name: `Steam ${steamId.slice(-4)}`,
+      balance: 0,
+      referredBy: referrer?.id ?? null,
+      regIp: req.ip,
+    });
     addAudit({
       id: randomUUID(),
       at: new Date().toISOString(),
@@ -322,6 +345,7 @@ app.get('/api/stats', async () => ({
   prices: priceSource,
   currency: CURRENCY,
   upgrade: { edge: UPGRADE_EDGE, minChance: UPGRADE_MIN_CHANCE, maxChance: UPGRADE_MAX_CHANCE },
+  depositBonus: { percent: DEPOSIT_BONUS_PERCENT, max: DEPOSIT_BONUS_MAX },
   payments: { provider: 'yookassa', configured: paymentsConfigured(), currency: 'RUB', min: 100, max: 50_000 },
   steam: { login: Boolean(process.env.STEAM_REALM), deposits: true, apiKey: Boolean(process.env.STEAM_API_KEY) },
   devLogin: DEV_LOGIN,
@@ -373,6 +397,107 @@ app.get('/api/me/export.csv', async (req, reply) => {
     .header('content-type', 'text/csv; charset=utf-8')
     .header('content-disposition', 'attachment; filename="bubs-operations.csv"');
   return `\uFEFF${lines.join('\r\n')}`;
+});
+
+app.get('/api/notifications', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  return {
+    notifications: user.notifications ?? [],
+    unread: (user.notifications ?? []).filter((item) => !item.read).length,
+  };
+});
+
+app.post('/api/notifications/read', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = (req.body ?? {}) as { id?: string };
+  let changed = 0;
+  for (const item of user.notifications ?? []) {
+    if ((!id || item.id === id) && !item.read) {
+      item.read = true;
+      changed += 1;
+    }
+  }
+  updateUser(user);
+  return { ok: true, changed };
+});
+
+app.post('/api/referral/track', async (req, reply) => {
+  const { code } = (req.body ?? {}) as { code?: string };
+  if (!code) return reply.status(400).send({ error: 'Нужен код', code: 'bad_code' });
+  const referrer = userByRefCode(code);
+  if (!referrer) return reply.status(404).send({ error: 'Код не найден', code: 'unknown_code' });
+  reply.setCookie(REF_COOKIE, referrer.refCode, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: req.protocol === 'https',
+    maxAge: 60 * 60 * 24 * 30,
+  });
+  return { ok: true, referrer: referrer.name };
+});
+
+app.get('/api/me/referral', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const invited = allUsers().filter((entry) => entry.referredBy === user.id).length;
+  const credited = allUsers().filter((entry) => entry.referredBy === user.id && entry.referralCredited).length;
+  return {
+    code: user.refCode,
+    earned: user.referralEarned,
+    invited,
+    credited,
+    percent: 5,
+  };
+});
+
+app.get('/api/support/tickets', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  return { tickets: ticketsFor(user.id) };
+});
+
+app.post('/api/support/tickets', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { subject, text } = (req.body ?? {}) as { subject?: string; text?: string };
+  const cleanSubject = (subject ?? '').trim();
+  const cleanText = (text ?? '').trim();
+  if (cleanSubject.length < 3) return reply.status(400).send({ error: 'Тема минимум 3 символа', code: 'bad_subject' });
+  if (cleanText.length < 10) return reply.status(400).send({ error: 'Опишите проблему подробнее', code: 'bad_text' });
+  const open = ticketsFor(user.id).filter((ticket) => ticket.status !== 'closed');
+  if (open.length >= 3) {
+    return reply.status(409).send({ error: 'Уже три открытых обращения — дождитесь ответа', code: 'too_many_tickets' });
+  }
+  if (limited(`ticket:${user.id}`, 3, 3_600_000)) {
+    return reply.status(429).send({ error: 'Слишком много обращений. Попробуйте позже.', code: 'rate_limited' });
+  }
+  const ticket = createTicket({ userId: user.id, subject: cleanSubject, text: cleanText });
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: user.name,
+    action: 'ticket_created',
+    target: ticket.id.slice(0, 8),
+    detail: cleanSubject,
+  });
+  return { ticket };
+});
+
+app.post('/api/support/tickets/:id/reply', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const ticket = ticketById((req.params as { id: string }).id);
+  if (!ticket || ticket.userId !== user.id) return reply.status(404).send({ error: 'Обращение не найдено', code: 'not_found' });
+  if (ticket.status === 'closed') return reply.status(409).send({ error: 'Обращение закрыто', code: 'ticket_closed' });
+  const { text } = (req.body ?? {}) as { text?: string };
+  const clean = (text ?? '').trim();
+  if (clean.length < 2) return reply.status(400).send({ error: 'Пустое сообщение', code: 'bad_text' });
+  ticket.messages.push({ id: randomUUID(), at: new Date().toISOString(), author: 'user', text: clean.slice(0, 2000) });
+  ticket.status = 'open';
+  saveTicket(ticket);
+  return { ticket };
 });
 
 app.post('/api/me/erase', async (req, reply) => {
@@ -533,6 +658,50 @@ function settleInvoice(invoiceId: string) {
     at: invoice.paidAt,
     detail: `${invoice.provider} · счёт ${invoice.id.slice(0, 8)}`,
   });
+  if (!user.depositBonusUsed && DEPOSIT_BONUS_PERCENT > 0) {
+    const bonus = Math.min(DEPOSIT_BONUS_MAX, Math.round((invoice.amount * DEPOSIT_BONUS_PERCENT) / 100));
+    if (bonus > 0) {
+      applyBalance(user, bonus, 'bonus', 'бонус к первому пополнению', invoice.id);
+      addHistory(user, {
+        id: randomUUID(),
+        kind: 'bonus',
+        title: `Бонус к первому пополнению +${bonus}`,
+        value: bonus,
+        at: new Date().toISOString(),
+        detail: `${DEPOSIT_BONUS_PERCENT}% от ${invoice.amount} ₽`,
+      });
+      notify(user, { kind: 'bonus', title: `Бонус к пополнению +${bonus}`, body: `${DEPOSIT_BONUS_PERCENT}% от первого платежа` });
+    }
+    user.depositBonusUsed = true;
+  }
+  if (!user.referralCredited && user.referredBy && invoice.amount >= 500) {
+    const referrer = userById(user.referredBy);
+    user.referralCredited = true;
+    if (referrer && referrer.id !== user.id) {
+      const bonus = Math.round(invoice.amount * 0.05);
+      applyBalance(referrer, bonus, 'referral', `реферал ${user.refCode}`, invoice.id);
+      referrer.referralEarned += bonus;
+      addHistory(referrer, {
+        id: randomUUID(),
+        kind: 'bonus',
+        title: 'Реферальный бонус',
+        value: bonus,
+        at: new Date().toISOString(),
+        detail: `5% от первого пополнения ${user.refCode}`,
+      });
+      notify(referrer, {
+        kind: 'referral',
+        title: `Реферальный бонус +${bonus}`,
+        body: `${user.name} пополнил баланс на ${invoice.amount} ₽`,
+      });
+      updateUser(referrer);
+    }
+  }
+  notify(user, {
+    kind: 'deposit',
+    title: `Баланс пополнен на ${invoice.amount}`,
+    body: `Счёт ${invoice.id.slice(0, 8)} · ${invoice.provider}`,
+  });
   updateUser(user);
   saveInvoice(invoice);
   return { ok: true as const, invoice, already: false };
@@ -638,8 +807,7 @@ app.post('/api/wallet/webhook', async (req, reply) => {
 });
 
 app.get('/api/admin/invoices', async (req, reply) => {
-  if (!adminGate(reply)) return;
-  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  if (adminDenied(req, reply)) return;
   const rows = allInvoices()
     .map((invoice) => ({
       ...invoice,
@@ -781,8 +949,7 @@ app.get('/api/deposits', async (req, reply) => {
 });
 
 app.get('/api/admin/deposits', async (req, reply) => {
-  if (!adminGate(reply)) return;
-  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  if (adminDenied(req, reply)) return;
   const { status } = req.query as { status?: string };
   const rows = allDeposits()
     .filter((deposit) => (status ? deposit.status === status : true))
@@ -800,8 +967,7 @@ app.get('/api/admin/deposits', async (req, reply) => {
 });
 
 app.post('/api/admin/deposits/:id/accept', async (req, reply) => {
-  if (!adminGate(reply)) return;
-  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  if (adminDenied(req, reply)) return;
   const deposit = depositById((req.params as { id: string }).id);
   if (!deposit) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
   if (deposit.status !== 'pending') {
@@ -837,6 +1003,11 @@ app.post('/api/admin/deposits/:id/accept', async (req, reply) => {
     });
   }
   user.depositedTotal += credited;
+  notify(user, {
+    kind: 'deposit',
+    title: `Депозит принят: ${deposit.items.length} предметов`,
+    body: `В инвентарь добавлено на ${credited} капель`,
+  });
   updateUser(user);
   deposit.status = 'accepted';
   deposit.updatedAt = at;
@@ -853,8 +1024,7 @@ app.post('/api/admin/deposits/:id/accept', async (req, reply) => {
 });
 
 app.post('/api/admin/deposits/:id/reject', async (req, reply) => {
-  if (!adminGate(reply)) return;
-  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  if (adminDenied(req, reply)) return;
   const deposit = depositById((req.params as { id: string }).id);
   if (!deposit) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
   if (deposit.status !== 'pending') {
@@ -1510,12 +1680,31 @@ function broadcast(event: unknown) {
 /* ─────────────────────────── админка ─────────────────────────── */
 
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN ?? '';
+const ADMIN_TOTP_SECRET = totpSecretFrom(process.env.ADMIN_TOTP_SECRET ?? '');
+const ADMIN_COOKIE = 'bubs_admin';
+const adminSessions = new Map<string, number>();
+
+function adminSessionValid(req: { cookies?: Record<string, string | undefined> }): boolean {
+  const token = req.cookies?.[ADMIN_COOKIE];
+  if (!token) return false;
+  const expires = adminSessions.get(token);
+  if (!expires) return false;
+  if (expires < Date.now()) {
+    adminSessions.delete(token);
+    return false;
+  }
+  return true;
+}
 
 function adminOk(req: { headers: Record<string, unknown> }): boolean {
   if (!ADMIN_TOKEN) return false;
   const provided = Buffer.from(String(req.headers['x-admin-token'] ?? ''));
   const expected = Buffer.from(ADMIN_TOKEN);
-  return provided.length === expected.length && timingSafeEqual(provided, expected);
+  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) return false;
+  if (ADMIN_TOTP_SECRET) {
+    return verifyTotp(ADMIN_TOTP_SECRET, String(req.headers['x-admin-code'] ?? ''));
+  }
+  return true;
 }
 
 function adminGate(reply: { status: (code: number) => { send: (body: unknown) => unknown } }): boolean {
@@ -1525,6 +1714,53 @@ function adminGate(reply: { status: (code: number) => { send: (body: unknown) =>
   }
   return true;
 }
+
+function adminDenied(
+  req: { headers: Record<string, unknown>; ip?: string; cookies?: Record<string, string | undefined> },
+  reply: { status: (code: number) => { send: (body: unknown) => unknown } },
+): boolean {
+  if (!adminGate(reply)) return true;
+  if (adminSessionValid(req)) return false;
+  if (limited(`admin:${req.ip ?? 'local'}`, 30, 60_000)) {
+    reply.status(429).send({ error: 'Слишком много попыток входа в админку', code: 'rate_limited' });
+    return true;
+  }
+  if (!adminOk(req)) {
+    const code = ADMIN_TOTP_SECRET && String(req.headers['x-admin-code'] ?? '') === '' ? 'admin_totp' : 'admin_denied';
+    reply.status(401).send({
+      error: code === 'admin_totp' ? 'Нужен код двухфакторной аутентификации' : 'Нет доступа',
+      code,
+    });
+    return true;
+  }
+  return false;
+}
+
+app.post('/api/admin/session', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (limited(`admin-login:${req.ip}`, 10, 300_000)) {
+    return reply.status(429).send({ error: 'Слишком много попыток. Подождите пять минут.', code: 'rate_limited' });
+  }
+  const { token, code } = (req.body ?? {}) as { token?: string; code?: string };
+  const provided = Buffer.from(String(token ?? ''));
+  const expected = Buffer.from(ADMIN_TOKEN);
+  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+    return reply.status(401).send({ error: 'Неверный токен', code: 'admin_denied' });
+  }
+  if (ADMIN_TOTP_SECRET && !verifyTotp(ADMIN_TOTP_SECRET, String(code ?? ''))) {
+    return reply.status(401).send({ error: 'Неверный или просроченный код 2FA', code: 'admin_totp' });
+  }
+  const session = randomUUID().replace(/-/g, '');
+  adminSessions.set(session, Date.now() + 8 * 3_600_000);
+  reply.setCookie(ADMIN_COOKIE, session, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: req.protocol === 'https',
+    maxAge: 8 * 3600,
+  });
+  return { ok: true, totp: Boolean(ADMIN_TOTP_SECRET), expiresIn: 8 * 3600 };
+});
 
 function adminView(user: User) {
   return {
@@ -1547,8 +1783,7 @@ function adminView(user: User) {
 }
 
 app.get('/api/admin/overview', async (req, reply) => {
-  if (!adminGate(reply)) return;
-  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  if (adminDenied(req, reply)) return;
   const users = allUsers();
   return {
     totals: {
@@ -1579,8 +1814,7 @@ app.get('/api/admin/overview', async (req, reply) => {
 });
 
 app.get('/api/admin/users', async (req, reply) => {
-  if (!adminGate(reply)) return;
-  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  if (adminDenied(req, reply)) return;
   const { q, limit } = req.query as { q?: string; limit?: string };
   const needle = (q ?? '').trim().toLowerCase();
   const size = Math.min(100, Math.max(1, Number(limit) || 50));
@@ -1600,8 +1834,7 @@ app.get('/api/admin/users', async (req, reply) => {
 });
 
 app.post('/api/admin/users/:id/adjust', async (req, reply) => {
-  if (!adminGate(reply)) return;
-  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  if (adminDenied(req, reply)) return;
   const user = userById((req.params as { id: string }).id);
   if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'not_found' });
   const { delta, note } = (req.body ?? {}) as { delta?: number; note?: string };
@@ -1630,8 +1863,7 @@ app.post('/api/admin/users/:id/adjust', async (req, reply) => {
 });
 
 app.post('/api/admin/users/:id/block', async (req, reply) => {
-  if (!adminGate(reply)) return;
-  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  if (adminDenied(req, reply)) return;
   const user = userById((req.params as { id: string }).id);
   if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'not_found' });
   const { blocked, note } = (req.body ?? {}) as { blocked?: boolean; note?: string };
@@ -1649,8 +1881,7 @@ app.post('/api/admin/users/:id/block', async (req, reply) => {
 });
 
 app.get('/api/admin/withdrawals', async (req, reply) => {
-  if (!adminGate(reply)) return;
-  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  if (adminDenied(req, reply)) return;
   const { status } = req.query as { status?: string };
   const rows = allUsers()
     .flatMap((user) =>
@@ -1668,8 +1899,7 @@ app.get('/api/admin/withdrawals', async (req, reply) => {
 });
 
 app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
-  if (!adminGate(reply)) return;
-  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  if (adminDenied(req, reply)) return;
   const { id } = req.params as { id: string };
   const { status, note, offerId, offerUrl } = (req.body ?? {}) as {
     status?: WithdrawalStatus;
@@ -1700,6 +1930,16 @@ app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
   }
 
   if (status === 'failed') returnWithdrawalItem(owner, request);
+  const statusTitle: Record<string, string> = {
+    sent: 'Обмен по выводу отправлен',
+    done: 'Вывод завершён',
+    failed: 'Вывод отклонён, предмет вернулся',
+  };
+  notify(owner, {
+    kind: 'withdraw',
+    title: statusTitle[status] ?? `Заявка на вывод: ${status}`,
+    body: request.item.item.name,
+  });
   addHistory(owner, {
     id: randomUUID(),
     kind: 'withdraw',
@@ -1726,9 +1966,54 @@ app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
   return { request };
 });
 
+app.get('/api/admin/tickets', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { status } = req.query as { status?: string };
+  const rows = allTickets()
+    .filter((ticket) => (status ? ticket.status === status : true))
+    .slice(0, 100)
+    .map((ticket) => {
+      const owner = userById(ticket.userId);
+      return {
+        ...ticket,
+        userName: owner?.name ?? '—',
+        userBlocked: owner?.blocked ?? false,
+      };
+    });
+  return { tickets: rows };
+});
+
+app.post('/api/admin/tickets/:id/reply', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const ticket = ticketById((req.params as { id: string }).id);
+  if (!ticket) return reply.status(404).send({ error: 'Обращение не найдено', code: 'not_found' });
+  const { text, close } = (req.body ?? {}) as { text?: string; close?: boolean };
+  const clean = (text ?? '').trim();
+  if (clean.length < 2) return reply.status(400).send({ error: 'Пустой ответ', code: 'bad_text' });
+  ticket.messages.push({ id: randomUUID(), at: new Date().toISOString(), author: 'support', text: clean.slice(0, 2000) });
+  ticket.status = close ? 'closed' : 'answered';
+  saveTicket(ticket);
+  const owner = userById(ticket.userId);
+  if (owner) {
+    notify(owner, {
+      kind: 'ticket',
+      title: close ? 'Обращение закрыто' : 'Ответ поддержки',
+      body: ticket.subject,
+    });
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: process.env.ADMIN_NAME ?? 'admin',
+      action: close ? 'ticket_closed' : 'ticket_replied',
+      target: ticket.id.slice(0, 8),
+      detail: ticket.subject,
+    });
+  }
+  return { ticket };
+});
+
 app.get('/api/admin/audit', async (req, reply) => {
-  if (!adminGate(reply)) return;
-  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  if (adminDenied(req, reply)) return;
   const { limit } = req.query as { limit?: string };
   return { audit: auditSnapshot(Math.min(200, Math.max(1, Number(limit) || 40))) };
 });

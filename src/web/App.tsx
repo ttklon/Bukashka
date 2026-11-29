@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, Backpack, Boxes, Gift, Layers, LogIn, Plus, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeftRight, Backpack, Bell, Boxes, Gift, Layers, LogIn, Plus, ShieldCheck, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api } from './lib/api.ts';
 import { useFeed } from './lib/feed.ts';
 import { useApp } from './state.tsx';
 import { Coins, DropGlyph } from './components/Coins.tsx';
+import type { NotificationItem } from '../shared/types.ts';
 import { useCountUp } from './lib/useCountUp.ts';
 import { getVolume, setVolume } from './lib/sound.ts';
 import { Sidebar } from './components/Sidebar.tsx';
@@ -83,6 +84,7 @@ function Header() {
                 <Plus size={14} />
                 Пополнить
               </button>
+              <NotificationBell />
               <Link to="/inventory" className="iconBtn" aria-label={`Профиль ${user.name}`} title={user.name}>
                 <span className={`avatarDot${user.avatar ? ' avatarDotImage' : ''}`} aria-hidden="true">
                   {user.avatar ? (
@@ -102,6 +104,95 @@ function Header() {
         </div>
       </div>
     </header>
+  );
+}
+
+function NotificationBell() {
+  const { user } = useApp();
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<NotificationItem[]>([]);
+  const [unread, setUnread] = useState(0);
+
+  useEffect(() => {
+    if (!user) {
+      setItems([]);
+      setUnread(0);
+      return;
+    }
+    let alive = true;
+    const load = () => {
+      void api
+        .get<{ notifications: NotificationItem[]; unread: number }>('/api/notifications')
+        .then((data) => {
+          if (!alive) return;
+          setItems(data.notifications);
+          setUnread(data.unread);
+        })
+        .catch(() => undefined);
+    };
+    void load();
+    const timer = window.setInterval(load, 30_000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: MouseEvent) => {
+      if (!(event.target as HTMLElement).closest('.bellWrap')) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  if (!user) return null;
+
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    if (next && unread > 0) {
+      void api.post('/api/notifications/read').then(() => {
+        setUnread(0);
+        setItems((list) => list.map((item) => ({ ...item, read: true })));
+      });
+    }
+  };
+
+  return (
+    <div className="bellWrap">
+      <button className="iconBtn bellBtn" onClick={toggle} aria-label={unread ? `Уведомления, ${unread} новых` : 'Уведомления'} aria-expanded={open}>
+        <Bell size={17} />
+        {unread > 0 && <i className="bellDot" aria-hidden="true" />}
+      </button>
+      {open && (
+        <div className="bellPanel" role="dialog" aria-label="Уведомления">
+          <div className="bellHead">
+            <b>Уведомления</b>
+            <span>{items.length === 0 ? 'пока пусто' : `всего ${items.length}`}</span>
+          </div>
+          {items.length === 0 ? (
+            <p className="bellEmpty">Здесь появятся пополнения, выводы и ответы поддержки.</p>
+          ) : (
+            <ul className="bellList">
+              {items.slice(0, 12).map((item) => (
+                <li className={`bellRow${item.read ? '' : ' isNew'}`} key={item.id}>
+                  <span className={`bellKind kind-${item.kind}`} aria-hidden="true" />
+                  <div>
+                    <b>{item.title}</b>
+                    {item.body && <span>{item.body}</span>}
+                    <em>
+                      {new Date(item.at).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                    </em>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

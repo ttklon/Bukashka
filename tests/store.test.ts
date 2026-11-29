@@ -62,3 +62,38 @@ test('продажа предмета зачисляет 90% цены', () => {
   assert.equal(user.inventory.length, 0);
   assert.equal(user.ledger[0].kind, 'sale');
 });
+
+test('тикеты: создание, ответ, фильтрация по владельцу', () => {
+  const owner = store.createUser({ name: 'Автор' });
+  const other = store.createUser({ name: 'Другой' });
+  const ticket = store.createTicket({ userId: owner.id, subject: 'Обмен', text: 'Оффер не пришёл после вывода' });
+  assert.equal(ticket.status, 'open');
+  assert.equal(ticket.messages.length, 1);
+  assert.equal(store.ticketsFor(other.id).length, 0);
+  assert.equal(store.ticketsFor(owner.id).length, 1);
+
+  ticket.messages.push({ id: 'm2', at: new Date().toISOString(), author: 'support', text: 'Проверяем' });
+  ticket.status = 'answered';
+  store.saveTicket(ticket);
+  assert.equal(store.ticketById(ticket.id)?.status, 'answered');
+});
+
+test('уведомления: новые сверху, читаются и не копятся бесконечно', () => {
+  const user = store.createUser({ name: 'Уведомления' });
+  for (let i = 0; i < 60; i += 1) {
+    store.notify(user, { kind: 'bonus', title: `Бонус ${i}` });
+  }
+  assert.equal(user.notifications.length, 50);
+  assert.equal(user.notifications[0].title, 'Бонус 59');
+  assert.ok(user.notifications.every((item) => !item.read));
+  for (const item of user.notifications) item.read = true;
+  assert.ok(user.notifications.every((item) => item.read));
+});
+
+test('уведомление пишется в состояние и переживает перечитывание', () => {
+  const user = store.createUser({ name: 'Хранилище' });
+  store.notify(user, { kind: 'deposit', title: 'Пополнение', body: '+500' });
+  const fresh = store.userById(user.id);
+  assert.equal(fresh?.notifications.length, 1);
+  assert.equal(fresh?.notifications[0].title, 'Пополнение');
+});

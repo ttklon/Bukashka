@@ -9,7 +9,9 @@ import type {
   Invoice,
   LedgerEntry,
   LedgerKind,
+  NotificationItem,
   SkinDeposit,
+  Ticket,
   User,
 } from '../shared/types.ts';
 import { newClientSeed, newServerSeed, hash256 } from '../shared/rng.ts';
@@ -29,6 +31,7 @@ interface Persisted {
   seeds: Record<string, string>;
   invoices: Invoice[];
   deposits: SkinDeposit[];
+  tickets: Ticket[];
 }
 
 const emptyState: Persisted = {
@@ -39,6 +42,7 @@ const emptyState: Persisted = {
   seeds: {},
   invoices: [],
   deposits: [],
+  tickets: [],
 };
 
 /** Состояние из старой версии могло не знать про поля профиля — добиваем дефолтами. */
@@ -66,6 +70,13 @@ function normalizeUser(raw: User): User {
       dailySpend: raw.limits?.dailySpend ?? 0,
       selfExclusionUntil: raw.limits?.selfExclusionUntil ?? null,
     },
+    notifications: raw.notifications ?? [],
+    refCode: raw.refCode ?? raw.id.slice(0, 8),
+    referredBy: raw.referredBy ?? null,
+    referralEarned: raw.referralEarned ?? 0,
+    referralCredited: raw.referralCredited ?? false,
+    depositBonusUsed: raw.depositBonusUsed ?? false,
+    regIp: raw.regIp ?? null,
   };
 }
 
@@ -80,6 +91,7 @@ function load(): Persisted {
       audit: parsed.audit ?? [],
       seeds: parsed.seeds ?? {},
       invoices: parsed.invoices ?? [],
+      tickets: parsed.tickets ?? [],
       deposits: (parsed.deposits ?? []).map((deposit) => ({
         ...deposit,
         items: deposit.items ?? [],
@@ -103,6 +115,7 @@ const audit: AuditEntry[] = state.audit.slice(0, 300);
 const secrets = new Map<string, string>(Object.entries(state.seeds));
 const invoices = new Map<string, Invoice>(state.invoices.slice(-500).map((invoice) => [invoice.id, invoice]));
 const deposits = new Map<string, SkinDeposit>(state.deposits.slice(-1000).map((deposit) => [deposit.id, deposit]));
+const tickets = new Map<string, Ticket>((state.tickets ?? []).slice(-2000).map((ticket) => [ticket.id, ticket]));
 
 let flushTimer: NodeJS.Timeout | null = null;
 
@@ -122,6 +135,7 @@ function flush() {
           seeds: Object.fromEntries(secrets),
           invoices: [...invoices.values()].slice(-500),
           deposits: [...deposits.values()].slice(-1000),
+          tickets: [...tickets.values()].slice(-2000),
         }),
       );
     } catch (error) {
@@ -130,7 +144,13 @@ function flush() {
   }, 120);
 }
 
-export function createUser(input: { name?: string; steamId?: string; balance?: number }): User {
+export function createUser(input: {
+  name?: string;
+  steamId?: string;
+  balance?: number;
+  referredBy?: string | null;
+  regIp?: string | null;
+}): User {
   const id = randomUUID();
   const serverSeed = newServerSeed();
   const user: User = {
@@ -153,6 +173,13 @@ export function createUser(input: { name?: string; steamId?: string; balance?: n
     depositedTotal: 0,
     ledger: [],
     limits: { dailySpend: 0, selfExclusionUntil: null },
+    notifications: [],
+    refCode: id.slice(0, 8),
+    referredBy: input.referredBy ?? null,
+    referralEarned: 0,
+    referralCredited: false,
+    depositBonusUsed: false,
+    regIp: input.regIp ?? null,
   };
   users.set(id, user);
   secrets.set(id, serverSeed);
@@ -279,6 +306,64 @@ export function depositsFor(userId: string): SkinDeposit[] {
 
 export function allDeposits(): SkinDeposit[] {
   return [...deposits.values()].slice(-500);
+}
+
+/** Уведомление в колокольчик: копится до 50 последних. */
+export function notify(user: User, input: Omit<NotificationItem, 'id' | 'at' | 'read'>): NotificationItem {
+  const item: NotificationItem = {
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    read: false,
+    ...input,
+  };
+  if (!user.notifications) user.notifications = [];
+  user.notifications.unshift(item);
+  if (user.notifications.length > 50) user.notifications.length = 50;
+  updateUser(user);
+  return item;
+}
+
+export function userByRefCode(code: string): User | null {
+  const clean = code.trim().toLowerCase();
+  if (!clean) return null;
+  for (const user of users.values()) {
+    if (user.refCode.toLowerCase() === clean) return user;
+  }
+  return null;
+}
+
+export function createTicket(input: { userId: string; subject: string; text: string }): Ticket {
+  const at = new Date().toISOString();
+  const ticket: Ticket = {
+    id: randomUUID(),
+    userId: input.userId,
+    subject: input.subject.slice(0, 120),
+    status: 'open',
+    createdAt: at,
+    updatedAt: at,
+    messages: [{ id: randomUUID(), at, author: 'user', text: input.text.slice(0, 2000) }],
+  };
+  tickets.set(ticket.id, ticket);
+  flush();
+  return ticket;
+}
+
+export function ticketById(id: string): Ticket | null {
+  return tickets.get(id) ?? null;
+}
+
+export function ticketsFor(userId: string): Ticket[] {
+  return [...tickets.values()].filter((ticket) => ticket.userId === userId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function allTickets(): Ticket[] {
+  return [...tickets.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function saveTicket(ticket: Ticket) {
+  ticket.updatedAt = new Date().toISOString();
+  tickets.set(ticket.id, ticket);
+  flush();
 }
 
 export function allUsers(): User[] {

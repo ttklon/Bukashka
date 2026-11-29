@@ -14,8 +14,18 @@ function formatLeft(ms: number) {
   return `${hours}:${minutes}:${seconds}`;
 }
 
+interface ReferralState {
+  code: string;
+  earned: number;
+  invited: number;
+  credited: number;
+  percent: number;
+}
+
 export function Bonus() {
   const { user, refresh, toast, setAuthOpen, setUser } = useApp();
+  const [referral, setReferral] = useState<ReferralState | null>(null);
+  const [bonusInfo, setBonusInfo] = useState<{ percent: number; max: number } | null>(null);
   const [state, setState] = useState<BonusState | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [code, setCode] = useState('');
@@ -36,6 +46,35 @@ export function Bonus() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    void api
+      .get<{ depositBonus: { percent: number; max: number } }>('/api/stats')
+      .then((data) => setBonusInfo(data.depositBonus))
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setReferral(null);
+      return;
+    }
+    void api
+      .get<ReferralState>('/api/me/referral')
+      .then(setReferral)
+      .catch(() => undefined);
+  }, [user]);
+
+  const copyReferral = async () => {
+    if (!referral) return;
+    const link = `${window.location.origin}/?ref=${referral.code}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      toast('Ссылка скопирована', 'ok');
+    } catch {
+      toast(link, 'info');
+    }
+  };
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -163,24 +202,62 @@ export function Bonus() {
           <section className="section">
             <div className="sectionHead">
               <div>
-                <span className="eyebrow">Скоро</span>
-                <h2 className="sectionTitle">Бонусы к депозиту</h2>
+                <span className="eyebrow">Пополнение</span>
+                <h2 className="sectionTitle">Бонус к первому депозиту</h2>
               </div>
               <p className="sectionNote">
-                Появятся вместе с платежами: процент начисляется после успешного депозита, с прозрачными правилами и
-                лимитом. Пока вкладки неактивны — это честнее, чем кнопка, которая ничего не делает.
+                Начисляется один раз после первого успешного платежа. Процент и потолок публичны, условие одно:
+                оплата прошла через провайдера, а не «зачислена» вручную.
               </p>
             </div>
             <div className="bonusTiles">
-              {[10, 15, 25].map((percentValue) => (
-                <div className="bonusTile" key={percentValue}>
-                  <span className="bonusTilePercent">+{percentValue}%</span>
-                  <span className="bonusTileLabel">к депозиту</span>
-                  <em>после подключения платежей</em>
-                </div>
-              ))}
+              <div className={`bonusTile${user?.depositBonusUsed ? ' isUsed' : ''}`}>
+                <span className="bonusTilePercent">+{bonusInfo?.percent ?? 10}%</span>
+                <span className="bonusTileLabel">к первому пополнению</span>
+                <em>{user?.depositBonusUsed ? 'уже получен' : `до ${money(bonusInfo?.max ?? 5000)} капель`}</em>
+              </div>
             </div>
           </section>
+
+          {user && referral && (
+            <section className="section">
+              <div className="sectionHead">
+                <div>
+                  <span className="eyebrow">Рефералка</span>
+                  <h2 className="sectionTitle">Пригласи друга</h2>
+                </div>
+                <p className="sectionNote">
+                  Вы получаете {referral.percent}% от первого пополнения приглашённого, но не больше 5 000 капель.
+                  Бонус начисляется по факту оплаты и виден в леджере.
+                </p>
+              </div>
+              <div className="referralCard">
+                <div className="referralCode">
+                  <span>ваш код</span>
+                  <b>{referral.code}</b>
+                </div>
+                <button className="btn btnSm" onClick={() => void copyReferral()}>
+                  Скопировать ссылку
+                </button>
+                <dl className="referralStats">
+                  <div>
+                    <dt>пришло</dt>
+                    <dd>{referral.invited}</dd>
+                  </div>
+                  <div>
+                    <dt>пополнили</dt>
+                    <dd>{referral.credited}</dd>
+                  </div>
+                  <div>
+                    <dt>заработано</dt>
+                    <dd>
+                      <Coins value={referral.earned} size={11} />
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            </section>
+          )}
         </>
       )}
     </div>

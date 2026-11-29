@@ -6144,3 +6144,362 @@ a.chip {
   align-items: center;
   text-decoration: none;
 }
+
+/* ─────────────────────────── уведомления ─────────────────────────── */
+
+.bellWrap {
+  position: relative;
+}
+
+.bellBtn {
+  position: relative;
+}
+
+.bellDot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pink);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.bellPanel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: min(340px, calc(100vw - 24px));
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #15171c;
+  box-shadow: 0 18px 40px rgb(0 0 0 / 0.45);
+  overflow: hidden;
+}
+
+.bellHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 0.78rem;
+}
+
+.bellHead span {
+  font-size: 0.62rem;
+  color: var(--muted);
+}
+
+.bellEmpty {
+  padding: 0.7rem;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.bellList {
+  max-height: 360px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bellRow {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr);
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 0.72rem;
+}
+
+.bellRow.isNew {
+  background: color-mix(in oklab, var(--mint) 6%, transparent);
+}
+
+.bellKind {
+  width: 7px;
+  height: 7px;
+  margin-block-start: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.bellKind.kind-deposit,
+.bellKind.kind-bonus,
+.bellKind.kind-referral {
+  background: var(--mint);
+}
+
+.bellKind.kind-withdraw {
+  background: var(--gold);
+}
+
+.bellKind.kind-ticket {
+  background: var(--pink);
+}
+
+.bellRow b {
+  display: block;
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 0.74rem;
+}
+
+.bellRow span {
+  display: block;
+  color: var(--muted);
+}
+
+.bellRow em {
+  display: block;
+  margin-block-start: 2px;
+  font-style: normal;
+  font-size: 0.6rem;
+  color: var(--muted);
+}
+
+/* ─────────────────────────── рефералка ─────────────────────────── */
+
+.referralCard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #14161b;
+}
+
+.referralCode {
+  display: grid;
+  gap: 2px;
+}
+
+.referralCode span {
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.referralCode b {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.referralStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.2rem;
+  margin: 0 0 0 auto;
+}
+
+.referralStats div {
+  display: grid;
+  gap: 1px;
+}
+
+.referralStats dt {
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.referralStats dd {
+  margin: 0;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-dim);
+}
+
+.bonusTile.isUsed {
+  opacity: 0.6;
+}
+
+/* ─────────────────────────── поддержка ─────────────────────────── */
+
+.supportActions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ticketForm {
+  display: grid;
+  gap: 0.45rem;
+  margin-block-end: 0.6rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #13151a;
+}
+
+.ticketForm textarea,
+.ticketReply textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 64px;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #101216;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.ticketForm textarea:focus-visible,
+.ticketReply textarea:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 1px;
+}
+
+.ticketList {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ticketRow {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #13151a;
+  overflow: hidden;
+}
+
+.ticketHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 0;
+  background: transparent;
+  color: var(--ink-dim);
+  font-family: inherit;
+  font-size: 0.76rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.ticketHead:hover {
+  background: #181b21;
+}
+
+.ticketSubject {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ticketUser {
+  font-size: 0.66rem;
+  color: var(--muted);
+}
+
+.ticketStatus {
+  margin-inline-start: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 0.6rem;
+  color: var(--muted);
+}
+
+.ticketStatus.status-open {
+  border-color: color-mix(in oklab, var(--gold) 40%, var(--line));
+  color: #f4d493;
+}
+
+.ticketStatus.status-answered {
+  border-color: color-mix(in oklab, var(--mint) 40%, var(--line));
+  color: #b9f28f;
+}
+
+.ticketTime {
+  font-size: 0.62rem;
+  color: var(--muted);
+}
+
+.ticketThread {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.5rem 0.65rem 0.65rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.ticketMessage {
+  display: grid;
+  gap: 2px;
+  max-width: 78%;
+  padding: 0.4rem 0.55rem;
+  border-radius: 7px;
+  background: #1a1d24;
+  font-size: 0.74rem;
+}
+
+.ticketMessage.from-support {
+  background: color-mix(in oklab, var(--mint) 10%, #1a1d24);
+}
+
+.ticketMessage > span {
+  font-size: 0.6rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ticketMessage p {
+  margin: 0;
+  color: var(--ink-dim);
+  white-space: pre-wrap;
+}
+
+.ticketMessage em {
+  font-style: normal;
+  font-size: 0.58rem;
+  color: var(--muted);
+}
+
+.ticketReply {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.ticketReply .btn {
+  justify-self: start;
+}
+
+.adminTicketList .ticketStatus {
+  margin-inline-start: 0;
+}
+
+@media (max-width: 720px) {
+  .bellPanel {
+    position: fixed;
+    top: 58px;
+    right: 10px;
+    left: 10px;
+    width: auto;
+  }
+
+  .referralStats {
+    margin-inline-start: 0;
+  }
+
+  .ticketMessage {
+    max-width: 100%;
+  }
+}

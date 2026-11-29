@@ -32,6 +32,10 @@
 - **Ответственная игра**: дневной лимит трат, пауза 24 ч / 7 / 30 дней / 6 месяцев (без досрочного снятия),
   блокировка игры и пополнений на время паузы; всё в профиле.
 - **Леджер**: каждая операция с балансом пишется строкой с остатком — видно в профиле и в истории.
+- **Уведомления**: колокольчик с пополнениями, выводами, ответами поддержки и реферальными бонусами.
+- **Поддержка**: обращения с перепиской прямо в профиле, очередь и ответы в админке.
+- **Рефералка**: `/?ref=код`, 5% от первого пополнения приглашённого в леджер.
+- **2FA админки**: `ADMIN_TOTP_SECRET` (RFC 6238), cookie-сессия на 8 часов.
 - **Данные**: экспорт операций в CSV, удаление персональных данных (имя, аватар, Steam ID, Trade URL) с сохранением
   финансовых записей; напоминание о часовой сессии.
 - **Правила** (`/legal`): капли и курс, вывод скинами, 18+, трейд-лок, отношение к Valve, данные и
@@ -69,7 +73,8 @@ npm run verify         # typecheck + тесты + production build
 
 Переменные окружения: `PORT`,`HOST`,`STATE_PATH`,`LOG_LEVEL`,`PUBLIC_URL`,`STEAM_REALM`,`STEAM_API_KEY`,
 `YOOKASSA_SHOP_ID`,`YOOKASSA_SECRET_KEY`,`ADMIN_TOKEN`,`ADMIN_NAME`,`UPGRADE_EDGE`,`WITHDRAW_MIN`,
-`WITHDRAW_MAX_ACTIVE`,`WITHDRAW_HOLD_HOURS`,`WITHDRAW_MIN_DEPOSIT`,`INGEST_PORT`. `DEV_LOGIN=on` включает
+`WITHDRAW_MAX_ACTIVE`,`WITHDRAW_HOLD_HOURS`,`WITHDRAW_MIN_DEPOSIT`,`INGEST_PORT`,`ADMIN_TOTP_SECRET`,
+`DEPOSIT_BONUS_PERCENT`,`DEPOSIT_BONUS_MAX`. `DEV_LOGIN=on` включает
 тестовый вход только при `NODE_ENV!=production`.
 
 Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/contract` · `/bonus` · `/inventory` · `/deposit` · `/fair` · `/how` · `/legal` · `/admin`.
@@ -79,9 +84,11 @@ API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/ap
 `/api/withdrawals`, `/api/withdrawals/:id/cancel`, `/api/inventory/:uid/withdraw`, `/api/contract`,
 `/api/cases/:id/open-batch`,
 `/api/wallet/invoices`, `/api/wallet/webhook`, `/api/steam/inventory`, `/api/deposits`,
-`/api/me/limits`, `/api/me/self-exclusion`, `/api/auth/dev` (только dev),
+`/api/me/limits`, `/api/me/self-exclusion`, `/api/notifications`, `/api/support/tickets`,
+`/api/me/referral`, `/api/referral/track`, `/api/auth/dev` (только dev),
 `/api/admin/overview`, `/api/admin/users`, `/api/admin/users/:id/{adjust,block}`, `/api/admin/audit`,
 `/api/admin/deposits`, `/api/admin/deposits/:id/{accept,reject}`, `/api/admin/invoices`,
+`/api/admin/tickets`, `/api/admin/session` (2FA),
 `/api/inventory/:uid/sell`, `/api/feed`, `/api/feed/stream` (SSE), `/api/stats`.
 
 ## Структура

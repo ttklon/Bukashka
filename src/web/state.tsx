@@ -89,6 +89,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [toast]);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get('ref');
+    if (ref) {
+      void api
+        .post<{ referrer: string }>('/api/referral/track', { code: ref })
+        .then((data) => toast(`Вас пригласил ${data.referrer}: 5% от первого пополнения уйдёт ему`, 'info'))
+        .catch(() => undefined)
+        .finally(() => {
+          params.delete('ref');
+          const query = params.toString();
+          window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+        });
+    }
+  }, [toast]);
+
+  useEffect(() => {
     void refresh();
     void api
       .get<{ available: boolean }>('/api/auth/dev/available')
