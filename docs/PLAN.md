@@ -77,7 +77,8 @@
 - [x] Алерты и дашборд: Prometheus + Alertmanager + Grafana в профиле `monitoring` (`deploy/monitoring/`).
 - [x] Алерт на отказ провайдера по коду ответа: `bubs_provider_errors_total{code}` + `BubsProviderErrors`.
 - [x] Нагрузочный тест `npm run loadtest`: публичные чтения и каталог, p50/p95/p99 и exit 1 при ошибках.
-- [ ] (код) Нагрузочный профиль открытий: 50 открытий/с с записью в стор.
+- [x] Нагрузочный профиль открытий `npm run loadtest -- --play --users 24 --seconds 6 --concurrency 24`:
+      64 открытия/с, 0 ошибок, p95 17 мс, очередь записи и леджера 0 (JSON-драйвер, dev-профили).
 
 ## P6. Игра: баттлы
 

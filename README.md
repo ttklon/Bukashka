@@ -92,6 +92,7 @@ npm run typecheck
 npm test               # node:test: ролл, каталог, леджер
 npm run verify         # typecheck + тесты + production build
 npm run loadtest -- --url http://localhost:3000 --seconds 10 --concurrency 20
+npm run loadtest -- --play --users 24 --seconds 10   # открытия кейсов, нужен DEV_LOGIN=on
 ```
 
 Переменные окружения: `PORT`,`HOST`,`STATE_PATH`,`LOG_LEVEL`,`PUBLIC_URL`,`STEAM_REALM`,`STEAM_API_KEY`,
