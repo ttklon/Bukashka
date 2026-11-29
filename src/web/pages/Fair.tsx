@@ -17,6 +17,15 @@ factor = 0.6 + 0.6 * u          // 60–120% от суммы набора, в с
 price  = round(stakeValue * factor)
 item   = ближайший предмет каталога к price`;
 
+const battleSnippet = `seed   = 32 случайных байта на баттл
+seedHash = SHA256(seed)            // публикуется при создании лобби
+roll   = HMAC_SHA256(seed, battleId + ":" + seatIndex + ":" + caseId)
+u      = int(roll[0..8], 16) / 2^32
+item   = drawItem(case, roll, u)   // та же формула, что и на кейсах
+
+победитель = максимум суммы цен скинов; при равенстве — старший roll
+seed публикуется после финала, хеш — до него`;
+
 const snippet = `roll = HMAC_SHA256(serverSeed, clientSeed + ":" + nonce + ":" + caseId)
 u    = int(roll[0..8], 16) / 2^32
 
@@ -237,6 +246,38 @@ export function Fair() {
             <li>
               <Check size={15} aria-hidden="true" />
               В профиле у результата видны chance, nonce и roll — их можно пересчитать после раскрытия сида.
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section className="section" aria-labelledby="battle-fair">
+        <div className="sectionHead">
+          <div>
+            <span className="eyebrow">Баттлы</span>
+            <h2 className="sectionTitle" id="battle-fair">
+              Один сид на лобби, хеш до финала
+            </h2>
+          </div>
+          <p className="sectionNote">
+            Сид создаётся при открытии лобби, а его хеш сразу виден в списке баттлов. Каждое место получает свой ролл
+            из одного и того же сида — поэтому ни хост, ни последний вошедший не могут повлиять на результат.
+          </p>
+        </div>
+        <div className="panel">
+          <pre className="codeBlock">{battleSnippet}</pre>
+          <ul className="noteList">
+            <li>
+              <Check size={15} aria-hidden="true" />
+              Ставка списывается при входе в лобби и возвращается целиком, если баттл отменён.
+            </li>
+            <li>
+              <Check size={15} aria-hidden="true" />
+              Победитель забирает все скины в инвентарь; в истории профиля у каждого скина видно, чей он был.
+            </li>
+            <li>
+              <Check size={15} aria-hidden="true" />
+              Сид раскрывается в карточке завершённого баттла — роллы можно пересчитать по формуле выше.
             </li>
           </ul>
         </div>

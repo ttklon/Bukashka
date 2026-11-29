@@ -23,6 +23,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'open', label: 'Кейсы' },
   { id: 'upgrade', label: 'Апгрейды' },
   { id: 'contract', label: 'Раскладки' },
+  { id: 'battle', label: 'Баттлы' },
   { id: 'sale', label: 'Продажи' },
   { id: 'withdraw', label: 'Выводы' },
   { id: 'deposit', label: 'Пополнения' },
@@ -33,6 +34,7 @@ const KIND_LABEL: Record<HistoryEntry['kind'], string> = {
   open: 'кейс',
   upgrade: 'апгрейд',
   contract: 'раскладка',
+  battle: 'баттл',
   sale: 'продажа',
   withdraw: 'вывод',
   deposit: 'пополнение',
@@ -47,6 +49,7 @@ const LEDGER_LABEL: Record<string, string> = {
   adjust: 'корректировка',
   upgrade: 'апгрейд',
   contract: 'раскладка',
+  battle: 'баттл',
 };
 
 const STATUS_LABEL: Record<WithdrawalRequest['status'], string> = {

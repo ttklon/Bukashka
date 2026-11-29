@@ -298,7 +298,9 @@ float = третий блок → wear
 | POST | `/api/inventory/:uid/withdraw` | вывод в Steam (этап 4) |
 | GET | `/api/fair` | хеш сида, клиентский сид, nonce |
 | POST | `/api/fair/rotate` | ротация сида и раскрытие |
-| GET | `/api/feed`, `/api/feed/stream` | лента дропов, SSE |
+| GET | `/api/battles`, `/api/battles/:id` | открытые лобби, недавние баттлы, сид (после финала) |
+| POST | `/api/battles`, `/api/battles/:id/join`, `/leave` | создать, войти, выйти; ставка и возврат |
+| GET | `/api/feed`, `/api/feed/stream` | лента дропов и события баттлов, SSE |
 | POST | `/api/payments/webhook/:provider` | вебхук провайдера (без сессии, с подписью) |
 | GET | `/api/health` | liveness для монитора |
 

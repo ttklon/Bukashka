@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, Backpack, Bell, Boxes, Gift, Layers, LogIn, Plus, Search, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeftRight, Backpack, Bell, Boxes, Gift, Layers, LogIn, Plus, Search, ShieldCheck, Swords, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api } from './lib/api.ts';
@@ -22,6 +22,7 @@ import { Deposit } from './pages/Deposit.tsx';
 import { Legal } from './pages/Legal.tsx';
 import { Policy } from './pages/Policies.tsx';
 import { Contract } from './pages/Contract.tsx';
+import { Battles } from './pages/Battles.tsx';
 
 function initials(name: string) {
   return name
@@ -79,6 +80,9 @@ function Header() {
           </Link>
           <Link className="navLink" to="/contract" aria-current={isActive('/contract') ? 'page' : undefined}>
             Раскладки
+          </Link>
+          <Link className="navLink" to="/battles" aria-current={isActive('/battles') ? 'page' : undefined}>
+            Баттлы
           </Link>
           <Link className="navLink" to="/bonus" aria-current={isActive('/bonus') ? 'page' : undefined}>
             Бонусы
@@ -383,6 +387,7 @@ function TabBar() {
     { to: '/', label: 'Кейсы', icon: <Boxes size={18} /> },
     { to: '/upgrade', label: 'Апгрейд', icon: <ArrowLeftRight size={18} /> },
     { to: '/contract', label: 'Раскладки', icon: <Layers size={18} /> },
+    { to: '/battles', label: 'Баттлы', icon: <Swords size={18} /> },
     { to: '/inventory', label: 'Инвентарь', icon: <Backpack size={18} /> },
     { to: '/bonus', label: 'Бонусы', icon: <Gift size={18} /> },
   ];
@@ -732,6 +737,7 @@ function Routes() {
   if (caseMatch) return <CasePage id={decodeURIComponent(caseMatch[1])} />;
   if (path === '/upgrade') return <Upgrade />;
   if (path === '/contract') return <Contract />;
+  if (path === '/battles') return <Battles />;
   if (path === '/bonus') return <Bonus />;
   if (path === '/admin') return <Admin />;
   if (path === '/deposit') return <Deposit />;

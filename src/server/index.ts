@@ -5,6 +5,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type {
+  Battle,
   CaseDetails,
   ContractResult,
   DepositItem,
@@ -37,15 +38,18 @@ import {
   skinByMarketHashName,
 } from '../shared/catalog.ts';
 import { CURRENCY } from '../shared/currency.ts';
-import { hexToUnit, hmac256, provableRoll } from '../shared/rng.ts';
+import { hash256, hexToUnit, hmac256, newServerSeed, provableRoll } from '../shared/rng.ts';
 import {
   addAudit,
   addHistory,
+  allBattles,
   allDeposits,
   allInvoices,
   allUsers,
   applyBalance,
   auditSnapshot,
+  battleById,
+  createBattle,
   createDeposit,
   createInvoice,
   createSession,
@@ -60,6 +64,7 @@ import {
   userByRefCode,
   invoiceById,
   invoiceFor,
+  saveBattle,
   saveDeposit,
   saveInvoice,
   createUser,
@@ -98,6 +103,7 @@ const counters = {
   depositsAccepted: 0,
   logins: 0,
   tickets: 0,
+  battles: 0,
 };
 const HOST = process.env.HOST ?? '0.0.0.0';
 const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
@@ -1489,6 +1495,290 @@ app.post('/api/withdrawals/:id/cancel', async (req, reply) => {
   return { request };
 });
 
+
+/* ─────────────────────────── баттлы ─────────────────────────── */
+
+const BATTLE_SEATS = [2, 3, 4] as const;
+const BATTLE_OPEN_LIMIT = 3;
+const battleRate = new Map<string, number[]>();
+
+function battleLimited(userId: string, limit = 6, windowMs = 10_000): boolean {
+  const now = Date.now();
+  const stamps = (battleRate.get(userId) ?? []).filter((stamp) => now - stamp < windowMs);
+  if (stamps.length >= limit) return true;
+  stamps.push(now);
+  battleRate.set(userId, stamps);
+  return false;
+}
+
+/** Клиент видит сид только после завершения — до этого только его хеш. */
+function publicBattle(battle: Battle, viewerId?: string) {
+  const finished = battle.status !== 'waiting';
+  return {
+    id: battle.id,
+    caseId: battle.caseId,
+    caseName: battle.caseName,
+    caseImage: battle.caseImage,
+    price: battle.price,
+    seats: battle.seats,
+    status: battle.status,
+    createdAt: battle.createdAt,
+    finishedAt: battle.finishedAt ?? null,
+    winnerId: battle.winnerId ?? null,
+    winnerName: battle.winnerName ?? null,
+    totalValue: battle.totalValue,
+    seedHash: battle.seedHash,
+    seed: finished ? battle.seed ?? null : null,
+    mine: viewerId ? battle.players.some((player) => player.userId === viewerId) : false,
+    players: battle.players.map((player) => ({
+      userId: player.userId,
+      name: player.name,
+      avatar: player.avatar,
+      item: player.item ?? null,
+      value: player.value,
+      roll: player.roll ?? null,
+    })),
+  };
+}
+
+/** Победитель забирает все скины баттла; при равной сумме решает старший ролл. */
+function settleBattle(battle: Battle) {
+  const record = rawCase(battle.caseId);
+  if (!record) {
+    battle.status = 'cancelled';
+    saveBattle(battle);
+    return;
+  }
+  const seed = battle.seed!;
+  battle.players.forEach((player, index) => {
+    const roll = provableRoll(seed, battle.id, index, record.id);
+    const item = drawItem(record, roll, hexToUnit(roll, 2));
+    player.item = item;
+    player.value = item.price;
+    player.roll = roll;
+  });
+  const winner = battle.players.reduce((best, player) => {
+    if (player.value > best.value) return player;
+    if (player.value < best.value) return best;
+    return String(player.roll) > String(best.roll) ? player : best;
+  });
+  battle.winnerId = winner.userId;
+  battle.winnerName = winner.name;
+  battle.totalValue = battle.players.reduce((sum, player) => sum + player.value, 0);
+  battle.finishedAt = new Date().toISOString();
+  battle.status = 'finished';
+  counters.battles += 1;
+
+  const owner = userById(winner.userId);
+  if (owner) {
+    for (const player of battle.players) {
+      if (!player.item) continue;
+      const uid = randomUUID();
+      owner.inventory.unshift({
+        uid,
+        item: player.item,
+        caseId: battle.caseId,
+        caseName: battle.caseName,
+        obtainedAt: battle.finishedAt,
+      });
+      addHistory(owner, {
+        id: uid,
+        kind: 'battle',
+        title: `баттл: ${battle.caseName}`,
+        item: player.item,
+        value: player.item.price,
+        at: battle.finishedAt,
+        detail: player.userId === winner.userId ? 'мой скин' : `скин ${player.name}`,
+      });
+    }
+    owner.stats.won += battle.totalValue;
+    const best = Math.max(...battle.players.map((player) => player.value));
+    owner.stats.best = Math.max(owner.stats.best, best);
+    notify(owner, {
+      kind: 'bonus',
+      title: `Победа в баттле: +${battle.totalValue} ₽ в инвентаре`,
+      body: `${battle.caseName} · ${battle.players.length} участника`,
+    });
+    updateUser(owner);
+  }
+
+  for (const player of battle.players) {
+    if (!player.item) continue;
+    const drop: DropEvent = {
+      id: randomUUID(),
+      userName: player.name,
+      avatar: player.avatar,
+      item: player.item,
+      caseName: `${battle.caseName} · баттл`,
+      at: new Date().toISOString(),
+    };
+    pushFeed(drop);
+    broadcast({ type: 'drop', drop });
+  }
+
+  addAudit({
+    id: randomUUID(),
+    at: battle.finishedAt,
+    actor: 'system',
+    action: 'battle_finished',
+    target: battle.id.slice(0, 8),
+    detail: `победитель ${battle.winnerName} · ${battle.totalValue} ₽`,
+  });
+  saveBattle(battle);
+  broadcast({ type: 'battle', battle: publicBattle(battle) });
+}
+
+function refundBattle(battle: Battle, note: string) {
+  for (const player of battle.players) {
+    const owner = userById(player.userId);
+    if (!owner) continue;
+    applyBalance(owner, battle.price, 'battle', note);
+    owner.stats.spent = Math.max(0, owner.stats.spent - battle.price);
+    notify(owner, { kind: 'bonus', title: 'Баттл отменён, ставка возвращена', body: battle.caseName });
+    updateUser(owner);
+  }
+  battle.status = 'cancelled';
+  battle.finishedAt = new Date().toISOString();
+  saveBattle(battle);
+  broadcast({ type: 'battle', battle: publicBattle(battle) });
+}
+
+app.get('/api/battles', async (req) => {
+  const viewer = userBySession(req.cookies?.bubs_sid);
+  const { status } = req.query as { status?: string };
+  const all = allBattles().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const open = all.filter((battle) => battle.status === 'waiting').slice(0, 30);
+  const recent = all.filter((battle) => battle.status === 'finished').slice(0, 24);
+  return {
+    open: open.map((battle) => publicBattle(battle, viewer?.id)),
+    recent: recent.map((battle) => publicBattle(battle, viewer?.id)),
+    mine: viewer
+      ? all
+          .filter((battle) => battle.players.some((player) => player.userId === viewer.id))
+          .slice(0, 12)
+          .map((battle) => publicBattle(battle, viewer.id))
+      : [],
+    filter: status ?? 'all',
+    seats: BATTLE_SEATS,
+  };
+});
+
+app.get('/api/battles/:id', async (req, reply) => {
+  const viewer = userBySession(req.cookies?.bubs_sid);
+  const { id } = req.params as { id: string };
+  const battle = battleById(id);
+  if (!battle) return reply.status(404).send({ error: 'Баттл не найден', code: 'not_found' });
+  return { battle: publicBattle(battle, viewer?.id) };
+});
+
+app.post('/api/battles', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (battleLimited(user.id)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const body = (req.body ?? {}) as { caseId?: string; seats?: number };
+  const record = rawCase(String(body.caseId ?? ''));
+  if (!record) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  const seats = Math.round(Number(body.seats));
+  if (!BATTLE_SEATS.includes(seats as 2 | 3 | 4)) {
+    return reply.status(400).send({ error: 'Мест может быть 2, 3 или 4', code: 'bad_seats' });
+  }
+  const openOwn = allBattles().filter(
+    (battle) => battle.status === 'waiting' && battle.players[0]?.userId === user.id,
+  );
+  if (openOwn.length >= BATTLE_OPEN_LIMIT) {
+    return reply.status(409).send({ error: 'У вас уже 3 открытых лобби', code: 'too_many_battles' });
+  }
+  if (!guardPlay(user, reply, record.price)) return;
+  if (user.balance < record.price) {
+    return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+  }
+
+  applyBalance(user, -record.price, 'battle', `баттл: ${record.name}`);
+  user.stats.spent += record.price;
+  updateUser(user);
+
+  const battle: Battle = {
+    id: randomUUID(),
+    caseId: record.id,
+    caseName: record.name,
+    caseImage: record.image,
+    price: record.price,
+    seats,
+    status: 'waiting',
+    players: [{ userId: user.id, name: user.name, avatar: user.avatar, value: 0 }],
+    createdAt: new Date().toISOString(),
+    totalValue: 0,
+    seed: newServerSeed(),
+    seedHash: '',
+  };
+  battle.seedHash = hash256(battle.seed!);
+  createBattle(battle);
+  broadcast({ type: 'battle', battle: publicBattle(battle) });
+  return { battle: publicBattle(battle, user.id), balance: user.balance };
+});
+
+app.post('/api/battles/:id/join', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = req.params as { id: string };
+  const battle = battleById(id);
+  if (!battle) return reply.status(404).send({ error: 'Баттл не найден', code: 'not_found' });
+  if (battle.status !== 'waiting') {
+    return reply.status(409).send({ error: 'Баттл уже начался', code: 'battle_closed' });
+  }
+  if (battle.players.some((player) => player.userId === user.id)) {
+    return reply.status(409).send({ error: 'Вы уже участвуете', code: 'already_joined' });
+  }
+  if (battle.players.length >= battle.seats) {
+    return reply.status(409).send({ error: 'Мест нет', code: 'battle_full' });
+  }
+  if (battleLimited(user.id)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  if (!guardPlay(user, reply, battle.price)) return;
+  if (user.balance < battle.price) {
+    return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+  }
+
+  applyBalance(user, -battle.price, 'battle', `баттл: ${battle.caseName}`);
+  user.stats.spent += battle.price;
+  updateUser(user);
+  battle.players.push({ userId: user.id, name: user.name, avatar: user.avatar, value: 0 });
+  saveBattle(battle);
+  broadcast({ type: 'battle', battle: publicBattle(battle) });
+
+  if (battle.players.length >= battle.seats) settleBattle(battle);
+
+  return { battle: publicBattle(battle, user.id), balance: user.balance };
+});
+
+app.post('/api/battles/:id/leave', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = req.params as { id: string };
+  const battle = battleById(id);
+  if (!battle) return reply.status(404).send({ error: 'Баттл не найден', code: 'not_found' });
+  if (battle.status !== 'waiting') {
+    return reply.status(409).send({ error: 'Баттл уже начался', code: 'battle_closed' });
+  }
+  const index = battle.players.findIndex((player) => player.userId === user.id);
+  if (index < 0) return reply.status(409).send({ error: 'Вы не участвуете', code: 'not_joined' });
+
+  if (index === 0) {
+    refundBattle(battle, 'возврат за отменённый баттл');
+    return { battle: publicBattle(battle, user.id), balance: user.balance };
+  }
+  battle.players.splice(index, 1);
+  applyBalance(user, battle.price, 'battle', `выход из баттла: ${battle.caseName}`);
+  user.stats.spent = Math.max(0, user.stats.spent - battle.price);
+  updateUser(user);
+  saveBattle(battle);
+  broadcast({ type: 'battle', battle: publicBattle(battle) });
+  return { battle: publicBattle(battle, user.id), balance: user.balance };
+});
+
 /* ─────────────────────────── апгрейд ─────────────────────────── */
 
 app.post('/api/upgrade', async (req, reply) => {
@@ -2129,6 +2419,8 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_opens_total', 'Запросы на открытие кейсов', 'counter', [['', counters.opens]]);
   metric('bubs_upgrades_total', 'Запросы на апгрейд', 'counter', [['', counters.upgrades]]);
   metric('bubs_contracts_total', 'Раскладки', 'counter', [['', counters.contracts]]);
+  metric('bubs_battles_total', 'Проведённые баттлы', 'counter', [['', counters.battles]]);
+  metric('bubs_battles_open', 'Открытые лобби баттлов', 'gauge', [['', allBattles().filter((battle) => battle.status === 'waiting').length]]);
   metric('bubs_invoices_created_total', 'Созданные счета', 'counter', [['', counters.invoicesCreated]]);
   metric('bubs_invoices_paid_total', 'Оплаченные счета', 'counter', [['', counters.invoicesPaid]]);
   metric('bubs_deposits_created_total', 'Заявки на депозит скинов', 'counter', [['', counters.depositsCreated]]);
@@ -2155,6 +2447,10 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
   },
   '/upgrade': { title: 'Апгрейд скинов CS2 — BUBS DROP', description: 'Апгрейдь скины CS2: видимый шанс, HMAC-ролл и проверяемая история.' },
   '/contract': { title: 'Раскладки скинов CS2 — BUBS DROP', description: 'Собери один скин из нескольких: вилка 60–120% от суммы и честный ролл.' },
+  '/battles': {
+    title: 'Баттлы CS2 — BUBS DROP',
+    description: 'Баттлы 2–4 игрока: один кейс, победитель забирает все скины. Проверяемый сид и живые лобби.',
+  },
   '/bonus': { title: 'Бонусы и промокоды — BUBS DROP', description: 'Ежедневная капля и промокоды на капли для кейсов CS2.' },
   '/deposit': { title: 'Пополнение и приём скинов — BUBS DROP', description: 'Пополнение через ЮKassa и приём скинов из Steam-инвентаря.' },
   '/inventory': { title: 'Инвентарь и вывод — BUBS DROP', description: 'Ваши скины, история операций, вывод через Steam-обмен.' },
@@ -2258,6 +2554,7 @@ app.get('/sitemap.xml', async (req) => {
     '/',
     '/upgrade',
     '/contract',
+    '/battles',
     '/bonus',
     '/deposit',
     '/inventory',

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type {
   AuditEntry,
+  Battle,
   DropEvent,
   HistoryEntry,
   InventoryItem,
@@ -32,6 +33,7 @@ interface Persisted {
   invoices: Invoice[];
   deposits: SkinDeposit[];
   tickets: Ticket[];
+  battles: Battle[];
 }
 
 const emptyState: Persisted = {
@@ -43,6 +45,7 @@ const emptyState: Persisted = {
   invoices: [],
   deposits: [],
   tickets: [],
+  battles: [],
 };
 
 /** Состояние из старой версии могло не знать про поля профиля — добиваем дефолтами. */
@@ -93,6 +96,12 @@ function load(): Persisted {
       seeds: parsed.seeds ?? {},
       invoices: parsed.invoices ?? [],
       tickets: parsed.tickets ?? [],
+      battles: (parsed.battles ?? []).map((battle) => ({
+        ...battle,
+        players: (battle.players ?? []).map((player) => ({ ...player, value: player.value ?? 0 })),
+        totalValue: battle.totalValue ?? 0,
+        status: battle.status ?? 'waiting',
+      })),
       deposits: (parsed.deposits ?? []).map((deposit) => ({
         ...deposit,
         items: deposit.items ?? [],
@@ -117,6 +126,7 @@ const secrets = new Map<string, string>(Object.entries(state.seeds));
 const invoices = new Map<string, Invoice>(state.invoices.slice(-500).map((invoice) => [invoice.id, invoice]));
 const deposits = new Map<string, SkinDeposit>(state.deposits.slice(-1000).map((deposit) => [deposit.id, deposit]));
 const tickets = new Map<string, Ticket>((state.tickets ?? []).slice(-2000).map((ticket) => [ticket.id, ticket]));
+const battles = new Map<string, Battle>((state.battles ?? []).slice(-500).map((battle) => [battle.id, battle]));
 
 let flushTimer: NodeJS.Timeout | null = null;
 
@@ -137,6 +147,7 @@ function flush() {
           invoices: [...invoices.values()].slice(-500),
           deposits: [...deposits.values()].slice(-1000),
           tickets: [...tickets.values()].slice(-2000),
+          battles: [...battles.values()].slice(-500),
         }),
       );
     } catch (error) {
@@ -399,6 +410,25 @@ export function pushFeed(event: DropEvent, persist = true) {
 
 export function feedSnapshot(limit = 18): DropEvent[] {
   return feed.slice(0, limit);
+}
+
+export function createBattle(battle: Battle): Battle {
+  battles.set(battle.id, battle);
+  flush();
+  return battle;
+}
+
+export function battleById(id: string): Battle | null {
+  return battles.get(id) ?? null;
+}
+
+export function allBattles(): Battle[] {
+  return [...battles.values()];
+}
+
+export function saveBattle(battle: Battle) {
+  battles.set(battle.id, battle);
+  flush();
 }
 
 export function sellItem(user: User, uid: string): InventoryItem | null {

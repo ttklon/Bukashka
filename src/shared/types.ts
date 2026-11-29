@@ -71,7 +71,15 @@ export interface InventoryItem {
 
 export type WithdrawalStatus = 'pending' | 'sent' | 'done' | 'cancelled' | 'failed';
 
-export type LedgerKind = 'deposit' | 'purchase' | 'sale' | 'bonus' | 'adjust' | 'upgrade' | 'referral';
+export type LedgerKind =
+  | 'deposit'
+  | 'purchase'
+  | 'sale'
+  | 'bonus'
+  | 'adjust'
+  | 'upgrade'
+  | 'referral'
+  | 'battle';
 
 export interface LedgerEntry {
   id: string;
@@ -112,7 +120,7 @@ export interface WithdrawalRequest {
 
 export interface HistoryEntry {
   id: string;
-  kind: 'open' | 'upgrade' | 'contract' | 'sale' | 'bonus' | 'withdraw' | 'deposit';
+  kind: 'open' | 'upgrade' | 'contract' | 'sale' | 'bonus' | 'withdraw' | 'deposit' | 'battle';
   title: string;
   item?: Item;
   value: number;
@@ -185,6 +193,37 @@ export interface AuditEntry {
   action: string;
   target?: string;
   detail?: string;
+}
+
+export type BattleStatus = 'waiting' | 'finished' | 'cancelled';
+
+export interface BattlePlayer {
+  userId: string;
+  name: string;
+  avatar: string;
+  value: number;
+  item?: Item;
+  roll?: string;
+}
+
+export interface Battle {
+  id: string;
+  caseId: string;
+  caseName: string;
+  caseImage: string;
+  price: number;
+  seats: number;
+  status: BattleStatus;
+  players: BattlePlayer[];
+  createdAt: string;
+  finishedAt?: string;
+  winnerId?: string;
+  winnerName?: string;
+  totalValue: number;
+  /** sha256(seed) публикуется сразу — до результата. */
+  seedHash: string;
+  /** Сам сид не уходит клиенту, пока баттл не завершён. */
+  seed?: string;
 }
 
 export interface DropEvent {
