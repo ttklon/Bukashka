@@ -4635,3 +4635,214 @@ button.adminRow.active {
   font-size: 0.68rem;
   color: var(--danger);
 }
+
+/* ─────────────────────────── страница пополнения ─────────────────────────── */
+
+.depositLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 0.6rem;
+  align-items: start;
+}
+
+.depositForm {
+  padding: 1rem;
+}
+
+.depositFormHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block-end: 0.6rem;
+}
+
+.depositFormHead h2 {
+  margin-block-start: 0.2rem;
+  font-size: 1.1rem;
+}
+
+.depositBalance {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.depositCta {
+  min-height: 44px;
+  margin-block-start: 0.2rem;
+}
+
+.depositFine {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  margin-block-start: 0.7rem;
+  font-size: 0.68rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.depositFine svg {
+  flex: none;
+  margin-block-start: 0.1rem;
+}
+
+.depositSide {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.depositSide .panel {
+  padding: 0.9rem;
+}
+
+.depositSide h2 {
+  font-size: 0.92rem;
+}
+
+.depositSideNote {
+  margin-block: 0.2rem 0.5rem;
+  font-size: 0.7rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.payMethods {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.payMethod {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: #14161b;
+}
+
+.payIcon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: rgb(255 255 255 / 0.04);
+  color: var(--ink-dim);
+}
+
+.payBody {
+  display: grid;
+  gap: 0.02rem;
+  min-width: 0;
+}
+
+.payBody b {
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.payBody em {
+  font-style: normal;
+  font-size: 0.62rem;
+  color: var(--muted);
+}
+
+.payFee {
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.paySoon {
+  padding: 0 0.32rem;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.05);
+  font-size: 0.54rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.depositFacts {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.5rem 0 0;
+}
+
+.depositFacts div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-block-end: 0.25rem;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 0.74rem;
+}
+
+.depositFacts dt {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.depositFacts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-dim);
+}
+
+.depositSteps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-block-start: 0.8rem;
+}
+
+.depositStep {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+
+.depositStep span {
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  color: var(--pink);
+  letter-spacing: 0.08em;
+}
+
+.depositStep b {
+  font-size: 0.84rem;
+}
+
+.depositStep p {
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+@media (max-width: 1080px) {
+  .depositLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .depositSteps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -16,6 +16,7 @@ import { HowItWorks } from './pages/HowItWorks.tsx';
 import { Upgrade } from './pages/Upgrade.tsx';
 import { Bonus } from './pages/Bonus.tsx';
 import { Admin } from './pages/Admin.tsx';
+import { Deposit } from './pages/Deposit.tsx';
 
 function initials(name: string) {
   return name
@@ -180,6 +181,7 @@ function Footer() {
             <nav aria-label="Аккаунт">
               <span>Аккаунт</span>
               <Link to="/inventory">Инвентарь</Link>
+              <Link to="/deposit">Пополнение</Link>
               <Link to="/fair">Сиды и nonce</Link>
               <Link to="/admin">Админка</Link>
               <a href="mailto:support@bubsdrop.fan">Поддержка</a>
@@ -352,8 +354,15 @@ function DepositModal() {
               {busy ? 'Зачисляем…' : `Пополнить на ${money(amount)}`}
             </button>
             <p className="modalNote">
-              В демо деньги не списываются. В проде здесь будет провайдер: карта, СБП или крипта, вебхук с подписью и
-              двойная запись в леджере.
+              В демо деньги не списываются. Провайдер, вебхук с подписью и леджер — на{' '}
+              <Link
+                to="/deposit"
+                onClick={() => setDepositOpen(false)}
+                style={{ textDecoration: 'underline', textUnderlineOffset: '2px' }}
+              >
+                странице пополнения
+              </Link>
+              .
             </p>
           </div>
           <div className="methods">
@@ -435,6 +444,7 @@ function Routes() {
   if (path === '/upgrade') return <Upgrade />;
   if (path === '/bonus') return <Bonus />;
   if (path === '/admin') return <Admin />;
+  if (path === '/deposit') return <Deposit />;
   if (path === '/inventory') return <Inventory />;
   if (path === '/fair') return <Fair />;
   if (path === '/how') return <HowItWorks />;
