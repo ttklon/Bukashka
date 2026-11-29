@@ -71,6 +71,30 @@ export interface InventoryItem {
 
 export type WithdrawalStatus = 'pending' | 'sent' | 'done' | 'cancelled' | 'failed';
 
+export type LedgerKind = 'deposit' | 'purchase' | 'sale' | 'bonus' | 'adjust' | 'upgrade';
+
+export interface LedgerEntry {
+  id: string;
+  at: string;
+  kind: LedgerKind;
+  amount: number;
+  balanceAfter: number;
+  ref?: string;
+  note?: string;
+}
+
+export type InvoiceStatus = 'pending' | 'paid' | 'cancelled';
+
+export interface Invoice {
+  id: string;
+  userId: string;
+  amount: number;
+  status: InvoiceStatus;
+  provider: string;
+  createdAt: string;
+  paidAt?: string;
+}
+
 export interface WithdrawalRequest {
   id: string;
   item: InventoryItem;
@@ -84,7 +108,7 @@ export interface WithdrawalRequest {
 
 export interface HistoryEntry {
   id: string;
-  kind: 'open' | 'upgrade' | 'sale' | 'bonus' | 'withdraw';
+  kind: 'open' | 'upgrade' | 'sale' | 'bonus' | 'withdraw' | 'deposit';
   title: string;
   item?: Item;
   value: number;
@@ -110,6 +134,7 @@ export interface User {
   blocked: boolean;
   withdrawals: WithdrawalRequest[];
   depositedTotal: number;
+  ledger: LedgerEntry[];
 }
 
 export interface AuditEntry {

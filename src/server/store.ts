@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { AuditEntry, DropEvent, HistoryEntry, InventoryItem, User } from '../shared/types.ts';
+import type { AuditEntry, DropEvent, HistoryEntry, InventoryItem, Invoice, LedgerEntry, LedgerKind, User } from '../shared/types.ts';
 import { newClientSeed, newServerSeed, hash256 } from '../shared/rng.ts';
 
 /**
@@ -17,9 +17,10 @@ interface Persisted {
   feed: DropEvent[];
   audit: AuditEntry[];
   seeds: Record<string, string>;
+  invoices: Invoice[];
 }
 
-const emptyState: Persisted = { users: [], sessions: {}, feed: [], audit: [], seeds: {} };
+const emptyState: Persisted = { users: [], sessions: {}, feed: [], audit: [], seeds: {}, invoices: [] };
 
 /** Состояние из старой версии могло не знать про поля профиля — добиваем дефолтами. */
 function normalizeUser(raw: User): User {
@@ -40,6 +41,7 @@ function normalizeUser(raw: User): User {
     blocked: raw.blocked ?? false,
     withdrawals: raw.withdrawals ?? [],
     depositedTotal: raw.depositedTotal ?? 0,
+    ledger: raw.ledger ?? [],
   };
 }
 
@@ -53,6 +55,7 @@ function load(): Persisted {
       feed: parsed.feed ?? [],
       audit: parsed.audit ?? [],
       seeds: parsed.seeds ?? {},
+      invoices: parsed.invoices ?? [],
     };
   } catch {
     return structuredClone(emptyState);
@@ -66,6 +69,7 @@ const feed: DropEvent[] = state.feed.slice(0, 40);
 const audit: AuditEntry[] = state.audit.slice(0, 300);
 /** Серверные сиды переживают перезапуск: хеш, опубликованный до ролла, остаётся верным. */
 const secrets = new Map<string, string>(Object.entries(state.seeds));
+const invoices = new Map<string, Invoice>(state.invoices.slice(-500).map((invoice) => [invoice.id, invoice]));
 
 let flushTimer: NodeJS.Timeout | null = null;
 
@@ -83,6 +87,7 @@ function flush() {
           feed: feed.slice(0, 40),
           audit: audit.slice(0, 300),
           seeds: Object.fromEntries(secrets),
+          invoices: [...invoices.values()].slice(-500),
         }),
       );
     } catch (error) {
@@ -112,6 +117,7 @@ export function createUser(input: { name?: string; steamId?: string; balance?: n
     blocked: false,
     withdrawals: [],
     depositedTotal: 0,
+    ledger: [],
   };
   users.set(id, user);
   secrets.set(id, serverSeed);
@@ -164,6 +170,38 @@ export function addHistory(user: User, entry: HistoryEntry) {
   if (user.history.length > 60) user.history.length = 60;
 }
 
+export function createInvoice(userId: string, amount: number, provider: string): Invoice {
+  const invoice: Invoice = {
+    id: randomUUID(),
+    userId,
+    amount,
+    status: 'pending',
+    provider,
+    createdAt: new Date().toISOString(),
+  };
+  invoices.set(invoice.id, invoice);
+  flush();
+  return invoice;
+}
+
+export function invoiceById(id: string): Invoice | null {
+  return invoices.get(id) ?? null;
+}
+
+export function invoiceFor(userId: string, id: string): Invoice | null {
+  const invoice = invoices.get(id);
+  return invoice && invoice.userId === userId ? invoice : null;
+}
+
+export function saveInvoice(invoice: Invoice) {
+  invoices.set(invoice.id, invoice);
+  flush();
+}
+
+export function allInvoices(): Invoice[] {
+  return [...invoices.values()];
+}
+
 export function userBySteamId(steamId: string): User | null {
   for (const user of users.values()) {
     if (user.steamId === steamId) return user;
@@ -212,7 +250,31 @@ export function sellItem(user: User, uid: string): InventoryItem | null {
   const index = user.inventory.findIndex((i) => i.uid === uid);
   if (index < 0) return null;
   const [item] = user.inventory.splice(index, 1);
-  user.balance += Math.round(item.item.price * 0.9);
+  applyBalance(user, Math.round(item.item.price * 0.9), 'sale', `продажа: ${item.item.name}`);
   updateUser(user);
   return item;
+}
+
+/** Единая точка изменения баланса: каждая операция попадает в леджер. */
+export function applyBalance(
+  user: User,
+  delta: number,
+  kind: LedgerKind,
+  note?: string,
+  ref?: string,
+): LedgerEntry {
+  user.balance += delta;
+  const entry: LedgerEntry = {
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    kind,
+    amount: delta,
+    balanceAfter: user.balance,
+    ref,
+    note,
+  };
+  if (!user.ledger) user.ledger = [];
+  user.ledger.unshift(entry);
+  if (user.ledger.length > 200) user.ledger.length = 200;
+  return entry;
 }

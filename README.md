@@ -21,8 +21,9 @@ live-лента дропов и проверяемая честность. Эт�
 - **Админка** (`/admin`): сводка, поиск пользователей, корректировка баланса с аудитом, блокировки. Доступ по
   заголовку `x-admin-token`, сверка с `ADMIN_TOKEN` через timing-safe compare; без переменной раздел выключен.
   В демо на preview токен — `bubs-admin-demo`, на VPS задайте свой.
-- **Пополнение** (`/deposit`): сумма и пресеты, курс 1:1, методы (СБП, карта, крипта) как честный план, лимиты и
-  три шага реального платежа. Демо-кнопка сразу начисляет капли и пишет операцию.
+- **Пополнение** (`/deposit`): счёт на оплату, касса-заглушка, вебхук с HMAC-подписью, идемпотентное начисление,
+  леджер операций; методы (СБП, карта, крипта) как честный план до подключения провайдера.
+- **Леджер**: каждая операция с балансом пишется строкой с остатком — видно в профиле и в истории.
 - **Правила** (`/legal`): статус демо, капли и курс, вывод скинами, 18+, трейд-лок, отношение к Valve, данные и
   самоисключение — без «юридического тумана».
 - **Профиль** (`/inventory`): статистические плитки, Trade URL с проверкой формата, история операций с фильтрами
@@ -56,13 +57,14 @@ npm run verify         # typecheck + production build
 
 Переменные окружения: `PORT`, `HOST`, `STATE_PATH`, `STEAM_REALM`, `AUTH_DEMO=off`, `DEMO_TOPUP=off`, `LOG_LEVEL`,
 `INGEST_PORT`, `ADMIN_TOKEN`, `ADMIN_NAME`, `UPGRADE_EDGE`, `WITHDRAW_MIN`, `WITHDRAW_MAX_ACTIVE`,
-`WITHDRAW_HOLD_HOURS`, `WITHDRAW_MIN_DEPOSIT`, `FEED_BOTS`, `STEAM_API_KEY`.
+`WITHDRAW_HOLD_HOURS`, `WITHDRAW_MIN_DEPOSIT`, `FEED_BOTS`, `STEAM_API_KEY`, `PAYMENT_PROVIDER`, `PAYMENT_SECRET`.
 
 Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/bonus` · `/inventory` · `/deposit` · `/fair` · `/how` · `/legal` · `/admin`.
 
 API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/api/items`, `/api/items/nearest`,
 `/api/bonus`, `/api/bonus/daily`, `/api/bonus/promo`, `/api/me`, `/api/me/trade-url`, `/api/fair`,
 `/api/withdrawals`, `/api/withdrawals/:id/cancel`, `/api/inventory/:uid/withdraw`,
+`/api/wallet/invoices`, `/api/wallet/invoices/:id/pay`, `/api/wallet/webhook`,
 `/api/admin/overview`, `/api/admin/users`, `/api/admin/users/:id/{adjust,block}`, `/api/admin/audit`,
 `/api/inventory/:uid/sell`, `/api/feed`, `/api/feed/stream` (SSE), `/api/stats`.
 

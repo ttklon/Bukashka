@@ -28,13 +28,19 @@ import {
   searchTargets,
 } from '../shared/catalog.ts';
 import { CURRENCY } from '../shared/currency.ts';
-import { hexToUnit, provableRoll } from '../shared/rng.ts';
+import { hexToUnit, hmac256, provableRoll } from '../shared/rng.ts';
 import {
   addAudit,
   addHistory,
+  allInvoices,
   allUsers,
+  applyBalance,
   auditSnapshot,
+  createInvoice,
   createSession,
+  invoiceById,
+  invoiceFor,
+  saveInvoice,
   createUser,
   dropSession,
   feedSnapshot,
@@ -289,6 +295,7 @@ app.get('/api/stats', async () => ({
   prices: priceSource,
   currency: CURRENCY,
   upgrade: { edge: UPGRADE_EDGE, minChance: UPGRADE_MIN_CHANCE, maxChance: UPGRADE_MAX_CHANCE },
+  payments: { provider: PAYMENT_PROVIDER, demo: PAYMENT_PROVIDER === 'mock' },
 }));
 
 /* ─────────────────────────── витрина апгрейда ─────────────────────────── */
@@ -342,10 +349,138 @@ app.post('/api/wallet/demo-topup', async (req, reply) => {
   }
   const { amount } = (req.body ?? {}) as { amount?: number };
   const value = Math.min(50_000, Math.max(100, Math.round(Number(amount) || 1000)));
-  user.balance += value;
+  applyBalance(user, value, 'deposit', 'демо-пополнение');
   user.depositedTotal += value;
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'deposit',
+    title: 'Пополнение (демо)',
+    value,
+    at: new Date().toISOString(),
+    detail: 'баланс пополнен без оплаты',
+  });
   updateUser(user);
   return { balance: user.balance, depositedTotal: user.depositedTotal };
+});
+
+/* ─────────────────────────── счета на оплату ─────────────────────────── */
+
+const PAYMENT_PROVIDER = process.env.PAYMENT_PROVIDER ?? 'mock';
+const PAYMENT_SECRET = process.env.PAYMENT_SECRET ?? `dev-${randomUUID()}`;
+const invoiceSignature = (id: string, amount: number) => hmac256(PAYMENT_SECRET, `${id}:${amount}`);
+
+function settleInvoice(invoiceId: string) {
+  const invoice = invoiceById(invoiceId);
+  if (!invoice) return { ok: false as const, code: 'not_found' };
+  if (invoice.status === 'paid') return { ok: true as const, invoice, already: true };
+  if (invoice.status === 'cancelled') return { ok: false as const, code: 'cancelled' };
+  const user = userById(invoice.userId);
+  if (!user) return { ok: false as const, code: 'no_user' };
+  invoice.status = 'paid';
+  invoice.paidAt = new Date().toISOString();
+  applyBalance(user, invoice.amount, 'deposit', `пополнение · ${invoice.provider}`, invoice.id);
+  user.depositedTotal += invoice.amount;
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'deposit',
+    title: 'Пополнение баланса',
+    value: invoice.amount,
+    at: invoice.paidAt,
+    detail: `${invoice.provider} · счёт ${invoice.id.slice(0, 8)}`,
+  });
+  updateUser(user);
+  saveInvoice(invoice);
+  return { ok: true as const, invoice, already: false };
+}
+
+app.post('/api/wallet/invoices', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { amount } = (req.body ?? {}) as { amount?: number };
+  const value = Math.min(50_000, Math.max(100, Math.round(Number(amount) || 1000)));
+  const invoice = createInvoice(user.id, value, PAYMENT_PROVIDER);
+  const checkout = PAYMENT_PROVIDER === 'mock' ? `/api/wallet/invoices/${invoice.id}/checkout` : null;
+  return {
+    invoice,
+    provider: PAYMENT_PROVIDER,
+    payUrl: checkout,
+    demo: PAYMENT_PROVIDER === 'mock',
+  };
+});
+
+app.get('/api/wallet/invoices/:id', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const invoice = invoiceFor(user.id, (req.params as { id: string }).id);
+  if (!invoice) return reply.status(404).send({ error: 'Счёт не найден', code: 'not_found' });
+  return { invoice, balance: user.balance };
+});
+
+app.get('/api/wallet/invoices/:id/checkout', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const invoice = invoiceFor(user.id, (req.params as { id: string }).id);
+  if (!invoice) return reply.status(404).send({ error: 'Счёт не найден', code: 'not_found' });
+  const html = `<!doctype html><html lang="ru"><meta charset="utf-8"><title>Демо-касса · ${invoice.amount} ₽</title>
+<body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0b0c10;color:#f6f2e9;font:15px/1.6 system-ui;padding:20px">
+<div style="width:min(420px,100%);border:1px solid #292c33;border-radius:14px;background:#15171c;padding:22px">
+  <div style="font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#8e8b83">Демо-касса</div>
+  <h1 style="margin:6px 0 4px;font-size:22px">К оплате ${invoice.amount} ₽</h1>
+  <p style="margin:0 0 14px;color:#8e8b83;font-size:13px">Это заглушка платёжного провайдера. Деньги не списываются,
+  счёт закроется сразу после нажатия кнопки. На проде здесь будет страница провайдера (СБП/карта).</p>
+  <div style="display:flex;align-items:center;justify-content:space-between;border:1px dashed #2f323a;border-radius:8px;padding:10px 12px;margin-bottom:14px">
+    <span style="color:#8e8b83;font-size:12px">Счёт №</span>
+    <code style="font-size:12px;color:#c9c5bb">${invoice.id.slice(0, 8)}</code>
+  </div>
+  <form method="post" action="/api/wallet/invoices/${invoice.id}/pay?redirect=1">
+    <button type="submit" style="width:100%;height:44px;border:0;border-radius:8px;background:#86df5a;color:#16240f;font-weight:700;font-size:15px;cursor:pointer">Оплатить ${invoice.amount} ₽</button>
+  </form>
+  <a href="/deposit" style="display:block;text-align:center;margin-top:10px;color:#8e8b83;font-size:12px;text-decoration:none">Отменить и вернуться</a>
+</div></body></html>`;
+  return reply.type('text/html; charset=utf-8').send(html);
+});
+
+app.post('/api/wallet/invoices/:id/pay', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (PAYMENT_PROVIDER !== 'mock') {
+    return reply.status(403).send({ error: 'Демо-оплата выключена', code: 'demo_payment_off' });
+  }
+  const invoice = invoiceFor(user.id, (req.params as { id: string }).id);
+  if (!invoice) return reply.status(404).send({ error: 'Счёт не найден', code: 'not_found' });
+  const result = settleInvoice(invoice.id);
+  if (!result.ok) return reply.status(409).send({ error: 'Счёт нельзя оплатить', code: result.code });
+  const { redirect } = req.query as { redirect?: string };
+  if (redirect && String(req.headers.accept ?? '').includes('text/html')) {
+    return reply.redirect(`/deposit?paid=${result.invoice.amount}`);
+  }
+  if (redirect) return reply.redirect(`/deposit?paid=${result.invoice.amount}`);
+  return { invoice: result.invoice, balance: userById(user.id)?.balance ?? 0 };
+});
+
+app.post('/api/wallet/webhook', async (req, reply) => {
+  const body = (req.body ?? {}) as { id?: string; amount?: number; status?: string };
+  const signature = String(req.headers['x-signature'] ?? '');
+  if (!body.id || !body.amount) {
+    return reply.status(400).send({ error: 'Нужны id и amount', code: 'bad_webhook' });
+  }
+  const expected = invoiceSignature(body.id, Number(body.amount));
+  if (signature !== expected) {
+    return reply.status(401).send({ error: 'Подпись не совпала', code: 'bad_signature' });
+  }
+  const invoice = invoiceById(body.id);
+  if (!invoice) return reply.status(404).send({ error: 'Счёт не найден', code: 'not_found' });
+  if (Number(body.amount) !== invoice.amount) {
+    return reply.status(409).send({ error: 'Сумма не совпадает со счётом', code: 'amount_mismatch' });
+  }
+  if (body.status === 'cancelled') {
+    invoice.status = 'cancelled';
+    saveInvoice(invoice);
+    return { ok: true, cancelled: true };
+  }
+  const result = settleInvoice(invoice.id);
+  if (!result.ok) return reply.status(409).send({ error: 'Счёт нельзя закрыть', code: result.code });
+  return { ok: true, already: result.already, invoice: result.invoice };
 });
 
 /* ─────────────────────────── открытие кейса ─────────────────────────── */
@@ -388,7 +523,7 @@ app.post('/api/cases/:id/open', async (req, reply) => {
     return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
   }
 
-  user.balance -= record.price;
+  applyBalance(user, -record.price, 'purchase', `кейс: ${record.name}`);
   user.stats.spent += record.price;
   user.nonce += 1;
 
@@ -718,7 +853,7 @@ app.post('/api/bonus/daily', async (req, reply) => {
   if (Date.now() < new Date(next).getTime()) {
     return reply.status(409).send({ error: 'Бонус уже получен сегодня', code: 'already_claimed' });
   }
-  user.balance += DAILY_AMOUNT;
+  applyBalance(user, DAILY_AMOUNT, 'bonus', 'капля дня');
   user.dailyClaimedAt = new Date().toISOString();
   addHistory(user, {
     id: randomUUID(),
@@ -742,7 +877,7 @@ app.post('/api/bonus/promo', async (req, reply) => {
     return reply.status(409).send({ error: 'Этот промокод уже использован', code: 'promo_used' });
   }
   user.promos.push(clean);
-  user.balance += amount;
+  applyBalance(user, amount, 'bonus', `промокод ${clean}`);
   addHistory(user, {
     id: randomUUID(),
     kind: 'bonus',
@@ -922,7 +1057,7 @@ app.post('/api/admin/users/:id/adjust', async (req, reply) => {
   if (next < 0 || next > 10_000_000) {
     return reply.status(400).send({ error: 'Баланс вышел за допустимые границы', code: 'balance_limit' });
   }
-  user.balance = next;
+  applyBalance(user, amount, 'adjust', note ?? 'корректировка админом', 'admin');
   updateUser(user);
   addAudit({
     id: randomUUID(),

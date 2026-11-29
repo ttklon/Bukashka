@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CreditCard, Landmark, Lock, Wallet } from 'lucide-react';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
@@ -15,9 +15,21 @@ const METHODS = [
 const PRESETS = [500, 1000, 2500, 5000, 10000];
 
 export function Deposit() {
-  const { user, setUser, toast, setAuthOpen, refresh } = useApp();
+  const { user, toast, setAuthOpen, refresh } = useApp();
   const [amount, setAmount] = useState(1000);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paid = Number(params.get('paid'));
+    if (!paid) return;
+    toast(`Баланс пополнен на ${money(paid)} капель`, 'ok');
+    void refresh();
+    params.delete('paid');
+    const query = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const submit = async () => {
     if (!user) {
@@ -30,12 +42,14 @@ export function Deposit() {
     }
     setBusy(true);
     try {
-      const data = await api.post<{ balance: number }>('/api/wallet/demo-topup', { amount });
-      setUser({ ...user, balance: data.balance });
-      toast(`Зачислено ${money(amount)} капель — демо, деньги не списаны`, 'ok');
-      void refresh();
+      const data = await api.post<{ payUrl: string | null; demo: boolean }>('/api/wallet/invoices', { amount });
+      if (data.payUrl) {
+        window.location.href = data.payUrl;
+        return;
+      }
+      toast('Счёт создан. Перенаправляем к провайдеру…', 'ok');
     } catch (error) {
-      toast(error instanceof ApiError ? error.message : 'Демо-пополнение выключено', 'error');
+      toast(error instanceof ApiError ? error.message : 'Не удалось создать счёт', 'error');
     } finally {
       setBusy(false);
     }
@@ -98,13 +112,14 @@ export function Deposit() {
           </div>
 
           <button className="btn btnGreen btnBlock depositCta" onClick={() => void submit()} disabled={busy || amount < 100}>
-            {busy ? 'Зачисляем…' : `Демо-зачисление ${money(amount)}`}
+            {busy ? 'Создаём счёт…' : `Перейти к оплате ${money(amount)} ₽`}
           </button>
 
           <p className="depositFine">
             <Lock size={13} aria-hidden="true" />
-            В демо платёж не создаётся: сервер просто добавляет капли и пишет операцию в историю. На VPS здесь будет
-            провайдер, вебхук с подписью и запись в леджер — один и тот же платёж не может зачислиться дважды.
+            Счёт создаётся на сервере, зачисление проходит только после подтверждения провайдера (вебхук с
+            HMAC-подписью), запись идёт в леджер. В демо-режиме открывается касса-заглушка: деньги не списываются,
+            но весь путь счёта — от создания до идемпотентного зачисления — настоящий.
           </p>
         </section>
 

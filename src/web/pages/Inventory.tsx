@@ -24,6 +24,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'upgrade', label: 'Апгрейды' },
   { id: 'sale', label: 'Продажи' },
   { id: 'withdraw', label: 'Выводы' },
+  { id: 'deposit', label: 'Пополнения' },
   { id: 'bonus', label: 'Бонусы' },
 ];
 
@@ -32,7 +33,17 @@ const KIND_LABEL: Record<HistoryEntry['kind'], string> = {
   upgrade: 'апгрейд',
   sale: 'продажа',
   withdraw: 'вывод',
+  deposit: 'пополнение',
   bonus: 'бонус',
+};
+
+const LEDGER_LABEL: Record<string, string> = {
+  deposit: 'пополнение',
+  purchase: 'кейс',
+  sale: 'продажа',
+  bonus: 'бонус',
+  adjust: 'корректировка',
+  upgrade: 'апгрейд',
 };
 
 const STATUS_LABEL: Record<WithdrawalRequest['status'], string> = {
@@ -409,6 +420,35 @@ export function Inventory() {
 
       <section className="section">
         <div className="historyHead">
+          <h2 className="sectionTitle">Движение средств</h2>
+          <Link className="btn btnSm" to="/deposit">
+            Пополнить
+          </Link>
+        </div>
+        {user.ledger.length === 0 ? (
+          <p className="historyEmpty">Пока нет операций: пополнения, покупки и продажи появятся здесь.</p>
+        ) : (
+          <ul className="ledgerList">
+            {user.ledger.slice(0, 10).map((entry) => (
+              <li className="ledgerRow" key={entry.id}>
+                <span className="ledgerKind">{LEDGER_LABEL[entry.kind] ?? entry.kind}</span>
+                <span className="ledgerNote">{entry.note ?? entry.ref ?? '—'}</span>
+                <span className={`ledgerAmount${entry.amount > 0 ? ' plus' : ''}`}>
+                  {entry.amount > 0 ? '+' : ''}
+                  {money(entry.amount)}
+                </span>
+                <span className="ledgerBalance">итог {money(entry.balanceAfter)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="historyHint" style={{ marginBlockStart: '0.4rem' }}>
+          Леджер неизменяем: каждая строка — одна операция с балансом и остатком после неё.
+        </p>
+      </section>
+
+      <section className="section">
+        <div className="historyHead">
           <h2 className="sectionTitle">История</h2>
           <div className="histTabs" role="tablist" aria-label="История">
             {TABS.map((entry) => (
@@ -439,8 +479,10 @@ export function Inventory() {
                     {entry.detail ? ` · ${entry.detail}` : ''}
                   </span>
                 </div>
-                <span className={`historyValue${entry.kind === 'sale' || entry.kind === 'bonus' ? ' plus' : ''}`}>
-                  {entry.kind === 'sale' || entry.kind === 'bonus' ? '+' : ''}
+                <span
+                  className={`historyValue${entry.kind === 'sale' || entry.kind === 'bonus' || entry.kind === 'deposit' ? ' plus' : ''}`}
+                >
+                  {entry.kind === 'sale' || entry.kind === 'bonus' || entry.kind === 'deposit' ? '+' : ''}
                   {money(entry.value)}
                 </span>
               </li>
