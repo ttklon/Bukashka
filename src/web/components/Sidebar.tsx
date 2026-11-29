@@ -58,7 +58,6 @@ export function Sidebar() {
               <div className="railItemMeta">
                 <span className="railItemName">
                   {shortName(drop.item.name)}
-                  {drop.demo && <i className="demoTag">демо</i>}
                 </span>
                 <span className="railItemPrice">
                   <DropGlyph size={10} />
@@ -72,7 +71,7 @@ export function Sidebar() {
         </div>
       </div>
 
-      <span className="railFoot">демо-лента · 18+</span>
+      <span className="railFoot">живая лента · 18+</span>
     </aside>
   );
 }

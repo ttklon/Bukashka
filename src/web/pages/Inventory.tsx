@@ -165,7 +165,7 @@ export function Inventory() {
         <div className="empty">
           <PackageOpen size={30} aria-hidden="true" color="var(--pink)" />
           <h2>Инвентарь ждёт первого дропа</h2>
-          <p>Войдите через Steam или создайте демо-профиль — предметы из кейсов будут храниться здесь.</p>
+          <p>Войдите через Steam — предметы из кейсов будут храниться здесь.</p>
           <button className="btn btnPrimary" onClick={() => setAuthOpen(true)}>
             <LogIn size={16} />
             Войти
@@ -281,7 +281,7 @@ export function Inventory() {
             <span className="eyebrow">Профиль</span>
             <h1>{user.name}</h1>
             <p>
-              {user.steamId ? `Steam ID ${user.steamId}` : 'демо-профиль'} · вывод скинами, деньги не выводятся
+              {user.steamId ? `Steam ID ${user.steamId}` : 'профиль без Steam'} · вывод скинами, деньги не выводятся
             </p>
           </div>
         </div>

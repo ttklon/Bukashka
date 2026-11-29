@@ -10,6 +10,12 @@ services:
     environment:
       NODE_ENV: production
       STATE_PATH: /app/var/state.json
+      PUBLIC_URL: https://${SITE_DOMAIN:-bubsdrop.fan}
+      STEAM_REALM: https://${SITE_DOMAIN:-bubsdrop.fan}
+      YOOKASSA_SHOP_ID: ${YOOKASSA_SHOP_ID:-}
+      YOOKASSA_SECRET_KEY: ${YOOKASSA_SECRET_KEY:-}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      ADMIN_NAME: ${ADMIN_NAME:-owner}
     volumes:
       - state:/app/var
     expose:

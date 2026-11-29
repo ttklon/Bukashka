@@ -91,7 +91,7 @@ export function Bonus() {
         <div className="empty">
           <Gift size={30} aria-hidden="true" color="var(--pink)" />
           <h2>Бонусы доступны в профиле</h2>
-          <p>Войдите через Steam или создайте демо-профиль, чтобы забрать ежедневный бонус.</p>
+          <p>Войдите через Steam, чтобы забрать ежедневный бонус.</p>
           <button className="btn btnPrimary" onClick={() => setAuthOpen(true)}>
             <LogIn size={16} />
             Войти

@@ -1,7 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { AuditEntry, DropEvent, HistoryEntry, InventoryItem, Invoice, LedgerEntry, LedgerKind, User } from '../shared/types.ts';
+import type {
+  AuditEntry,
+  DropEvent,
+  HistoryEntry,
+  InventoryItem,
+  Invoice,
+  LedgerEntry,
+  LedgerKind,
+  SkinDeposit,
+  User,
+} from '../shared/types.ts';
 import { newClientSeed, newServerSeed, hash256 } from '../shared/rng.ts';
 
 /**
@@ -18,9 +28,18 @@ interface Persisted {
   audit: AuditEntry[];
   seeds: Record<string, string>;
   invoices: Invoice[];
+  deposits: SkinDeposit[];
 }
 
-const emptyState: Persisted = { users: [], sessions: {}, feed: [], audit: [], seeds: {}, invoices: [] };
+const emptyState: Persisted = {
+  users: [],
+  sessions: {},
+  feed: [],
+  audit: [],
+  seeds: {},
+  invoices: [],
+  deposits: [],
+};
 
 /** Состояние из старой версии могло не знать про поля профиля — добиваем дефолтами. */
 function normalizeUser(raw: User): User {
@@ -61,6 +80,13 @@ function load(): Persisted {
       audit: parsed.audit ?? [],
       seeds: parsed.seeds ?? {},
       invoices: parsed.invoices ?? [],
+      deposits: (parsed.deposits ?? []).map((deposit) => ({
+        ...deposit,
+        items: deposit.items ?? [],
+        totalValue: deposit.totalValue ?? 0,
+        status: deposit.status ?? 'pending',
+        updatedAt: deposit.updatedAt ?? deposit.createdAt,
+      })),
     };
   } catch {
     return structuredClone(emptyState);
@@ -70,11 +96,13 @@ function load(): Persisted {
 const state = load();
 const users = new Map(state.users.map((u) => [u.id, u]));
 const sessions = new Map(Object.entries(state.sessions));
-const feed: DropEvent[] = state.feed.slice(0, 40);
+/** Старые состояния могли хранить фейковые дропы ботов — в ленту они не попадают. */
+const feed: DropEvent[] = state.feed.filter((event) => !(event as DropEvent & { demo?: boolean }).demo).slice(0, 40);
 const audit: AuditEntry[] = state.audit.slice(0, 300);
 /** Серверные сиды переживают перезапуск: хеш, опубликованный до ролла, остаётся верным. */
 const secrets = new Map<string, string>(Object.entries(state.seeds));
 const invoices = new Map<string, Invoice>(state.invoices.slice(-500).map((invoice) => [invoice.id, invoice]));
+const deposits = new Map<string, SkinDeposit>(state.deposits.slice(-1000).map((deposit) => [deposit.id, deposit]));
 
 let flushTimer: NodeJS.Timeout | null = null;
 
@@ -93,6 +121,7 @@ function flush() {
           audit: audit.slice(0, 300),
           seeds: Object.fromEntries(secrets),
           invoices: [...invoices.values()].slice(-500),
+          deposits: [...deposits.values()].slice(-1000),
         }),
       );
     } catch (error) {
@@ -110,7 +139,7 @@ export function createUser(input: { name?: string; steamId?: string; balance?: n
     avatar: '',
     steamId: input.steamId ?? null,
     tradeUrl: '',
-    balance: input.balance ?? 5000,
+    balance: input.balance ?? 0,
     inventory: [],
     history: [],
     stats: { opened: 0, spent: 0, won: 0, best: 0, upgrades: 0, contracts: 0 },
@@ -217,6 +246,39 @@ export function userBySteamId(steamId: string): User | null {
 
 export function userById(id: string): User | null {
   return users.get(id) ?? null;
+}
+
+export function createDeposit(input: { userId: string; items: SkinDeposit['items']; totalValue: number }): SkinDeposit {
+  const at = new Date().toISOString();
+  const deposit: SkinDeposit = {
+    id: randomUUID(),
+    userId: input.userId,
+    items: input.items,
+    totalValue: input.totalValue,
+    status: 'pending',
+    createdAt: at,
+    updatedAt: at,
+  };
+  deposits.set(deposit.id, deposit);
+  flush();
+  return deposit;
+}
+
+export function depositById(id: string): SkinDeposit | null {
+  return deposits.get(id) ?? null;
+}
+
+export function saveDeposit(deposit: SkinDeposit) {
+  deposits.set(deposit.id, deposit);
+  flush();
+}
+
+export function depositsFor(userId: string): SkinDeposit[] {
+  return [...deposits.values()].filter((deposit) => deposit.userId === userId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function allDeposits(): SkinDeposit[] {
+  return [...deposits.values()].slice(-500);
 }
 
 export function allUsers(): User[] {

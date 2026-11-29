@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Ban, CheckCircle2, KeyRound, LogOut, Search, ShieldAlert, Wallet } from 'lucide-react';
-import type { AuditEntry, WithdrawalRequest } from '../../shared/types.ts';
+import type { AuditEntry, SkinDeposit, WithdrawalRequest } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
@@ -25,6 +25,7 @@ interface AdminUser {
 }
 
 type AdminWithdrawal = WithdrawalRequest & { userId: string; userName: string; userBlocked: boolean };
+type AdminDeposit = SkinDeposit & { userName: string; steamId: string | null; tradeUrl: string };
 
 interface Overview {
   totals: {
@@ -61,7 +62,10 @@ export function Admin() {
   const [busy, setBusy] = useState(false);
   const [withdrawals, setWithdrawals] = useState<AdminWithdrawal[]>([]);
   const [adminNote, setAdminNote] = useState('');
+  const [offerUrl, setOfferUrl] = useState('');
   const [wdBusy, setWdBusy] = useState<string | null>(null);
+  const [deposits, setDeposits] = useState<AdminDeposit[]>([]);
+  const [depBusy, setDepBusy] = useState<string | null>(null);
 
   const fail = useCallback(
     (error: unknown) => {
@@ -80,16 +84,18 @@ export function Admin() {
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list, queue] = await Promise.all([
+        const [head, list, queue, skinQueue] = await Promise.all([
           api.get<Overview>('/api/admin/overview', { 'x-admin-token': key }),
           api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, {
             'x-admin-token': key,
           }),
           api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', { 'x-admin-token': key }),
+          api.get<{ deposits: AdminDeposit[] }>('/api/admin/deposits', { 'x-admin-token': key }),
         ]);
         setOverview(head);
         setUsers(list.users);
         setWithdrawals(queue.requests);
+        setDeposits(skinQueue.deposits);
         setSelected((current) => {
           if (!current) return current;
           const fresh = list.users.find((user) => user.id === current.id);
@@ -143,16 +149,43 @@ export function Admin() {
     if (!token) return;
     setWdBusy(id);
     try {
-      await api.post(`/api/admin/withdrawals/${id}/status`, { status, note: adminNote || undefined }, {
-        'x-admin-token': token,
-      });
+      await api.post(
+        `/api/admin/withdrawals/${id}/status`,
+        { status, note: adminNote || undefined, offerUrl: offerUrl || undefined },
+        { 'x-admin-token': token },
+      );
       toast(status === 'done' ? 'Вывод закрыт как выданный' : status === 'sent' ? 'Оффер помечен отправленным' : 'Заявка отклонена', 'ok');
       setAdminNote('');
+      setOfferUrl('');
       void load(token, query);
     } catch (error) {
       fail(error);
     } finally {
       setWdBusy(null);
+    }
+  };
+
+  const reviewDeposit = async (id: string, action: 'accept' | 'reject') => {
+    if (!token) return;
+    setDepBusy(id);
+    try {
+      const data = await api.post<{ credited?: number; deposit: AdminDeposit }>(
+        `/api/admin/deposits/${id}/${action}`,
+        action === 'reject' ? { note: adminNote || 'обмен не получен' } : {},
+        { 'x-admin-token': token },
+      );
+      toast(
+        action === 'accept'
+          ? `Депозит принят: зачислено ${money(data.credited ?? data.deposit.totalValue)} капель в предметах`
+          : 'Депозит отклонён',
+        'ok',
+      );
+      setAdminNote('');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setDepBusy(null);
     }
   };
 
@@ -209,7 +242,7 @@ export function Admin() {
             </button>
           </form>
           <p className="adminHint">
-            В демо на VPS запустите сервер с <code>ADMIN_TOKEN=…</code> и откройте этот адрес заново.
+            Запустите сервер с <code>ADMIN_TOKEN=…</code> и откройте этот адрес заново.
           </p>
         </div>
       </div>
@@ -415,15 +448,26 @@ export function Admin() {
                   активных: {withdrawals.filter((entry) => entry.status === 'pending' || entry.status === 'sent').length}
                 </span>
               </div>
-              <label className="field adminNoteField">
-                <span>Комментарий к следующему действию (необязательно)</span>
-                <input
-                  value={adminNote}
-                  maxLength={160}
-                  onChange={(event) => setAdminNote(event.target.value)}
-                  placeholder="например: offer #123456789"
-                />
-              </label>
+              <div className="adminNoteGrid">
+                <label className="field adminNoteField">
+                  <span>Ссылка на обмен (для «оффер отправлен»)</span>
+                  <input
+                    value={offerUrl}
+                    maxLength={300}
+                    onChange={(event) => setOfferUrl(event.target.value)}
+                    placeholder="https://steamcommunity.com/tradeoffer/..."
+                  />
+                </label>
+                <label className="field adminNoteField">
+                  <span>Комментарий</span>
+                  <input
+                    value={adminNote}
+                    maxLength={160}
+                    onChange={(event) => setAdminNote(event.target.value)}
+                    placeholder="причина отказа или номер оффера"
+                  />
+                </label>
+              </div>
               {withdrawals.length === 0 ? (
                 <p className="adminEmpty">Заявок нет. Здесь появятся запросы пользователей.</p>
               ) : (
@@ -468,6 +512,62 @@ export function Admin() {
                           </button>
                         )}
                       </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+
+          <section className="section">
+            <div className="panel">
+              <div className="historyHead">
+                <h2>Депозиты скинов</h2>
+                <span className="historyHint">
+                  в ожидании: {deposits.filter((deposit) => deposit.status === 'pending').length}
+                </span>
+              </div>
+              {deposits.length === 0 ? (
+                <p className="adminEmpty">Заявок нет: пользователи смогут прислать скины после входа через Steam.</p>
+              ) : (
+                <ul className="depositAdminList">
+                  {deposits.map((deposit) => (
+                    <li className={`depositAdminRow status-${deposit.status}`} key={deposit.id}>
+                      <div className="depositAdminHead">
+                        <b>
+                          {deposit.userName} · {deposit.items.length} шт. · {money(deposit.totalValue)}
+                        </b>
+                        <span>
+                          {when(deposit.createdAt)} · steam {deposit.steamId ?? '—'}
+                        </span>
+                        <span className={`statusChip status-${deposit.status}`}>{deposit.status}</span>
+                      </div>
+                      <div className="depositAdminItems">
+                        {deposit.items.map((item) => (
+                          <span className="depositAdminItem" key={item.assetId} title={item.marketHashName}>
+                            <img src={item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                            {money(item.price)}
+                          </span>
+                        ))}
+                      </div>
+                      {deposit.status === 'pending' && (
+                        <div className="depositAdminActions">
+                          <button
+                            className="btn btnSm btnGreen"
+                            onClick={() => void reviewDeposit(deposit.id, 'accept')}
+                            disabled={depBusy === deposit.id}
+                          >
+                            <CheckCircle2 size={13} /> Обмен получен — зачислить
+                          </button>
+                          <button
+                            className="btn btnSm btnDanger"
+                            onClick={() => void reviewDeposit(deposit.id, 'reject')}
+                            disabled={depBusy === deposit.id}
+                          >
+                            <Ban size={13} /> Отклонить
+                          </button>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>

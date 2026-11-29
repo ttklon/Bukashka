@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { CreditCard, Landmark, Lock, Wallet } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CreditCard, Landmark, Loader2, Lock, RefreshCw, Wallet } from 'lucide-react';
+import type { Invoice, SkinDeposit, SteamAsset } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
@@ -7,27 +8,120 @@ import { useApp } from '../state.tsx';
 import { Coins } from '../components/Coins.tsx';
 
 const METHODS = [
-  { id: 'sbp', name: 'СБП', note: 'по номеру телефона или QR', fee: '0%', icon: <Landmark size={17} /> },
+  { id: 'sbp', name: 'СБП', note: 'по QR или номеру телефона', fee: '0%', icon: <Landmark size={17} /> },
   { id: 'card', name: 'Карта РФ', note: 'Мир, Visa, Mastercard', fee: '0%', icon: <CreditCard size={17} /> },
   { id: 'crypto', name: 'Крипта', note: 'USDT TRC-20, TON, BTC', fee: '1%', icon: <Wallet size={17} /> },
 ];
 
 const PRESETS = [500, 1000, 2500, 5000, 10000];
 
+const INVOICE_STATUS: Record<Invoice['status'], string> = {
+  pending: 'ждёт оплаты',
+  paid: 'оплачен',
+  cancelled: 'отменён',
+};
+
+const DEPOSIT_STATUS: Record<SkinDeposit['status'], string> = {
+  pending: 'проверяем',
+  accepted: 'принят',
+  rejected: 'отклонён',
+};
+
+type Tab = 'balance' | 'skins';
+type PricedAsset = SteamAsset & { price: number; matched: boolean };
+
+function statusClass(status: string) {
+  return status === 'paid' || status === 'accepted' ? 'ok' : status === 'cancelled' || status === 'rejected' ? 'bad' : 'wait';
+}
+
 export function Deposit() {
   const { user, toast, setAuthOpen, refresh } = useApp();
+  const [tab, setTab] = useState<Tab>('balance');
   const [amount, setAmount] = useState(1000);
   const [busy, setBusy] = useState(false);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [activeInvoice, setActiveInvoice] = useState<Invoice | null>(null);
+  const [payConfigured, setPayConfigured] = useState<boolean | null>(null);
+
+  const [assets, setAssets] = useState<PricedAsset[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [deposits, setDeposits] = useState<SkinDeposit[]>([]);
+  const [skinLoading, setSkinLoading] = useState(false);
+  const [skinError, setSkinError] = useState<string | null>(null);
+  const polling = useRef<number | null>(null);
+
+  const loadInvoices = useCallback(async () => {
+    if (!user) return;
+    try {
+      const data = await api.get<{ invoices: Invoice[] }>('/api/wallet/invoices');
+      setInvoices(data.invoices);
+    } catch {
+      /* гость */
+    }
+  }, [user]);
+
+  const loadDeposits = useCallback(async () => {
+    if (!user) return;
+    try {
+      const data = await api.get<{ deposits: SkinDeposit[] }>('/api/deposits');
+      setDeposits(data.deposits);
+    } catch {
+      /* гость */
+    }
+  }, [user]);
 
   useEffect(() => {
+    void api
+      .get<{ payments: { configured: boolean } }>('/api/stats')
+      .then((data) => setPayConfigured(data.payments.configured))
+      .catch(() => setPayConfigured(false));
+  }, []);
+
+  useEffect(() => {
+    void loadInvoices();
+    void loadDeposits();
+  }, [loadInvoices, loadDeposits]);
+
+  /* Возврат с оплаты: ?invoice=<id> — опрашиваем статус, пока провайдер не подтвердит. */
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const paid = Number(params.get('paid'));
-    if (!paid) return;
-    toast(`Баланс пополнен на ${money(paid)} капель`, 'ok');
-    void refresh();
-    params.delete('paid');
-    const query = params.toString();
-    window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+    const invoiceId = params.get('invoice');
+    const preset = Number(params.get('amount'));
+    if (preset) setAmount(Math.min(50_000, Math.max(100, Math.round(preset))));
+    if (!invoiceId) return;
+
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const data = await api.get<{ invoice: Invoice; balance: number }>(`/api/wallet/invoices/${invoiceId}`);
+        if (cancelled) return;
+        setActiveInvoice(data.invoice);
+        if (data.invoice.status === 'paid') {
+          toast(`Баланс пополнен на ${money(data.invoice.amount)} капель`, 'ok');
+          void refresh();
+          void loadInvoices();
+          if (polling.current) window.clearInterval(polling.current);
+        } else if (data.invoice.status === 'cancelled') {
+          toast('Платёж отменён провайдером', 'error');
+          if (polling.current) window.clearInterval(polling.current);
+        }
+      } catch {
+        /* сеть */
+      }
+    };
+    void check();
+    polling.current = window.setInterval(check, 3000);
+    const stopAt = window.setTimeout(() => {
+      if (polling.current) window.clearInterval(polling.current);
+    }, 120_000);
+
+    const clean = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${clean ? `?${clean}` : ''}`);
+    return () => {
+      cancelled = true;
+      if (polling.current) window.clearInterval(polling.current);
+      window.clearTimeout(stopAt);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -37,23 +131,64 @@ export function Deposit() {
       return;
     }
     if (amount < 100) {
-      toast('Минимум 100 капель', 'error');
+      toast('Минимум 100 рублей', 'error');
       return;
     }
     setBusy(true);
     try {
-      const data = await api.post<{ payUrl: string | null; demo: boolean }>('/api/wallet/invoices', { amount });
+      const data = await api.post<{ invoice: Invoice; payUrl: string | null }>('/api/wallet/invoices', { amount });
+      setActiveInvoice(data.invoice);
+      void loadInvoices();
       if (data.payUrl) {
         window.location.href = data.payUrl;
         return;
       }
-      toast('Счёт создан. Перенаправляем к провайдеру…', 'ok');
+      toast('Счёт создан, но провайдер не вернул ссылку — напишите в поддержку', 'error');
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не удалось создать счёт', 'error');
     } finally {
       setBusy(false);
     }
   };
+
+  const reloadAssets = async () => {
+    setSkinLoading(true);
+    setSkinError(null);
+    try {
+      const data = await api.get<{ assets: PricedAsset[] }>('/api/steam/inventory');
+      setAssets(data.assets);
+      setSelected([]);
+    } catch (error) {
+      setSkinError(error instanceof ApiError ? error.message : 'Steam не ответил');
+    } finally {
+      setSkinLoading(false);
+    }
+  };
+
+  const createDeposit = async () => {
+    if (!user) {
+      setAuthOpen(true);
+      return;
+    }
+    if (selected.length === 0) {
+      toast('Выберите хотя бы один предмет', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const data = await api.post<{ deposit: SkinDeposit }>('/api/deposits', { assetIds: selected });
+      toast(`Заявка на ${data.deposit.items.length} предметов создана`, 'ok');
+      setSelected([]);
+      void loadDeposits();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не удалось создать заявку', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectedAssets = assets.filter((asset) => selected.includes(asset.assetId));
+  const selectedValue = selectedAssets.reduce((sum, asset) => sum + asset.price, 0);
 
   return (
     <div className="container page depositPage">
@@ -62,150 +197,293 @@ export function Deposit() {
           <span className="eyebrow">Баланс</span>
           <h1>Пополнение</h1>
           <p>
-            Рубль — одна капля. Капли тратятся на кейсы и апгрейды, вывести их деньгами нельзя: наружу уходят только
-            скины трейд-ботом. Ниже — честное демо: суммы начисляются без оплаты.
+            Рубль — одна капля. Пополнение идёт через ЮKassa: после оплаты провайдер подтверждает платёж, и только
+            тогда капли попадают на баланс. Или заведите скины из Steam — они станут предметами инвентаря.
           </p>
         </div>
-        <Link className="btn btnSm" to="/how">
+        <Link className="btn btnSm" to="/legal">
           Правила и лимиты
         </Link>
       </div>
 
-      <div className="depositLayout">
-        <section className="panel depositForm">
-          <div className="depositFormHead">
-            <div>
-              <span className="eyebrow">Сумма</span>
-              <h2>Сколько зачислить</h2>
-            </div>
-            {user && (
-              <span className="depositBalance">
-                сейчас <Coins value={user.balance} size={12} />
-              </span>
-            )}
-          </div>
-
-          <label className="field">
-            <span>Сумма, ₽</span>
-            <input
-              type="number"
-              min={100}
-              max={50000}
-              step={100}
-              value={amount}
-              onChange={(event) => setAmount(Math.min(50000, Math.max(0, Number(event.target.value))))}
-            />
-          </label>
-
-          <div className="amountRow">
-            {PRESETS.map((value) => (
-              <button key={value} aria-pressed={amount === value} onClick={() => setAmount(value)}>
-                {money(value)}
-              </button>
-            ))}
-          </div>
-
-          <div className="convertLine">
-            <span>{money(amount)} ₽</span>
-            <span aria-hidden="true">→</span>
-            <Coins value={amount} size={13} />
-          </div>
-
-          <button className="btn btnGreen btnBlock depositCta" onClick={() => void submit()} disabled={busy || amount < 100}>
-            {busy ? 'Создаём счёт…' : `Перейти к оплате ${money(amount)} ₽`}
-          </button>
-
-          <p className="depositFine">
-            <Lock size={13} aria-hidden="true" />
-            Счёт создаётся на сервере, зачисление проходит только после подтверждения провайдера (вебхук с
-            HMAC-подписью), запись идёт в леджер. В демо-режиме открывается касса-заглушка: деньги не списываются,
-            но весь путь счёта — от создания до идемпотентного зачисления — настоящий.
-          </p>
-        </section>
-
-        <aside className="depositSide">
-          <section className="panel">
-            <h2>Способы оплаты</h2>
-            <p className="depositSideNote">Подключаются вместе с платежами. Пока перечислены как план, а не как кнопки.</p>
-            <ul className="payMethods">
-              {METHODS.map((method) => (
-                <li className="payMethod" key={method.id}>
-                  <span className="payIcon" aria-hidden="true">
-                    {method.icon}
-                  </span>
-                  <span className="payBody">
-                    <b>{method.name}</b>
-                    <em>{method.note}</em>
-                  </span>
-                  <span className="payFee">{method.fee}</span>
-                  <span className="paySoon">скоро</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <section className="panel">
-            <h2>Лимиты</h2>
-            <dl className="depositFacts">
-              <div>
-                <dt>Минимум</dt>
-                <dd>100 ₽</dd>
-              </div>
-              <div>
-                <dt>Максимум за раз</dt>
-                <dd>50 000 ₽</dd>
-              </div>
-              <div>
-                <dt>Курс</dt>
-                <dd>1 ₽ = 1 капля</dd>
-              </div>
-              <div>
-                <dt>Вывод денег</dt>
-                <dd>нет, только скины</dd>
-              </div>
-              <div>
-                <dt>Комиссия площадки</dt>
-                <dd>заложена в цену кейса</dd>
-              </div>
-            </dl>
-            {user && (
-              <Link className="btn btnSm btnBlock" to="/bonus" style={{ marginBlockStart: '0.6rem' }}>
-                Ввести промокод
-              </Link>
-            )}
-          </section>
-        </aside>
+      <div className="depositTabs" role="tablist" aria-label="Способ пополнения">
+        <button role="tab" aria-selected={tab === 'balance'} className={tab === 'balance' ? 'isOn' : ''} onClick={() => setTab('balance')}>
+          Деньги
+        </button>
+        <button role="tab" aria-selected={tab === 'skins'} className={tab === 'skins' ? 'isOn' : ''} onClick={() => setTab('skins')}>
+          Скины из Steam
+        </button>
       </div>
 
-      <section className="section">
-        <div className="sectionHead">
-          <div>
-            <span className="eyebrow">Как будет на проде</span>
-            <h2 className="sectionTitle">Платёж в три шага</h2>
+      {tab === 'balance' ? (
+        <>
+          {activeInvoice && activeInvoice.status === 'pending' && (
+            <div className="invoiceBar" role="status">
+              <span className="invoiceSpinner" aria-hidden="true" />
+              <span>
+                Счёт на {money(activeInvoice.amount)} ₽ ждёт оплаты. Как только провайдер подтвердит платёж, капли
+                зачислятся автоматически — страницу можно не обновлять.
+              </span>
+              {activeInvoice.confirmationUrl && (
+                <a className="btn btnSm" href={activeInvoice.confirmationUrl}>
+                  Открыть кассу
+                </a>
+              )}
+            </div>
+          )}
+
+          <div className="depositLayout">
+            <section className="panel depositForm">
+              <div className="depositFormHead">
+                <div>
+                  <span className="eyebrow">Сумма</span>
+                  <h2>Сколько зачислить</h2>
+                </div>
+                {user && (
+                  <span className="depositBalance">
+                    сейчас <Coins value={user.balance} size={12} />
+                  </span>
+                )}
+              </div>
+
+              <label className="field">
+                <span>Сумма, ₽</span>
+                <input
+                  type="number"
+                  min={100}
+                  max={50000}
+                  step={100}
+                  value={amount}
+                  onChange={(event) => setAmount(Math.min(50000, Math.max(0, Number(event.target.value))))}
+                />
+              </label>
+
+              <div className="amountRow">
+                {PRESETS.map((value) => (
+                  <button key={value} aria-pressed={amount === value} onClick={() => setAmount(value)}>
+                    {money(value)}
+                  </button>
+                ))}
+              </div>
+
+              <div className="convertLine">
+                <span>{money(amount)} ₽</span>
+                <span aria-hidden="true">→</span>
+                <Coins value={amount} size={13} />
+              </div>
+
+              <button
+                className="btn btnGreen btnBlock depositCta"
+                onClick={() => void submit()}
+                disabled={busy || amount < 100 || payConfigured === false}
+              >
+                {busy ? 'Создаём счёт…' : `Перейти к оплате ${money(amount)} ₽`}
+              </button>
+
+              {payConfigured === false && (
+                <p className="depositWarn">
+                  Оплата пока не подключена: на сервере нет ключей магазина. Ничего не «начисляется» в обход
+                  провайдера — это принципиально.
+                </p>
+              )}
+
+              <p className="depositFine">
+                <Lock size={13} aria-hidden="true" />
+                Сервер создаёт счёт с идемпотентным ключом, провайдер присылает вебхук, мы перепроверяем платёж
+                запросом к API и только потом пишем пополнение в леджер. Повторный вебхук не начислит второй раз.
+              </p>
+            </section>
+
+            <aside className="depositSide">
+              <section className="panel">
+                <h2>Способы оплаты</h2>
+                <p className="depositSideNote">ЮKassa: карты РФ и СБП. Остальное — по мере подключения.</p>
+                <ul className="payMethods">
+                  {METHODS.map((method) => (
+                    <li className="payMethod" key={method.id}>
+                      <span className="payIcon" aria-hidden="true">
+                        {method.icon}
+                      </span>
+                      <span className="payBody">
+                        <b>{method.name}</b>
+                        <em>{method.note}</em>
+                      </span>
+                      <span className="payFee">{method.fee}</span>
+                      <span className={method.id === 'sbp' || method.id === 'card' ? 'paySoon payLive' : 'paySoon'}>
+                        {method.id === 'sbp' || method.id === 'card' ? 'ЮKassa' : 'позже'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+
+              <section className="panel">
+                <h2>Лимиты</h2>
+                <dl className="depositFacts">
+                  <div>
+                    <dt>Минимум</dt>
+                    <dd>100 ₽</dd>
+                  </div>
+                  <div>
+                    <dt>Максимум за раз</dt>
+                    <dd>50 000 ₽</dd>
+                  </div>
+                  <div>
+                    <dt>Курс</dt>
+                    <dd>1 ₽ = 1 капля</dd>
+                  </div>
+                  <div>
+                    <dt>Вывод денег</dt>
+                    <dd>нет, только скины</dd>
+                  </div>
+                </dl>
+              </section>
+            </aside>
           </div>
-          <p className="sectionNote">
-            Никакой «магии»: провайдер присылает подписанный вебхук, сервер сверяет сумму и id, пишет двойную запись.
-            Повторный вебхук не начислит второй раз.
-          </p>
-        </div>
-        <div className="depositSteps">
-          <div className="depositStep">
-            <span>01</span>
-            <b>Создание счёта</b>
-            <p>Сервер фиксирует сумму, курс и idempotency-ключ, отдаёт ссылку провайдера.</p>
-          </div>
-          <div className="depositStep">
-            <span>02</span>
-            <b>Вебхук с подписью</b>
-            <p>Проверяем HMAC, сумму и статус. Несовпадение — отказ и алерт в админку.</p>
-          </div>
-          <div className="depositStep">
-            <span>03</span>
-            <b>Леджер и баланс</b>
-            <p>Две строки: дебет провайдера и кредит капель. Баланс считается из леджера, а не «правится».</p>
-          </div>
-        </div>
-      </section>
+
+          {user && invoices.length > 0 && (
+            <section className="section">
+              <div className="sectionHead">
+                <div>
+                  <span className="eyebrow">Счета</span>
+                  <h2 className="sectionTitle">История платежей</h2>
+                </div>
+                <button className="btn btnSm" onClick={() => void loadInvoices()}>
+                  <RefreshCw size={13} /> Обновить
+                </button>
+              </div>
+              <ul className="invoiceList">
+                {invoices.map((invoice) => (
+                  <li className="invoiceRow" key={invoice.id}>
+                    <code>{invoice.id.slice(0, 8)}</code>
+                    <span>{new Date(invoice.createdAt).toLocaleString('ru-RU')}</span>
+                    <span className={`statusPill ${statusClass(invoice.status)}`}>{INVOICE_STATUS[invoice.status]}</span>
+                    <b>
+                      <Coins value={invoice.amount} size={11} />
+                    </b>
+                    {invoice.status === 'pending' && invoice.confirmationUrl && (
+                      <a className="btn btnSm" href={invoice.confirmationUrl}>
+                        Оплатить
+                      </a>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
+      ) : (
+        <>
+          <section className="panel skinPanel">
+            <div className="skinHead">
+              <div>
+                <span className="eyebrow">Steam-инвентарь</span>
+                <h2>Завести скины</h2>
+                <p className="skinNote">
+                  Показываем только предметы CS2, которые можно передать. Стоимость считаем по своему каталогу.
+                  После заявки администратор подтверждает получение обмена — тогда предметы появятся в инвентаре.
+                </p>
+              </div>
+              {user?.steamId ? (
+                <button className="btn btnSm" onClick={() => void reloadAssets()} disabled={skinLoading}>
+                  {skinLoading ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} Загрузить инвентарь
+                </button>
+              ) : null}
+            </div>
+
+            {!user ? (
+              <div className="empty small">
+                <p>Заведите скины после входа: нужен Steam ID и открытый инвентарь.</p>
+                <button className="btn btnSm" onClick={() => setAuthOpen(true)}>
+                  Войти
+                </button>
+              </div>
+            ) : !user.steamId ? (
+              <div className="empty small">
+                <p>Профиль без Steam ID. Войдите через Steam, чтобы мы увидели инвентарь CS2.</p>
+                <a className="btn btnSm" href="/auth/steam">
+                  Войти через Steam
+                </a>
+              </div>
+            ) : assets.length === 0 ? (
+              <div className="empty small">
+                <p>
+                  Нажмите «Загрузить инвентарь». Steam должен быть доступен, а инвентарь — открытым. Если предметов
+                  нет, значит они не подходят под передачу или не входят в каталог.
+                </p>
+                {skinError && <p className="depositWarn">{skinError}</p>}
+              </div>
+            ) : (
+              <>
+                <div className="skinGrid">
+                  {assets.map((asset) => {
+                    const active = selected.includes(asset.assetId);
+                    const disabled = !asset.matched || asset.price <= 0;
+                    return (
+                      <button
+                        key={asset.assetId}
+                        className={`skinCard${active ? ' isOn' : ''}${disabled ? ' isDisabled' : ''}`}
+                        onClick={() =>
+                          setSelected((current) =>
+                            current.includes(asset.assetId)
+                              ? current.filter((id) => id !== asset.assetId)
+                              : [...current, asset.assetId],
+                          )
+                        }
+                        disabled={disabled}
+                        aria-pressed={active}
+                        title={disabled ? 'Нет в каталоге — не принимаем' : asset.marketHashName}
+                      >
+                        <img src={asset.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                        <span>{asset.marketHashName}</span>
+                        {disabled ? <em>нет в каталоге</em> : <Coins value={asset.price} size={10} />}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="skinFoot">
+                  <span>
+                    выбрано <b>{selected.length}</b> · <Coins value={selectedValue} size={11} />
+                  </span>
+                  <button className="btn btnGreen" onClick={() => void createDeposit()} disabled={busy || selected.length === 0}>
+                    Отправить заявку
+                  </button>
+                </div>
+              </>
+            )}
+          </section>
+
+          {user && deposits.length > 0 && (
+            <section className="section">
+              <div className="sectionHead">
+                <div>
+                  <span className="eyebrow">Заявки</span>
+                  <h2 className="sectionTitle">Депозиты</h2>
+                </div>
+                <button className="btn btnSm" onClick={() => void loadDeposits()}>
+                  <RefreshCw size={13} /> Обновить
+                </button>
+              </div>
+              <ul className="invoiceList">
+                {deposits.map((deposit) => (
+                  <li className="invoiceRow" key={deposit.id}>
+                    <code>{deposit.id.slice(0, 8)}</code>
+                    <span>{new Date(deposit.createdAt).toLocaleString('ru-RU')}</span>
+                    <span>{deposit.items.length} шт.</span>
+                    <span className={`statusPill ${statusClass(deposit.status)}`}>{DEPOSIT_STATUS[deposit.status]}</span>
+                    <b>
+                      <Coins value={deposit.totalValue} size={11} />
+                    </b>
+                  </li>
+                ))}
+              </ul>
+              <p className="historyHint">
+                Предметы попадают в инвентарь только после подтверждения обмена. До этого они остаются в Steam.
+              </p>
+            </section>
+          )}
+        </>
+      )}
     </div>
   );
 }

@@ -509,7 +509,7 @@ export function CasePage({ id }: { id: string }) {
           Быстро
         </span>
         <span className="openBarHint">
-          {user ? `Баланс: ${money(user.balance)} капель` : 'Нужен вход: Steam или демо-профиль'}
+          {user ? `Баланс: ${money(user.balance)} капель` : 'Нужен вход через Steam'}
         </span>
       </div>
 

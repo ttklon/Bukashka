@@ -18,7 +18,7 @@ const raw: RawCatalog = JSON.parse(readFileSync(catalogPath, 'utf8'));
 
 /**
  * Снимок цен Steam Market (data/prices.json), который обновляет tools/sync-prices.ts
- * на VPS. Пока файла нет — работает формула по редкости, честно помеченная как демо.
+ * на VPS. Пока файла нет — работает формула по редкости, честно помеченная как оценка.
  */
 const pricesPath = fileURLToPath(new URL('../../data/prices.json', import.meta.url));
 const priceSnapshot: { updatedAt?: string; source?: string; prices?: Record<string, number> } = existsSync(pricesPath)
@@ -319,6 +319,38 @@ export function searchTargets(options: { q?: string; min?: number; max?: number;
   const offset = Math.max(0, options.offset ?? 0);
   const limit = Math.min(120, Math.max(1, options.limit ?? 60));
   return { total: list.length, items: list.slice(offset, offset + limit) };
+}
+
+const WEAR_SUFFIX: Record<string, Wear> = {
+  'Factory New': 'Factory New',
+  'Minimal Wear': 'Minimal Wear',
+  'Field-Tested': 'Field-Tested',
+  'Well-Worn': 'Well-Worn',
+  'Battle-Scarred': 'Battle-Scarred',
+};
+
+/** Нормализует market_hash_name Steam к имени скина из каталога. */
+export function parseMarketHashName(marketHashName: string): { base: string; wear: Wear | null } {
+  let name = marketHashName.trim();
+  const wearMatch = name.match(/\s\((Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle-Scarred)\)$/);
+  const wear = wearMatch ? WEAR_SUFFIX[wearMatch[1]] ?? null : null;
+  if (wearMatch) name = name.slice(0, wearMatch.index).trim();
+  name = name.replace(/^StatTrak™\s+/i, '').replace(/^StatTrak\s+/i, '').replace(/^★\s+StatTrak™\s+/i, '★ ');
+  return { base: name, wear };
+}
+
+let marketIndex: Map<string, Skin> | null = null;
+
+export function skinByMarketHashName(marketHashName: string): { skin: Skin; wear: Wear | null } | null {
+  if (!marketIndex) {
+    marketIndex = new Map();
+    for (const skin of skinsById.values()) {
+      marketIndex.set(skin.name.toLowerCase(), skin);
+    }
+  }
+  const { base, wear } = parseMarketHashName(marketHashName);
+  const skin = marketIndex.get(base.toLowerCase());
+  return skin ? { skin, wear } : null;
 }
 
 export function nearestTarget(price: number): Item | null {

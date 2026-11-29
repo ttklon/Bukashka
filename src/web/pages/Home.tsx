@@ -83,7 +83,7 @@ export function Home() {
     <div className="container page home">
       <section className="banner" aria-labelledby="catalog-title">
         <div className="bannerCopy">
-          <span className="bannerTag">Counter-Strike 2 · демо</span>
+          <span className="bannerTag">Counter-Strike 2</span>
           <h1 id="catalog-title">
             Кейсы <em>CS2</em>
           </h1>

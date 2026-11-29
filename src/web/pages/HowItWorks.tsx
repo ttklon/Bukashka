@@ -39,7 +39,7 @@ export function HowItWorks() {
         Как устроен BUBS DROP
       </h1>
       <p style={{ color: 'var(--muted)', maxWidth: '66ch' }}>
-        Короткая версия без маркетинга: что происходит с кейсом, откуда берутся шансы и где заканчивается демо.
+        Короткая версия без маркетинга: что происходит с кейсом, откуда берутся шансы и как устроены деньги.
       </p>
 
       <div className="steps" style={{ marginBlockStart: '2rem' }}>
@@ -66,7 +66,7 @@ export function HowItWorks() {
             </li>
             <li>
               <span aria-hidden="true">·</span>
-              Продажа предмета на баланс, демо-пополнение, live-лента дропов по SSE.
+              Продажа предмета на баланс, пополнение через ЮKassa, live-лента дропов по SSE.
             </li>
             <li>
               <span aria-hidden="true">·</span>

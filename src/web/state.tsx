@@ -23,7 +23,8 @@ interface AppState {
   depositOpen: boolean;
   setDepositOpen: (open: boolean) => void;
   logout: () => Promise<void>;
-  demoLogin: () => Promise<void>;
+  devLogin: () => Promise<void>;
+  devLoginAvailable: boolean;
   muted: boolean;
   toggleMuted: () => void;
   requireUser: () => boolean;
@@ -44,6 +45,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [muted, setMutedState] = useState(isMuted);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(() => localStorage.getItem('bubs:motion') === 'reduced');
+  const [devLoginAvailable, setDevLoginAvailable] = useState(false);
   const counter = useRef(0);
 
   useEffect(() => {
@@ -77,14 +79,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void refresh();
+    void api
+      .get<{ available: boolean }>('/api/auth/dev/available')
+      .then((data) => setDevLoginAvailable(data.available))
+      .catch(() => setDevLoginAvailable(false));
   }, [refresh]);
 
-  const demoLogin = useCallback(async () => {
+  const devLogin = useCallback(async () => {
     try {
-      const data = await api.post<{ user: User }>('/api/auth/demo');
+      const data = await api.post<{ user: User }>('/api/auth/dev');
       setUser(data.user);
       setAuthOpen(false);
-      toast('Демо-профиль создан: 5 000 капель на балансе', 'ok');
+      toast('Тестовый профиль создан — только для разработки', 'ok');
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не удалось войти', 'error');
     }
@@ -125,7 +131,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       depositOpen,
       setDepositOpen,
       logout,
-      demoLogin,
+      devLogin,
+      devLoginAvailable,
       muted,
       toggleMuted,
       requireUser,
@@ -144,7 +151,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       authOpen,
       depositOpen,
       logout,
-      demoLogin,
+      devLogin,
+      devLoginAvailable,
       muted,
       toggleMuted,
       requireUser,

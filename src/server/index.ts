@@ -7,15 +7,19 @@ import { fileURLToPath } from 'node:url';
 import type {
   CaseDetails,
   ContractResult,
+  DepositItem,
   DropEvent,
   HistoryEntry,
   OpenResult,
+  SteamAsset,
   UpgradeResult,
   User,
+  Wear,
   WithdrawalRequest,
   WithdrawalStatus,
 } from '../shared/types.ts';
 import {
+  canonicalItem,
   caseCount,
   drawItem,
   findTarget,
@@ -23,24 +27,31 @@ import {
   itemCount,
   listCases,
   nearestTarget,
+  priceFor,
   priceSource,
   randomItemOf,
   rawCase,
   searchTargets,
+  skinByMarketHashName,
 } from '../shared/catalog.ts';
 import { CURRENCY } from '../shared/currency.ts';
 import { hexToUnit, hmac256, provableRoll } from '../shared/rng.ts';
 import {
   addAudit,
   addHistory,
+  allDeposits,
   allInvoices,
   allUsers,
   applyBalance,
   auditSnapshot,
+  createDeposit,
   createInvoice,
   createSession,
+  depositById,
+  depositsFor,
   invoiceById,
   invoiceFor,
+  saveDeposit,
   saveInvoice,
   createUser,
   dropSession,
@@ -55,8 +66,11 @@ import {
   userBySession,
   userBySteamId,
 } from './store.ts';
+import { createProviderPayment, fetchProviderPayment, paymentsConfigured } from './payments.ts';
+import { fetchSteamInventory } from './steam.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
+const STEAM_OPENID_BASE = (process.env.STEAM_OPENID_BASE ?? 'https://steamcommunity.com').replace(/\/+$/, '');
 const HOST = process.env.HOST ?? '0.0.0.0';
 const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
 const SESSION_COOKIE = 'bubs_sid';
@@ -140,15 +154,24 @@ function publicUser(user: User): Omit<User, 'serverSeedHash'> & { serverSeedHash
   return { ...user, avatar: user.avatar };
 }
 
-app.post('/api/auth/demo', async (req, reply) => {
-  if (process.env.AUTH_DEMO === 'off') {
-    return reply.status(403).send({ error: 'Демо-вход отключён', code: 'demo_off' });
-  }
-  if (limited(`ip:${req.ip}`, 20, 600_000)) {
-    return reply.status(429).send({ error: 'Слишком много демо-профилей с одного адреса', code: 'rate_limited' });
+/**
+ * Вход для локальной разработки. В production его нет физически:
+ * роут отвечает 404, если NODE_ENV=production или DEV_LOGIN не включён.
+ */
+const DEV_LOGIN = process.env.NODE_ENV !== 'production' && process.env.DEV_LOGIN === 'on';
+
+app.get('/api/auth/dev/available', async () => ({ available: DEV_LOGIN }));
+
+app.post('/api/auth/dev', async (req, reply) => {
+  if (!DEV_LOGIN) return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
+  if (limited(`ip:${req.ip}`, 30, 600_000)) {
+    return reply.status(429).send({ error: 'Слишком много dev-профилей с одного адреса', code: 'rate_limited' });
   }
   const body = (req.body ?? {}) as { name?: string };
-  const user = createUser({ name: typeof body.name === 'string' ? body.name : undefined });
+  const user = createUser({
+    name: typeof body.name === 'string' ? body.name : undefined,
+    balance: Number(process.env.DEV_LOGIN_BALANCE ?? 5000),
+  });
   const token = createSession(user.id);
   reply.setCookie(SESSION_COOKIE, token, {
     path: '/',
@@ -181,7 +204,7 @@ app.get('/auth/steam', async (req, reply) => {
 <div style="max-width:520px">
   <h1 style="font-size:22px;margin:0 0 8px">Steam-вход ещё не настроен</h1>
   <p style="color:#8e8b83;margin:0 0 16px">Задайте на сервере <code>STEAM_REALM=https://bubsdrop.fan</code> и укажите
-  <code>https://bubsdrop.fan/auth/steam/callback</code> в настройках OpenID. До этого работает демо-профиль.</p>
+  <code>https://bubsdrop.fan/auth/steam/callback</code> в настройках OpenID. До этого вход через Steam недоступен.</p>
   <a href="/" style="display:inline-block;background:#ff3d6e;color:#2a0b12;text-decoration:none;font-weight:700;padding:10px 16px;border-radius:6px">Вернуться на сайт</a>
 </div></body></html>`);
   }
@@ -193,7 +216,7 @@ app.get('/auth/steam', async (req, reply) => {
     'openid.identity': 'http://specs.openid.net/auth/2.0/identifier_select',
     'openid.claimed_id': 'http://specs.openid.net/auth/2.0/identifier_select',
   });
-  return reply.redirect(`https://steamcommunity.com/openid/login?${params}`);
+  return reply.redirect(`${STEAM_OPENID_BASE}/openid/login?${params}`);
 });
 
 app.get('/auth/steam/callback', async (req, reply) => {
@@ -209,7 +232,7 @@ app.get('/auth/steam/callback', async (req, reply) => {
   verify.set('openid.mode', 'check_authentication');
 
   try {
-    const response = await fetch('https://steamcommunity.com/openid/login', {
+    const response = await fetch(`${STEAM_OPENID_BASE}/openid/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: verify,
@@ -299,7 +322,9 @@ app.get('/api/stats', async () => ({
   prices: priceSource,
   currency: CURRENCY,
   upgrade: { edge: UPGRADE_EDGE, minChance: UPGRADE_MIN_CHANCE, maxChance: UPGRADE_MAX_CHANCE },
-  payments: { provider: PAYMENT_PROVIDER, demo: PAYMENT_PROVIDER === 'mock' },
+  payments: { provider: 'yookassa', configured: paymentsConfigured(), currency: 'RUB', min: 100, max: 50_000 },
+  steam: { login: Boolean(process.env.STEAM_REALM), deposits: true, apiKey: Boolean(process.env.STEAM_API_KEY) },
+  devLogin: DEV_LOGIN,
 }));
 
 /* ─────────────────────────── витрина апгрейда ─────────────────────────── */
@@ -344,32 +369,6 @@ app.post('/api/me/name', async (req, reply) => {
   updateUser(user);
   return { user: publicUser(user) };
 });
-
-app.post('/api/wallet/demo-topup', async (req, reply) => {
-  const user = requireUser(req, reply);
-  if (!user) return;
-  if (selfExcluded(user)) {
-    return reply.status(403).send({ error: 'Пополнения выключены на время паузы', code: 'self_excluded' });
-  }
-  if (process.env.DEMO_TOPUP === 'off') {
-    return reply.status(403).send({ error: 'Демо-пополнение отключено', code: 'demo_off' });
-  }
-  const { amount } = (req.body ?? {}) as { amount?: number };
-  const value = Math.min(50_000, Math.max(100, Math.round(Number(amount) || 1000)));
-  applyBalance(user, value, 'deposit', 'демо-пополнение');
-  user.depositedTotal += value;
-  addHistory(user, {
-    id: randomUUID(),
-    kind: 'deposit',
-    title: 'Пополнение (демо)',
-    value,
-    at: new Date().toISOString(),
-    detail: 'баланс пополнен без оплаты',
-  });
-  updateUser(user);
-  return { balance: user.balance, depositedTotal: user.depositedTotal };
-});
-
 
 /* ─────────────────────────── ответственная игра ─────────────────────────── */
 
@@ -453,9 +452,12 @@ app.post('/api/me/self-exclusion', async (req, reply) => {
 
 /* ─────────────────────────── счета на оплату ─────────────────────────── */
 
-const PAYMENT_PROVIDER = process.env.PAYMENT_PROVIDER ?? 'mock';
-const PAYMENT_SECRET = process.env.PAYMENT_SECRET ?? `dev-${randomUUID()}`;
-const invoiceSignature = (id: string, amount: number) => hmac256(PAYMENT_SECRET, `${id}:${amount}`);
+const PUBLIC_URL = (process.env.PUBLIC_URL ?? process.env.STEAM_REALM ?? '').replace(/\/+$/, '');
+const PROVIDER = 'yookassa';
+
+function paymentsReady(): boolean {
+  return paymentsConfigured() && Boolean(PUBLIC_URL);
+}
 
 function settleInvoice(invoiceId: string) {
   const invoice = invoiceById(invoiceId);
@@ -481,22 +483,64 @@ function settleInvoice(invoiceId: string) {
   return { ok: true as const, invoice, already: false };
 }
 
+/** Перепроверяет платёж у провайдера: вебхуку и возврату из браузера не доверяем. */
+async function syncInvoice(invoiceId: string) {
+  const invoice = invoiceById(invoiceId);
+  if (!invoice || invoice.status !== 'pending' || !invoice.providerId) return invoice;
+  const payment = await fetchProviderPayment(invoice.providerId);
+  if (!payment) return invoice;
+  if (payment.status === 'succeeded') {
+    if (payment.amount !== invoice.amount || payment.currency !== 'RUB') {
+      invoice.status = 'cancelled';
+      invoice.cancelledAt = new Date().toISOString();
+      saveInvoice(invoice);
+      return invoice;
+    }
+    settleInvoice(invoice.id);
+  } else if (payment.status === 'canceled') {
+    invoice.status = 'cancelled';
+    invoice.cancelledAt = new Date().toISOString();
+    saveInvoice(invoice);
+  }
+  return invoiceById(invoiceId);
+}
+
 app.post('/api/wallet/invoices', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
   if (selfExcluded(user)) {
     return reply.status(403).send({ error: 'Пополнения выключены на время паузы', code: 'self_excluded' });
   }
+  if (!paymentsReady()) {
+    return reply.status(503).send({
+      error: 'Оплата пока не подключена: нужны ключи магазина и публичный домен',
+      code: 'payments_unavailable',
+    });
+  }
   const { amount } = (req.body ?? {}) as { amount?: number };
   const value = Math.min(50_000, Math.max(100, Math.round(Number(amount) || 1000)));
-  const invoice = createInvoice(user.id, value, PAYMENT_PROVIDER);
-  const checkout = PAYMENT_PROVIDER === 'mock' ? `/api/wallet/invoices/${invoice.id}/checkout` : null;
-  return {
-    invoice,
-    provider: PAYMENT_PROVIDER,
-    payUrl: checkout,
-    demo: PAYMENT_PROVIDER === 'mock',
-  };
+  const invoice = createInvoice(user.id, value, PROVIDER);
+  const { payment, error } = await createProviderPayment({
+    invoiceId: invoice.id,
+    amount: value,
+    description: `Пополнение BUBS DROP №${invoice.id.slice(0, 8)}`,
+    returnUrl: `${PUBLIC_URL}/deposit?invoice=${invoice.id}`,
+  });
+  if (!payment) return reply.status(502).send({ error: 'Платёж не создался, попробуйте позже', code: error ?? 'provider_error' });
+  invoice.providerId = payment.id;
+  invoice.confirmationUrl = payment.confirmationUrl;
+  saveInvoice(invoice);
+  return { invoice, provider: PROVIDER, payUrl: payment.confirmationUrl ?? null, configured: true };
+});
+
+app.get('/api/wallet/invoices', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const rows = allInvoices()
+    .filter((invoice) => invoice.userId === user.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 20);
+  return { invoices: rows };
 });
 
 app.get('/api/wallet/invoices/:id', async (req, reply) => {
@@ -504,74 +548,277 @@ app.get('/api/wallet/invoices/:id', async (req, reply) => {
   if (!user) return;
   const invoice = invoiceFor(user.id, (req.params as { id: string }).id);
   if (!invoice) return reply.status(404).send({ error: 'Счёт не найден', code: 'not_found' });
-  return { invoice, balance: user.balance };
-});
-
-app.get('/api/wallet/invoices/:id/checkout', async (req, reply) => {
-  const user = requireUser(req, reply);
-  if (!user) return;
-  const invoice = invoiceFor(user.id, (req.params as { id: string }).id);
-  if (!invoice) return reply.status(404).send({ error: 'Счёт не найден', code: 'not_found' });
-  const html = `<!doctype html><html lang="ru"><meta charset="utf-8"><title>Демо-касса · ${invoice.amount} ₽</title>
-<body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0b0c10;color:#f6f2e9;font:15px/1.6 system-ui;padding:20px">
-<div style="width:min(420px,100%);border:1px solid #292c33;border-radius:14px;background:#15171c;padding:22px">
-  <div style="font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#8e8b83">Демо-касса</div>
-  <h1 style="margin:6px 0 4px;font-size:22px">К оплате ${invoice.amount} ₽</h1>
-  <p style="margin:0 0 14px;color:#8e8b83;font-size:13px">Это заглушка платёжного провайдера. Деньги не списываются,
-  счёт закроется сразу после нажатия кнопки. На проде здесь будет страница провайдера (СБП/карта).</p>
-  <div style="display:flex;align-items:center;justify-content:space-between;border:1px dashed #2f323a;border-radius:8px;padding:10px 12px;margin-bottom:14px">
-    <span style="color:#8e8b83;font-size:12px">Счёт №</span>
-    <code style="font-size:12px;color:#c9c5bb">${invoice.id.slice(0, 8)}</code>
-  </div>
-  <form method="post" action="/api/wallet/invoices/${invoice.id}/pay?redirect=1">
-    <button type="submit" style="width:100%;height:44px;border:0;border-radius:8px;background:#86df5a;color:#16240f;font-weight:700;font-size:15px;cursor:pointer">Оплатить ${invoice.amount} ₽</button>
-  </form>
-  <a href="/deposit" style="display:block;text-align:center;margin-top:10px;color:#8e8b83;font-size:12px;text-decoration:none">Отменить и вернуться</a>
-</div></body></html>`;
-  return reply.type('text/html; charset=utf-8').send(html);
-});
-
-app.post('/api/wallet/invoices/:id/pay', async (req, reply) => {
-  const user = requireUser(req, reply);
-  if (!user) return;
-  if (PAYMENT_PROVIDER !== 'mock') {
-    return reply.status(403).send({ error: 'Демо-оплата выключена', code: 'demo_payment_off' });
-  }
-  const invoice = invoiceFor(user.id, (req.params as { id: string }).id);
-  if (!invoice) return reply.status(404).send({ error: 'Счёт не найден', code: 'not_found' });
-  const result = settleInvoice(invoice.id);
-  if (!result.ok) return reply.status(409).send({ error: 'Счёт нельзя оплатить', code: result.code });
-  const { redirect } = req.query as { redirect?: string };
-  if (redirect && String(req.headers.accept ?? '').includes('text/html')) {
-    return reply.redirect(`/deposit?paid=${result.invoice.amount}`);
-  }
-  if (redirect) return reply.redirect(`/deposit?paid=${result.invoice.amount}`);
-  return { invoice: result.invoice, balance: userById(user.id)?.balance ?? 0 };
+  const fresh = await syncInvoice(invoice.id);
+  return { invoice: fresh ?? invoice, balance: userById(user.id)?.balance ?? 0 };
 });
 
 app.post('/api/wallet/webhook', async (req, reply) => {
-  const body = (req.body ?? {}) as { id?: string; amount?: number; status?: string };
-  const signature = String(req.headers['x-signature'] ?? '');
-  if (!body.id || !body.amount) {
-    return reply.status(400).send({ error: 'Нужны id и amount', code: 'bad_webhook' });
+  const body = (req.body ?? {}) as { event?: string; object?: { id?: string } };
+  const providerId = body.object?.id;
+  if (!providerId) return reply.status(200).send({ ok: false, error: 'bad_payload' });
+  const invoice = allInvoices().find((entry) => entry.providerId === providerId);
+  if (!invoice) return reply.status(200).send({ ok: true, ignored: 'unknown_payment' });
+
+  const payment = await fetchProviderPayment(providerId);
+  if (!payment) {
+    return reply.status(500).send({ ok: false, error: 'provider_unreachable' });
   }
-  const expected = invoiceSignature(body.id, Number(body.amount));
-  if (signature !== expected) {
-    return reply.status(401).send({ error: 'Подпись не совпала', code: 'bad_signature' });
+  if (payment.status === 'succeeded') {
+    if (payment.amount !== invoice.amount || payment.currency !== 'RUB') {
+      invoice.status = 'cancelled';
+      invoice.cancelledAt = new Date().toISOString();
+      saveInvoice(invoice);
+      return reply.status(200).send({ ok: false, error: 'amount_mismatch' });
+    }
+    const result = settleInvoice(invoice.id);
+    return reply.status(200).send({ ok: true, already: result.ok ? result.already : false });
   }
-  const invoice = invoiceById(body.id);
-  if (!invoice) return reply.status(404).send({ error: 'Счёт не найден', code: 'not_found' });
-  if (Number(body.amount) !== invoice.amount) {
-    return reply.status(409).send({ error: 'Сумма не совпадает со счётом', code: 'amount_mismatch' });
-  }
-  if (body.status === 'cancelled') {
+  if (payment.status === 'canceled') {
     invoice.status = 'cancelled';
+    invoice.cancelledAt = new Date().toISOString();
     saveInvoice(invoice);
-    return { ok: true, cancelled: true };
+    return reply.status(200).send({ ok: true, cancelled: true });
   }
-  const result = settleInvoice(invoice.id);
-  if (!result.ok) return reply.status(409).send({ error: 'Счёт нельзя закрыть', code: result.code });
-  return { ok: true, already: result.already, invoice: result.invoice };
+  return reply.status(200).send({ ok: true, status: payment.status });
+});
+
+app.get('/api/admin/invoices', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  const rows = allInvoices()
+    .map((invoice) => ({
+      ...invoice,
+      userName: userById(invoice.userId)?.name ?? '—',
+    }))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 100);
+  return { invoices: rows };
+});
+
+/* ─────────────────────────── депозит скинов из Steam ─────────────────────────── */
+
+const DEPOSIT_MAX_ITEMS = 20;
+
+function wearFromMarketName(marketHashName: string): Wear | null {
+  const match = marketHashName.match(/\((Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle-Scarred)\)$/);
+  return (match?.[1] as Wear | undefined) ?? null;
+}
+
+function priceItem(marketHashName: string): { price: number; skinId: string | null; wear: Wear | null } {
+  const matched = skinByMarketHashName(marketHashName);
+  if (!matched) return { price: 0, skinId: null, wear: wearFromMarketName(marketHashName) };
+  const wear = matched.wear ?? 'Field-Tested';
+  return { price: priceFor(matched.skin, wear), skinId: matched.skin.id, wear };
+}
+
+app.get('/api/steam/inventory', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!user.steamId) {
+    return reply.status(409).send({ error: 'Сначала войдите через Steam', code: 'steam_required' });
+  }
+  if (selfExcluded(user)) {
+    return reply.status(403).send({ error: 'На время паузы депозиты выключены', code: 'self_excluded' });
+  }
+  const result = await fetchSteamInventory(user.steamId);
+  if (!result.ok) {
+    const map: Record<string, { status: number; error: string }> = {
+      private: { status: 403, error: 'Инвентарь закрыт: включите «Открытый» в настройках Steam' },
+      unavailable: { status: 502, error: 'Steam не ответил — попробуйте через минуту' },
+      rate_limited: { status: 429, error: 'Steam просит подождать: слишком много запросов' },
+      bad_steam_id: { status: 409, error: 'Некорректный Steam ID' },
+    };
+    const entry = map[result.code] ?? map.unavailable;
+    return reply.status(entry.status).send({ error: entry.error, code: `steam_${result.code}` });
+  }
+  const assets = result.assets
+    .filter((asset) => asset.tradable && asset.marketable)
+    .map((asset) => {
+      const price = priceItem(asset.marketHashName);
+      return { ...asset, price: price.price, matched: price.skinId !== null };
+    });
+  return { assets, total: assets.length, matched: assets.filter((asset) => asset.matched).length };
+});
+
+app.post('/api/deposits', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!user.steamId) return reply.status(409).send({ error: 'Нужен вход через Steam', code: 'steam_required' });
+  if (selfExcluded(user)) {
+    return reply.status(403).send({ error: 'На время паузы депозиты выключены', code: 'self_excluded' });
+  }
+  if (user.blocked) return reply.status(403).send({ error: 'Аккаунт заблокирован', code: 'blocked' });
+  const { assetIds } = (req.body ?? {}) as { assetIds?: string[] };
+  if (!Array.isArray(assetIds) || assetIds.length === 0 || assetIds.length > DEPOSIT_MAX_ITEMS) {
+    return reply.status(400).send({ error: `От 1 до ${DEPOSIT_MAX_ITEMS} предметов`, code: 'bad_items' });
+  }
+  const wanted = [...new Set(assetIds.map(String))];
+  if (wanted.length !== assetIds.length) {
+    return reply.status(400).send({ error: 'Предметы не должны повторяться', code: 'duplicate_items' });
+  }
+  if (limited(`deposit:${user.id}`, 4, 10_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Подождите немного.', code: 'rate_limited' });
+  }
+
+  const inventory = await fetchSteamInventory(user.steamId);
+  if (!inventory.ok) {
+    return reply.status(502).send({ error: 'Не удалось перечитать инвентарь Steam', code: `steam_${inventory.code}` });
+  }
+  /** Предмет уже в заявке (в том числе принятой) — второй раз не принимаем. */
+  const claimed = new Set(
+    allDeposits()
+      .filter((deposit) => deposit.status !== 'rejected')
+      .flatMap((deposit) => deposit.items.map((item) => item.assetId)),
+  );
+  const duplicate = wanted.find((assetId) => claimed.has(assetId));
+  if (duplicate) {
+    return reply.status(409).send({
+      error: 'Один из предметов уже в заявке — обновите инвентарь',
+      code: 'already_deposited',
+    });
+  }
+
+  const byId = new Map<string, SteamAsset>(inventory.assets.map((asset) => [asset.assetId, asset]));
+  const items: DepositItem[] = [];
+  for (const assetId of wanted) {
+    const asset = byId.get(assetId);
+    if (!asset) return reply.status(409).send({ error: 'Предмет не найден в инвентаре — обновите список', code: 'asset_missing' });
+    if (!asset.tradable || !asset.marketable) {
+      return reply.status(409).send({ error: `«${asset.name}» нельзя передать`, code: 'not_tradable' });
+    }
+    const priced = priceItem(asset.marketHashName);
+    if (!priced.skinId) {
+      return reply.status(409).send({
+        error: `«${asset.marketHashName}» нет в каталоге — принимаем только скины CS2`,
+        code: 'unknown_item',
+      });
+    }
+    items.push({
+      assetId: asset.assetId,
+      name: asset.name,
+      marketHashName: asset.marketHashName,
+      image: asset.image,
+      wear: priced.wear,
+      skinId: priced.skinId,
+      price: priced.price,
+    });
+  }
+  const totalValue = items.reduce((sum, item) => sum + item.price, 0);
+  if (totalValue < 10) {
+    return reply.status(400).send({ error: 'Минимальная сумма депозита — 10 капель', code: 'below_minimum' });
+  }
+  const deposit = createDeposit({ userId: user.id, items, totalValue });
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: user.name,
+    action: 'deposit_created',
+    target: `${user.name} (${user.id.slice(0, 8)})`,
+    detail: `${items.length} шт. на ${totalValue}`,
+  });
+  return { deposit };
+});
+
+app.get('/api/deposits', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  return { deposits: depositsFor(user.id) };
+});
+
+app.get('/api/admin/deposits', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  const { status } = req.query as { status?: string };
+  const rows = allDeposits()
+    .filter((deposit) => (status ? deposit.status === status : true))
+    .map((deposit) => {
+      const owner = userById(deposit.userId);
+      return {
+        ...deposit,
+        userName: owner?.name ?? '—',
+        steamId: owner?.steamId ?? null,
+        tradeUrl: owner?.tradeUrl ?? '',
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return { deposits: rows };
+});
+
+app.post('/api/admin/deposits/:id/accept', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  const deposit = depositById((req.params as { id: string }).id);
+  if (!deposit) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
+  if (deposit.status !== 'pending') {
+    return reply.status(409).send({ error: 'Заявка уже обработана', code: 'bad_status' });
+  }
+  const user = userById(deposit.userId);
+  if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'no_user' });
+
+  const at = new Date().toISOString();
+  let credited = 0;
+  for (const item of deposit.items) {
+    if (!item.skinId) continue;
+    const base = findTarget(item.skinId);
+    if (!base) continue;
+    const wear = item.wear ?? base.wear;
+    const entry = {
+      uid: randomUUID(),
+      item: { ...base, wear, price: item.price || base.price },
+      caseId: 'deposit',
+      caseName: 'Депозит Steam',
+      obtainedAt: at,
+    };
+    user.inventory.unshift(entry);
+    credited += entry.item.price;
+    addHistory(user, {
+      id: entry.uid,
+      kind: 'deposit',
+      title: `Депозит: ${entry.item.name}`,
+      item: entry.item,
+      value: entry.item.price,
+      at,
+      detail: `asset ${item.assetId}`,
+    });
+  }
+  user.depositedTotal += credited;
+  updateUser(user);
+  deposit.status = 'accepted';
+  deposit.updatedAt = at;
+  saveDeposit(deposit);
+  addAudit({
+    id: randomUUID(),
+    at,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'deposit_accepted',
+    target: `${user.name} (${user.id.slice(0, 8)})`,
+    detail: `${deposit.items.length} шт. на ${credited}`,
+  });
+  return { deposit, credited };
+});
+
+app.post('/api/admin/deposits/:id/reject', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
+  const deposit = depositById((req.params as { id: string }).id);
+  if (!deposit) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
+  if (deposit.status !== 'pending') {
+    return reply.status(409).send({ error: 'Заявка уже обработана', code: 'bad_status' });
+  }
+  const { note } = (req.body ?? {}) as { note?: string };
+  deposit.status = 'rejected';
+  deposit.updatedAt = new Date().toISOString();
+  if (note) deposit.note = note.slice(0, 200);
+  saveDeposit(deposit);
+  addAudit({
+    id: randomUUID(),
+    at: deposit.updatedAt,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'deposit_rejected',
+    target: deposit.id.slice(0, 8),
+    detail: note ?? '',
+  });
+  return { deposit };
 });
 
 /* ─────────────────────────── открытие кейса ─────────────────────────── */
@@ -654,7 +901,6 @@ app.post('/api/cases/:id/open', async (req, reply) => {
     item: prize,
     caseName: record.name,
     at: inventoryItem.obtainedAt,
-    demo: false,
   };
   pushFeed(drop);
   broadcast({ type: 'drop', drop });
@@ -722,7 +968,6 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
       item: prize,
       caseName: record.name,
       at: inventoryItem.obtainedAt,
-      demo: false,
     };
     pushFeed(drop);
     broadcast({ type: 'drop', drop });
@@ -822,8 +1067,7 @@ app.post('/api/contract', async (req, reply) => {
       item: target,
       caseName: 'Раскладка',
       at: item.obtainedAt,
-      demo: false,
-    };
+      };
     pushFeed(drop);
     broadcast({ type: 'drop', drop });
   }
@@ -1058,8 +1302,7 @@ app.post('/api/upgrade', async (req, reply) => {
       item: target,
       caseName: 'Апгрейд',
       at: item.obtainedAt,
-      demo: false,
-    };
+      };
     pushFeed(drop);
     broadcast({ type: 'drop', drop });
   }
@@ -1373,10 +1616,11 @@ app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
   if (!adminGate(reply)) return;
   if (!adminOk(req)) return reply.status(401).send({ error: 'Нет доступа', code: 'admin_denied' });
   const { id } = req.params as { id: string };
-  const { status, note, offerId } = (req.body ?? {}) as {
+  const { status, note, offerId, offerUrl } = (req.body ?? {}) as {
     status?: WithdrawalStatus;
     note?: string;
     offerId?: string;
+    offerUrl?: string;
   };
   const allowed: Record<string, WithdrawalStatus[]> = {
     pending: ['sent', 'failed'],
@@ -1396,6 +1640,9 @@ app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
   request.updatedAt = new Date().toISOString();
   if (note) request.note = note.slice(0, 200);
   if (offerId) request.offerId = offerId.slice(0, 64);
+  if (offerUrl && /^https:\/\/steamcommunity\.com\/tradeoffer\//.test(offerUrl)) {
+    request.offerUrl = offerUrl.slice(0, 300);
+  }
 
   if (status === 'failed') returnWithdrawalItem(owner, request);
   addHistory(owner, {
@@ -1451,50 +1698,6 @@ app.get('/api/feed/stream', async (req, reply) => {
   return reply;
 });
 
-/* Демо-активность: боты открывают кейсы по тем же правилам, что и игроки. */
-const BOT_NAMES = [
-  'sh0ck', 'Midnight', 'kekw', 'Bublik', 'N1ghtOwl', 'Vandal', 'sova', 'Kartoshka', 'Rin', 'dropzone',
-  'm0lly', 'Zephyr', 'chasy', 'pinapple', 'Ghost1k', 'Tilt', 'marmelad', 'Nova', 'siniy', 'kotleta',
-  'Frost', 'Astra', 'kush', 'Limon', 'Pirog', 'Zero', 'Tuman', 'skala', 'Vesna', 'Rauf',
-];
-
-let botIndex = 0;
-function botDrop() {
-  const cases = listCases();
-  const summary = cases[Math.floor(Math.random() * cases.length)];
-  const record = rawCase(summary.id);
-  if (!record) return;
-  const item = randomItemOf(record);
-  const name = BOT_NAMES[botIndex++ % BOT_NAMES.length];
-  const drop: DropEvent = {
-    id: randomUUID(),
-    userName: name,
-    avatar: '',
-    item,
-    caseName: record.name,
-    at: new Date().toISOString(),
-    demo: true,
-  };
-  pushFeed(drop, false);
-  broadcast({ type: 'drop', drop });
-}
-
-function scheduleBots() {
-  const delay = 4200 + Math.random() * 5200;
-  setTimeout(() => {
-    botDrop();
-    scheduleBots();
-  }, delay).unref();
-}
-
-const FEED_BOTS = process.env.FEED_BOTS === 'on';
-if (FEED_BOTS) {
-  if (feedSnapshot(1).length === 0) {
-    for (let i = 0; i < 16; i += 1) botDrop();
-  }
-  scheduleBots();
-}
-
 /* ─────────────────────────── SPA ─────────────────────────── */
 
 app.setNotFoundHandler(async (req, reply) => {
@@ -1515,7 +1718,9 @@ app.get('/', async (_req, reply) => {
 
 await app.listen({ port: PORT, host: HOST });
 app.log.info(
-  `BUBS DROP готов: http://${HOST}:${PORT} · кейсов ${caseCount()} · предметов ${itemCount()} · боты ленты: ${FEED_BOTS ? 'вкл' : 'выкл'}`,
+  `BUBS DROP готов: http://${HOST}:${PORT} · кейсов ${caseCount()} · предметов ${itemCount()} · оплата: ${
+    paymentsConfigured() ? 'ЮKassa' : 'не настроена'
+  } · dev-вход: ${DEV_LOGIN ? 'вкл' : 'выкл'}`,
 );
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

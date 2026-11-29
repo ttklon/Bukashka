@@ -121,7 +121,6 @@ function FeedStrip() {
           <div className="feedStripItem" key={drop.id} style={{ ['--tier' as string]: RARITY_TINT[drop.item.rarity] }}>
             <img src={drop.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
             <span>{shortName(drop.item.name)}</span>
-            {drop.demo && <i className="demoTag">демо</i>}
             <b>
               <DropGlyph size={10} />
               {money(drop.item.price)}
@@ -244,8 +243,17 @@ function Overlay({ onClose, children }: { onClose: () => void; children: ReactNo
 }
 
 function AuthModal() {
-  const { authOpen, setAuthOpen, demoLogin } = useApp();
+  const { authOpen, setAuthOpen, devLogin, devLoginAvailable } = useApp();
   const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [steamLoginAvailable, setSteamLoginAvailable] = useState(true);
+
+  useEffect(() => {
+    if (!authOpen) return;
+    void api
+      .get<{ steam: { login: boolean } }>('/api/stats')
+      .then((data) => setSteamLoginAvailable(data.steam.login))
+      .catch(() => undefined);
+  }, [authOpen]);
   if (!authOpen) return null;
   return (
     <Overlay onClose={() => setAuthOpen(false)}>
@@ -263,21 +271,25 @@ function AuthModal() {
         <button
           className="btn btnPrimary btnBlock"
           onClick={() => (window.location.href = '/auth/steam')}
-          disabled={!ageConfirmed}
+          disabled={!ageConfirmed || !steamLoginAvailable}
         >
           <SteamGlyph />
           Войти через Steam
         </button>
         <p className="modalNote">
-          Steam-вход включается доменом: Steam проверяет <b>realm</b>. На VPS это одна переменная окружения —{' '}
-          <code>STEAM_REALM</code>.
+          {steamLoginAvailable
+            ? 'Steam подтвердит вашу личность, а мы получим Steam ID для инвентаря и выводов.'
+            : 'Steam-вход включается доменом: Steam проверяет realm. Пока домен не задан, вход недоступен.'}
         </p>
 
-        <div className="divider">или</div>
-
-        <button className="btn btnBlock" onClick={() => void demoLogin()} disabled={!ageConfirmed}>
-          Продолжить в демо-режиме
-        </button>
+        {devLoginAvailable && (
+          <>
+            <div className="divider">для разработки</div>
+            <button className="btn btnBlock" onClick={() => void devLogin()} disabled={!ageConfirmed}>
+              Войти тестовым профилем
+            </button>
+          </>
+        )}
 
         <label className="ageGate">
           <input
@@ -291,7 +303,8 @@ function AuthModal() {
           </span>
         </label>
         <p className="modalNote">
-          Демо-профиль получает 5 000 капель. Реальных платежей и выводов в демо нет — проверяем механику.
+          Тестовый профиль существует только на dev-сервере: на боевом домене этой кнопки нет, а деньги
+          начисляются исключительно через провайдера.
         </p>
       </div>
     </Overlay>
@@ -307,29 +320,14 @@ function SteamGlyph() {
 }
 
 function DepositModal() {
-  const { depositOpen, setDepositOpen, user, setUser, toast } = useApp();
+  const { depositOpen, setDepositOpen, user } = useApp();
   const [amount, setAmount] = useState(1000);
-  const [busy, setBusy] = useState(false);
 
   if (!depositOpen) return null;
 
-  const submit = async () => {
-    if (!user) {
-      setDepositOpen(false);
-      toast('Сначала войдите в профиль', 'error');
-      return;
-    }
-    setBusy(true);
-    try {
-      const data = await api.post<{ balance: number }>('/api/wallet/demo-topup', { amount });
-      setUser({ ...user, balance: data.balance });
-      toast(`Зачислено ${money(amount)} капель — 1:1 к рублю`, 'ok');
-      setDepositOpen(false);
-    } catch {
-      toast('Не удалось начислить капли', 'error');
-    } finally {
-      setBusy(false);
-    }
+  const goToDeposit = () => {
+    setDepositOpen(false);
+    window.location.href = `/deposit?amount=${amount}`;
   };
 
   return (
@@ -377,11 +375,11 @@ function DepositModal() {
               </Link>{' '}
               и зачисляется в капли, а не в рубли.
             </p>
-            <button className="btn btnGreen btnBlock" onClick={() => void submit()} disabled={busy || amount < 100}>
-              {busy ? 'Зачисляем…' : `Пополнить на ${money(amount)}`}
+            <button className="btn btnGreen btnBlock" onClick={goToDeposit} disabled={amount < 100}>
+              {`Перейти к оплате ${money(amount)} ₽`}
             </button>
             <p className="modalNote">
-              В демо деньги не списываются. Провайдер, вебхук с подписью и леджер — на{' '}
+              Оплата проходит на стороне ЮKassa; капли зачисляются после подтверждения платежа. Подробности — на{' '}
               <Link
                 to="/deposit"
                 onClick={() => setDepositOpen(false)}
@@ -394,10 +392,10 @@ function DepositModal() {
           </div>
           <div className="methods">
             <span className="methodsTitle">Способы оплаты</span>
-            {['Карта РФ / СБП', 'Visa · Mastercard', 'Крипта (USDT, BTC, TON)'].map((method) => (
+            {['Карта РФ / СБП', 'Visa · Mastercard', 'Крипта (USDT, BTC, TON)'].map((method, index) => (
               <span className="methodChip" key={method}>
                 {method}
-                <em>скоро</em>
+                <em>{index === 0 ? 'ЮKassa' : 'позже'}</em>
               </span>
             ))}
           </div>
@@ -516,7 +514,7 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     const auth = params.get('auth');
     if (!auth) return;
-    if (auth === 'failed') toast('Steam не подтвердил вход. Попробуйте ещё раз или войдите в демо.', 'error');
+    if (auth === 'failed') toast('Steam не подтвердил вход. Попробуйте ещё раз.', 'error');
     if (auth === 'unreachable') toast('Steam не ответил. Это на их стороне — повторите через минуту.', 'error');
     params.delete('auth');
     const query = params.toString();

@@ -91,8 +91,11 @@ export interface Invoice {
   amount: number;
   status: InvoiceStatus;
   provider: string;
+  providerId?: string;
+  confirmationUrl?: string;
   createdAt: string;
   paidAt?: string;
+  cancelledAt?: string;
 }
 
 export interface WithdrawalRequest {
@@ -104,6 +107,7 @@ export interface WithdrawalRequest {
   tradeUrl: string;
   note?: string;
   offerId?: string;
+  offerUrl?: string;
 }
 
 export interface HistoryEntry {
@@ -154,7 +158,6 @@ export interface DropEvent {
   item: Item;
   caseName: string;
   at: string;
-  demo: boolean;
 }
 
 export interface UpgradeResult {
@@ -183,6 +186,38 @@ export interface ContractResult {
   roll: string;
   nonce: number;
   serverSeedHash: string;
+}
+
+export type DepositStatus = 'pending' | 'accepted' | 'rejected';
+
+export interface SteamAsset {
+  assetId: string;
+  name: string;
+  marketHashName: string;
+  image: string;
+  tradable: boolean;
+  marketable: boolean;
+}
+
+export interface DepositItem {
+  assetId: string;
+  name: string;
+  marketHashName: string;
+  image: string;
+  wear: Wear | null;
+  skinId: string | null;
+  price: number;
+}
+
+export interface SkinDeposit {
+  id: string;
+  userId: string;
+  items: DepositItem[];
+  totalValue: number;
+  status: DepositStatus;
+  createdAt: string;
+  updatedAt: string;
+  note?: string;
 }
 
 export interface BonusState {
