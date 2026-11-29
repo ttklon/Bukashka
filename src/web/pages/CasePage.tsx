@@ -132,6 +132,20 @@ function OpeningOverlay({
     return () => document.removeEventListener('keydown', onKey);
   }, [phase, onClose]);
 
+  const share = async (uid: string, name: string) => {
+    const url = `${window.location.origin}/drop/${uid}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: `${name} — дроп BUBS DROP`, url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      toast('Ссылка на дроп скопирована', 'ok');
+    } catch {
+      toast(`Не удалось поделиться: ${url}`, 'error');
+    }
+  };
+
   const roll = async () => {
     setBusy(true);
     setPhase(fast ? 'result' : 'spin');
@@ -314,6 +328,13 @@ function OpeningOverlay({
                   </button>
                   <button className="btn btnSm" onClick={onClose} disabled={busy}>
                     Оставить в инвентаре
+                  </button>
+                  <button
+                    className="btn btnSm"
+                    onClick={() => void share(result.item.uid, result.item.item.name)}
+                    disabled={busy}
+                  >
+                    Поделиться дропом
                   </button>
                   <button className="btn btnSm" onClick={() => void roll()} disabled={busy}>
                     Ещё раз · {money(data.price)}

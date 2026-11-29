@@ -64,6 +64,7 @@ import {
   userByRefCode,
   invoiceById,
   invoiceFor,
+  inventoryItemByUid,
   saveBattle,
   saveDeposit,
   saveInvoice,
@@ -1996,6 +1997,25 @@ app.post('/api/fair/rotate', async (req, reply) => {
   return { ...result, clientSeed: user.clientSeed, nonce: user.nonce };
 });
 
+/* ─────────────────────────── публичный дроп ─────────────────────────── */
+
+app.get('/api/drops/:uid', async (req, reply) => {
+  const { uid } = req.params as { uid: string };
+  const found = inventoryItemByUid(uid);
+  if (!found) return reply.status(404).send({ error: 'Дроп не найден', code: 'not_found' });
+  return {
+    drop: {
+      id: found.item.uid,
+      item: found.item.item,
+      caseId: found.item.caseId,
+      caseName: found.item.caseName,
+      at: found.item.obtainedAt,
+      userName: found.user.name,
+      avatar: found.user.avatar,
+    },
+  };
+});
+
 /* ─────────────────────────── лента дропов ─────────────────────────── */
 
 const clients = new Set<{ write: (chunk: string) => void }>();
@@ -2504,6 +2524,18 @@ function renderShell(
 app.setNotFoundHandler(async (req, reply) => {
   if (req.method === 'GET' && !req.url.startsWith('/api/')) {
     const path = req.url.split('?')[0].replace(/\/+$/, '') || '/';
+    if (path.startsWith('/drop/')) {
+      const found = inventoryItemByUid(path.slice('/drop/'.length));
+      if (found) {
+        const html = renderShell(req, {
+          title: `${found.item.item.name} — дроп с ${found.item.caseName} | BUBS DROP`,
+          description: `${found.user.name} выбил ${found.item.item.name} (${found.item.item.wear}) из кейса «${found.item.caseName}» на BUBS DROP.`,
+          image: found.item.item.image,
+          path,
+        });
+        if (html) return reply.type('text/html; charset=utf-8').send(html);
+      }
+    }
     if (path.startsWith('/case/')) {
       const details = getCase(path.slice('/case/'.length));
       if (details) {

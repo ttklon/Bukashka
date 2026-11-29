@@ -23,6 +23,7 @@ import { Legal } from './pages/Legal.tsx';
 import { Policy } from './pages/Policies.tsx';
 import { Contract } from './pages/Contract.tsx';
 import { Battles } from './pages/Battles.tsx';
+import { Drop } from './pages/Drop.tsx';
 
 function initials(name: string) {
   return name
@@ -733,8 +734,10 @@ function Toasts() {
 function Routes() {
   const path = usePath();
   const caseMatch = path.match(/^\/case\/([^/]+)$/);
+  const dropMatch = path.match(/^\/drop\/([^/]+)$/);
 
   if (caseMatch) return <CasePage id={decodeURIComponent(caseMatch[1])} />;
+  if (dropMatch) return <Drop id={decodeURIComponent(dropMatch[1])} />;
   if (path === '/upgrade') return <Upgrade />;
   if (path === '/contract') return <Contract />;
   if (path === '/battles') return <Battles />;

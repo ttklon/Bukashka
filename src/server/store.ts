@@ -431,6 +431,15 @@ export function saveBattle(battle: Battle) {
   flush();
 }
 
+/** Публичная страница дропа: ищем предмет в инвентарях по uid. */
+export function inventoryItemByUid(uid: string): { user: User; item: InventoryItem } | null {
+  for (const user of users.values()) {
+    const found = user.inventory.find((entry) => entry.uid === uid);
+    if (found) return { user, item: found };
+  }
+  return null;
+}
+
 export function sellItem(user: User, uid: string): InventoryItem | null {
   const index = user.inventory.findIndex((i) => i.uid === uid);
   if (index < 0) return null;
