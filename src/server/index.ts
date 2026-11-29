@@ -37,19 +37,20 @@ if (existsSync(DIST)) {
   await app.register(fastifyStatic, {
     root: DIST,
     prefix: '/',
-    maxAge: 0,
+    maxAge: '30d',
     index: false,
-    setHeaders: (res, path) => {
-      // хешированные бандлы кешируем навсегда, html — никогда
-      if (path.includes('/assets/')) res.setHeader('cache-control', 'public, max-age=31536000, immutable');
-      else res.setHeader('cache-control', 'no-cache');
-    },
   });
 }
 
 /* ─────────────────────────── безопасность ─────────────────────────── */
 
-app.addHook('onSend', async (_req, reply) => {
+app.addHook('onSend', async (req, reply, payload) => {
+  // хешированные бандлы кешируем навсегда, html — никогда
+  if (req.url.startsWith('/assets/')) {
+    reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+  } else if (typeof payload === 'string' || (reply.getHeader('content-type') as string | undefined)?.includes('text/html')) {
+    reply.header('Cache-Control', 'no-cache');
+  }
   reply.header('X-Content-Type-Options', 'nosniff');
   reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
   reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
