@@ -83,6 +83,7 @@ import {
   saveInvoice,
   createUser,
   dropSession,
+  dropUserSessions,
   feedSnapshot,
   flushNow,
   pendingChanges,
@@ -324,6 +325,23 @@ app.post('/api/auth/logout', async (req, reply) => {
   dropSession(req.cookies[SESSION_COOKIE]);
   reply.clearCookie(SESSION_COOKIE, { path: '/' });
   return { ok: true };
+});
+
+/** Выйти везде: токены на других устройствах перестают работать, а не просто «удаляется cookie». */
+app.post('/api/me/logout-all', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const dropped = dropUserSessions(user.id);
+  reply.clearCookie(SESSION_COOKIE, { path: '/' });
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: user.name,
+    action: 'sessions_revoked',
+    target: user.id.slice(0, 8),
+    detail: `закрыто сессий: ${dropped}`,
+  });
+  return { ok: true, dropped };
 });
 
 /**

@@ -664,8 +664,25 @@ function DepositModal() {
 }
 
 function SettingsModal() {
-  const { settingsOpen, setSettingsOpen, muted, toggleMuted, reduceMotion, toggleReduceMotion } = useApp();
+  const { settingsOpen, setSettingsOpen, muted, toggleMuted, reduceMotion, toggleReduceMotion, user, setUser, toast } =
+    useApp();
   const [volume, setVolumeState] = useState(() => Math.round(getVolume() * 100));
+  const [sessionBusy, setSessionBusy] = useState(false);
+
+  const logoutEverywhere = async () => {
+    setSessionBusy(true);
+    try {
+      const result = await api.post<{ dropped: number }>('/api/me/logout-all', {});
+      setUser(null);
+      setSettingsOpen(false);
+      toast(`Сессии закрыты: ${result.dropped}`, 'ok');
+    } catch {
+      toast('Не получилось закрыть сессии', 'error');
+    } finally {
+      setSessionBusy(false);
+    }
+  };
+
   if (!settingsOpen) return null;
   return (
     <Overlay onClose={() => setSettingsOpen(false)}>
@@ -730,6 +747,14 @@ function SettingsModal() {
           <span>Язык</span>
           <span className="settingsStatic">Русский</span>
         </div>
+        {user && (
+          <div className="settingsRow">
+            <span>Вход на других устройствах</span>
+            <button className="btn btnSm" onClick={() => void logoutEverywhere()} disabled={sessionBusy}>
+              {sessionBusy ? 'Закрываем…' : 'Выйти везде'}
+            </button>
+          </div>
+        )}
         <p className="modalNote">
           «Меньше движения» отключает анимации рулетки, ленты и переходов — как системная настройка
           <code>prefers-reduced-motion</code>.

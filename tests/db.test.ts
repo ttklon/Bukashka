@@ -93,7 +93,12 @@ test('postgres-бэкенд сохраняет только изменённые
   const user = sampleUser('u-1', 'Аня');
   const snapshot = emptySnapshot();
   snapshot.users.push(user);
-  snapshot.sessions['tok-1'] = user.id;
+  snapshot.sessions['tok-1'] = {
+    userId: user.id,
+    createdAt: new Date().toISOString(),
+    lastSeenAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+  };
   snapshot.seeds[user.id] = 'seed-1';
 
   const dirty = emptyDirty();
@@ -109,7 +114,8 @@ test('postgres-бэкенд сохраняет только изменённые
   assert.equal(loaded.users.length, 1);
   assert.equal(loaded.users[0].name, 'Аня');
   assert.equal(loaded.users[0].balance, 1000);
-  assert.equal(loaded.sessions['tok-1'], 'u-1');
+  assert.equal(loaded.sessions['tok-1']?.userId, 'u-1');
+  assert.ok(loaded.sessions['tok-1']?.expiresAt);
   assert.equal(loaded.seeds['u-1'], 'seed-1');
   await backend.close();
 });
@@ -119,7 +125,12 @@ test('обновление пользователя перезаписывает
   const user = sampleUser('u-2', 'Боря');
   const snapshot = emptySnapshot();
   snapshot.users.push(user);
-  snapshot.sessions['tok-2'] = user.id;
+  snapshot.sessions['tok-2'] = {
+    userId: user.id,
+    createdAt: new Date().toISOString(),
+    lastSeenAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+  };
   const first = emptyDirty();
   first.users.add(user.id);
   first.sessions.add('tok-2');

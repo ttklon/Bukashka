@@ -24,6 +24,7 @@ import {
   type DirtyState,
   type LedgerRow,
   type Persisted,
+  type SessionRecord,
 } from './db/backend.ts';
 
 /**
@@ -99,7 +100,24 @@ function normalizeState(parsed: Partial<Persisted> | null): Persisted {
   if (!parsed) return structuredClone(emptyState);
   return {
     users: (parsed.users ?? []).map(normalizeUser),
-    sessions: parsed.sessions ?? {},
+    sessions: Object.fromEntries(
+      Object.entries((parsed.sessions ?? {}) as Record<string, SessionRecord | string>).map(([token, value]) => {
+        if (typeof value === 'string') {
+          // Старый формат: токен → userId. Даём такому входу полный срок, чтобы не разлогинить всех разом.
+          const now = new Date();
+          return [
+            token,
+            {
+              userId: value,
+              createdAt: now.toISOString(),
+              lastSeenAt: now.toISOString(),
+              expiresAt: new Date(now.getTime() + SESSION_TTL_MS).toISOString(),
+            } satisfies SessionRecord,
+          ];
+        }
+        return [token, value];
+      }),
+    ),
     feed: (parsed.feed ?? []).filter((event) => !(event as DropEvent & { demo?: boolean }).demo),
     audit: parsed.audit ?? [],
     seeds: parsed.seeds ?? {},
@@ -133,6 +151,10 @@ const state = normalizeState(await backend.load());
 
 const users = new Map(state.users.map((u) => [u.id, u]));
 const sessions = new Map(Object.entries(state.sessions));
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Продлеваем только на активности раз в час и только у сессий, которым осталось меньше недели. */
+const SESSION_TOUCH_MS = 60 * 60 * 1000;
+const SESSION_REFRESH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Старые состояния могли хранить фейковые дропы ботов — в ленту они не попадают. */
 const feed: DropEvent[] = state.feed.filter((event) => !(event as DropEvent & { demo?: boolean }).demo).slice(0, 40);
 const audit: AuditEntry[] = state.audit.slice(0, 300);
@@ -305,7 +327,13 @@ export function rotateSeed(user: User): { revealed: string; hash: string } {
 
 export function createSession(userId: string): string {
   const token = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
-  sessions.set(token, userId);
+  const now = new Date();
+  sessions.set(token, {
+    userId,
+    createdAt: now.toISOString(),
+    lastSeenAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + SESSION_TTL_MS).toISOString(),
+  });
   dirty.sessions.add(token);
   dirty.droppedSessions.delete(token);
   flush();
@@ -314,8 +342,40 @@ export function createSession(userId: string): string {
 
 export function userBySession(token?: string): User | null {
   if (!token) return null;
-  const userId = sessions.get(token);
-  return userId ? users.get(userId) ?? null : null;
+  const session = sessions.get(token);
+  if (!session) return null;
+  const now = Date.now();
+  if (new Date(session.expiresAt).getTime() <= now) {
+    // Истёкшую сессию выкидываем из хранилища, а не просто «не пускаем».
+    sessions.delete(token);
+    dirty.sessions.delete(token);
+    dirty.droppedSessions.add(token);
+    flush();
+    return null;
+  }
+  const lastSeen = new Date(session.lastSeenAt).getTime();
+  const left = new Date(session.expiresAt).getTime() - now;
+  if (now - lastSeen > SESSION_TOUCH_MS && left < SESSION_REFRESH_WINDOW_MS) {
+    session.lastSeenAt = new Date(now).toISOString();
+    session.expiresAt = new Date(now + SESSION_TTL_MS).toISOString();
+    dirty.sessions.add(token);
+    flush();
+  }
+  return users.get(session.userId) ?? null;
+}
+
+/** Выйти на всех устройствах: `keepToken` оставляет текущую сессию, если нужно. */
+export function dropUserSessions(userId: string, keepToken?: string): number {
+  let dropped = 0;
+  for (const [token, session] of sessions) {
+    if (session.userId !== userId || token === keepToken) continue;
+    sessions.delete(token);
+    dirty.sessions.delete(token);
+    dirty.droppedSessions.add(token);
+    dropped += 1;
+  }
+  if (dropped > 0) flush();
+  return dropped;
 }
 
 export function dropSession(token?: string) {
@@ -479,7 +539,12 @@ export function allUsers(): User[] {
 }
 
 export function sessionCount(): number {
-  return sessions.size;
+  const now = Date.now();
+  let alive = 0;
+  for (const session of sessions.values()) {
+    if (new Date(session.expiresAt).getTime() > now) alive += 1;
+  }
+  return alive;
 }
 
 export function addAudit(entry: AuditEntry) {

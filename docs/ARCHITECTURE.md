@@ -313,6 +313,12 @@ float = третий блок → wear
 
 ## 7. Аутентификация и сессии
 
+Сессии живут на сервере (`sessions`: token, user_id, created_at, expires_at) и имеют срок годности 30 дней —
+тот же, что `maxAge` cookie. Истёкший токен удаляется из хранилища при первом обращении (а не просто
+перестаёт приниматься), поэтому утёкшая cookie не работает после срока. За неделю до истечения активная
+сессия продлевается (не чаще раза в час), а «Выйти везде» в настройках удаляет все токены профиля и пишет
+запись в аудит. Cookie — `HttpOnly`, `SameSite=Lax`, `Secure` при HTTPS.
+
 1. **Steam OpenID 2.0** — единственный «настоящий» вход. Сервер редиректит на
    `https://steamcommunity.com/openid/login` с `return_to`, затем проверяет ответ обратным POST с
    `openid.mode=check_authentication` и сверяет `claimed_id` с `https://steamcommunity.com/openid/id/<steamid64>`.

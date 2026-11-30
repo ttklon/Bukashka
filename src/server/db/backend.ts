@@ -12,9 +12,17 @@ import type { AuditEntry, Battle, DropEvent, Invoice, PromoCode, SkinDeposit, Ti
  * Этап 2 (нормализация леджера, SERIALIZABLE-транзакции) описан в docs/ARCHITECTURE.md.
  */
 
+/** Сессия живёт на сервере: без срока годности утёкший токен работал бы вечно. */
+export interface SessionRecord {
+  userId: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+}
+
 export interface Persisted {
   users: User[];
-  sessions: Record<string, string>;
+  sessions: Record<string, SessionRecord>;
   feed: DropEvent[];
   audit: AuditEntry[];
   seeds: Record<string, string>;
@@ -177,11 +185,12 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
        on conflict (id) do update set doc = excluded.doc, updated_at = now()`,
       [user.id, JSON.stringify(user)],
     );
-  const upsertSession = (client: Queryable, token: string, userId: string) =>
+  const upsertSession = (client: Queryable, token: string, session: SessionRecord) =>
     client.query(
-      `insert into sessions (token, user_id) values ($1, $2)
-       on conflict (token) do update set user_id = excluded.user_id`,
-      [token, userId],
+      `insert into sessions (token, user_id, created_at, expires_at) values ($1, $2, $3::timestamptz, $4::timestamptz)
+       on conflict (token) do update set user_id = excluded.user_id, created_at = excluded.created_at,
+         expires_at = excluded.expires_at`,
+      [token, session.userId, session.createdAt, session.expiresAt],
     );
   const upsertSeed = (client: Queryable, userId: string, seed: string) =>
     client.query(
@@ -254,7 +263,7 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
     async load() {
       const [users, sessions, seeds, invoices, deposits, tickets, battles, promos, feed, audit] = await Promise.all([
         pool.query('select doc from users'),
-        pool.query('select token, user_id from sessions'),
+        pool.query('select token, user_id, created_at, expires_at from sessions'),
         pool.query('select user_id, seed from server_seeds'),
         pool.query('select doc from invoices'),
         pool.query('select doc from skin_deposits'),
@@ -266,7 +275,19 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
       ]);
       return {
         users: users.rows.map((row) => row.doc as User),
-        sessions: Object.fromEntries(sessions.rows.map((row) => [String(row.token), String(row.user_id)])),
+        sessions: Object.fromEntries(
+          sessions.rows.map((row) => [
+            String(row.token),
+            {
+              userId: String(row.user_id),
+              createdAt: row.created_at ? new Date(String(row.created_at)).toISOString() : new Date().toISOString(),
+              lastSeenAt: row.created_at ? new Date(String(row.created_at)).toISOString() : new Date().toISOString(),
+              expiresAt: row.expires_at
+                ? new Date(String(row.expires_at)).toISOString()
+                : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+            } satisfies SessionRecord,
+          ]),
+        ),
         seeds: Object.fromEntries(seeds.rows.map((row) => [String(row.user_id), String(row.seed)])),
         invoices: invoices.rows.map((row) => row.doc as Invoice),
         deposits: deposits.rows.map((row) => row.doc as SkinDeposit),
@@ -290,8 +311,8 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
           await client.query('delete from sessions where token = $1', [token]);
         }
         for (const token of dirty.sessions) {
-          const userId = snapshot.sessions[token];
-          if (userId) await upsertSession(client, token, userId);
+          const session = snapshot.sessions[token];
+          if (session) await upsertSession(client, token, session);
         }
         for (const id of dirty.seeds) {
           const seed = snapshot.seeds[id];
