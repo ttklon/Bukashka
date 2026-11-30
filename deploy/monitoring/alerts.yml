@@ -1,0 +1,122 @@
+groups:
+  - name: bubs-drop-availability
+    rules:
+      - alert: BubsInstanceDown
+        expr: up{job="bubs-drop"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'BUBS DROP не отвечает на /metrics'
+          description: 'Скрейп не проходит 2 минуты: проверьте контейнер app и Caddy (docker compose ps, logs app).'
+
+      - alert: BubsNoTraffic
+        expr: sum(rate(bubs_requests_total[5m])) == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Нет трафика 10 минут'
+          description: 'Либо ночь и так бывает, либо сломался прокси. Сравните с историей.'
+
+  - name: bubs-drop-errors
+    rules:
+      - alert: Bubs5xxRate
+        expr: |
+          sum(rate(bubs_errors_5xx_total[5m])) /
+          clamp_min(sum(rate(bubs_requests_total[5m])), 1) > 0.02
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Доля 5xx выше 2 %'
+          description: 'Проверьте логи app; всплеск обычно даёт провайдер платежей или Steam.'
+
+      - alert: BubsProviderErrors
+        expr: sum(rate(bubs_provider_errors_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Платёжный провайдер отказывает'
+          description: 'Коды в bubs_provider_errors_total. Проверьте ключи, лимиты и статус ЮKassa; при code="provider_401/403" — ключи.'
+
+      - alert: BubsWebhookRejected
+        expr: sum(rate(bubs_webhook_rejected_total[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Вебхуки платёжного провайдера отклоняются'
+          description: 'Причина в bubs_webhook_rejected_total{reason}. Чаще всего изменился диапазон IP ЮKassa или сломался TRUST_PROXY.'
+
+      - alert: BubsSlowResponses
+        expr: |
+          sum(rate(bubs_response_ms_total[5m])) /
+          clamp_min(sum(rate(bubs_requests_total[5m])), 1) > 400
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Средний ответ выше 400 мс'
+          description: 'Стор JSON растёт или кончились файловые дескрипторы. Смотрите p95 через loadtest.'
+
+  - name: bubs-drop-queues
+    rules:
+      - alert: BubsPendingDeposits
+        expr: bubs_deposits_pending > 10
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Очередь депозитов скинов больше 10'
+          description: 'Пользователи ждут подтверждения обмена — зайдите в /admin.'
+
+      - alert: BubsPendingWithdrawals
+        expr: bubs_withdrawals_pending > 5
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Очередь выводов больше 5'
+          description: 'Обещанный срок вывода — сутки; очередь растёт дольше 30 минут.'
+
+      - alert: BubsOpenTickets
+        expr: bubs_tickets_open > 20
+        for: 2h
+        labels:
+          severity: info
+        annotations:
+          summary: 'Более 20 открытых тикетов'
+          description: 'Поддержка не успевает. Проверьте ответы в /admin.'
+
+  - name: bubs-drop-storage
+    rules:
+      - alert: BubsStoreBacklog
+        expr: bubs_store_pending_writes > 1000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Очередь записи в хранилище не разгружается'
+          description: 'Проверьте диск/Postgres и логи flush. При отказе записи изменения копятся в памяти и теряются при рестарте.'
+
+  - name: bubs-drop-money
+    rules:
+      - alert: BubsNegativeBalance
+        expr: bubs_balance_total < 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Суммарный баланс отрицательный'
+          description: 'Немедленно остановите приём денег и сверьте леджер: так быть не должно.'
+
+      - alert: BubsBalanceJump
+        expr: abs(delta(bubs_balance_total[1h])) > 1000000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Баланс изменился больше чем на 1 000 000 ₽ за час'
+          description: 'Либо крупный игрок, либо ошибка начисления — проверьте леджер и аудит.'

@@ -1,0 +1,1222 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Ban, CheckCircle2, KeyRound, LogOut, Search, ShieldAlert, Wallet } from 'lucide-react';
+import type { AuditEntry, SkinDeposit, Ticket, WithdrawalRequest } from '../../shared/types.ts';
+import { api, ApiError } from '../lib/api.ts';
+import { money } from '../lib/format.ts';
+import { useApp } from '../state.tsx';
+
+const TOKEN_KEY = 'bubs:admin-token';
+const CODE_KEY = 'bubs:admin-code';
+
+/** Код 2FA читается заголовком при каждом запросе; пустая строка — сервер просит код. */
+let adminCodeValue = sessionStorage.getItem(CODE_KEY) ?? '';
+function adminHeaders(token: string): Record<string, string> {
+  return { 'x-admin-token': token, ...(adminCodeValue ? { 'x-admin-code': adminCodeValue } : {}) };
+}
+
+type AdminTicket = Ticket & { userName: string; userBlocked: boolean };
+
+interface AdminUser {
+  id: string;
+  name: string;
+  steamId: string | null;
+  balance: number;
+  blocked: boolean;
+  tradeUrl: string;
+  inventory: number;
+  inventoryValue: number;
+  stats: { opened: number; spent: number; won: number; best: number; upgrades: number };
+  promos: string[];
+  sessions: number;
+  nonce: number;
+  depositedTotal: number;
+  withdrawals: number;
+  risk: number;
+  lastIp: string | null;
+  sameIp: number;
+  flags: string[];
+  deposits24h: number;
+  withdrawals24h: number;
+  kyc: { status: 'none' | 'pending' | 'verified' | 'rejected'; requestedAt?: string; reviewedAt?: string; note?: string };
+}
+
+const KYC_LABEL: Record<AdminUser['kyc']['status'], string> = {
+  none: 'не начата',
+  pending: 'на проверке',
+  verified: 'пройдена',
+  rejected: 'отклонена',
+};
+
+interface SeriesPoint {
+  date: string;
+  stakes: number;
+  sales: number;
+  deposits: number;
+  newUsers: number;
+  active: number;
+  ggr: number;
+}
+
+interface SeriesPayload {
+  days: number;
+  series: SeriesPoint[];
+  totals: { stakes: number; sales: number; deposits: number; newUsers: number; ggr: number };
+}
+
+type AdminWithdrawal = WithdrawalRequest & { userId: string; userName: string; userBlocked: boolean };
+type AdminDeposit = SkinDeposit & { userName: string; steamId: string | null; tradeUrl: string };
+
+interface Overview {
+  totals: {
+    users: number;
+    blocked: number;
+    sessions: number;
+    balance: number;
+    inventory: number;
+    opened: number;
+    upgrades: number;
+    spent: number;
+    pendingWithdrawals: number;
+    pendingDeposits: number;
+    openTickets: number;
+    kycThreshold: number;
+    kycPending: number;
+    won: number;
+    deposits: number;
+    funnel: { registered: number; deposited: number; played: number; withdrew: number };
+    multiIp: number;
+  };
+  users: AdminUser[];
+  audit: AuditEntry[];
+  feed: { userName: string; caseName: string; item: { name: string; price: number } }[];
+}
+
+interface AdminPromo {
+  id: string;
+  code: string;
+  amount: number;
+  maxUses: number;
+  uses: number;
+  createdAt: string;
+  createdBy: string;
+  expiresAt: string | null;
+  active: boolean;
+}
+
+interface LedgerCheck {
+  ok: boolean;
+  checkedAt: string;
+  users: number;
+  ledgerUsers: number;
+  mismatchCount: number;
+  mismatches: { userId: string; name: string; balance: number; ledger: number; diff: number }[];
+}
+
+const when = (iso: string) => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+};
+
+export function Admin() {
+  const { toast } = useApp();
+  const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? '');
+  const [input, setInput] = useState('');
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [series, setSeries] = useState<SeriesPayload | null>(null);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [selected, setSelected] = useState<AdminUser | null>(null);
+  const [query, setQuery] = useState('');
+  const [delta, setDelta] = useState('500');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [withdrawals, setWithdrawals] = useState<AdminWithdrawal[]>([]);
+  const [adminNote, setAdminNote] = useState('');
+  const [offerUrl, setOfferUrl] = useState('');
+  const [wdBusy, setWdBusy] = useState<string | null>(null);
+  const [deposits, setDeposits] = useState<AdminDeposit[]>([]);
+  const [depBusy, setDepBusy] = useState<string | null>(null);
+  const [tickets, setTickets] = useState<AdminTicket[]>([]);
+  const [activeTicket, setActiveTicket] = useState<string | null>(null);
+  const [ticketReply, setTicketReply] = useState('');
+  const [ticketBusy, setTicketBusy] = useState<string | null>(null);
+  const [code, setCode] = useState(adminCodeValue);
+  const [ledgerCheck, setLedgerCheck] = useState<LedgerCheck | null>(null);
+  const [ledgerBusy, setLedgerBusy] = useState<'check' | 'backfill' | null>(null);
+  const [promos, setPromos] = useState<AdminPromo[]>([]);
+  const [promoCode, setPromoCode] = useState('');
+  const [promoAmount, setPromoAmount] = useState('500');
+  const [promoUses, setPromoUses] = useState('10');
+  const [promoExpires, setPromoExpires] = useState('');
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [sessionsBusy, setSessionsBusy] = useState(false);
+
+  const fail = useCallback(
+    (error: unknown) => {
+      const message = error instanceof ApiError ? error.message : 'Запрос не прошёл';
+      if (error instanceof ApiError && (error.status === 401 || error.status === 503)) {
+        sessionStorage.removeItem(TOKEN_KEY);
+        setToken('');
+        setOverview(null);
+      }
+      toast(message, 'error');
+    },
+    [toast],
+  );
+
+  const checkLedger = async (mode: 'check' | 'backfill' = 'check') => {
+    setLedgerBusy(mode);
+    try {
+      const result =
+        mode === 'backfill'
+          ? (
+              await api.post<{ created: number; reconcile: LedgerCheck }>(
+                '/api/admin/ledger/backfill',
+                {},
+                adminHeaders(token),
+              )
+            ).reconcile
+          : await api.get<LedgerCheck>('/api/admin/ledger/reconcile', adminHeaders(token));
+      setLedgerCheck(result);
+      if (mode === 'backfill') {
+        toast('Вступительные остатки записаны, леджер сверен', 'ok');
+        void load(token, query);
+      } else if (result.ok) {
+        toast('Сходится: суммы леджера равны балансам', 'ok');
+      } else {
+        toast(`Расхождений: ${result.mismatchCount}`, 'error');
+      }
+    } catch (error) {
+      fail(error);
+    } finally {
+      setLedgerBusy(null);
+    }
+  };
+
+  const load = useCallback(
+    async (key: string, search = '') => {
+      if (!key) return;
+      try {
+        const [head, list, queue, skinQueue, ticketQueue, chart, promoList] = await Promise.all([
+          api.get<Overview>('/api/admin/overview', adminHeaders(key)),
+          api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, adminHeaders(key)),
+          api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', adminHeaders(key)),
+          api.get<{ deposits: AdminDeposit[] }>('/api/admin/deposits', adminHeaders(key)),
+          api.get<{ tickets: AdminTicket[] }>('/api/admin/tickets', adminHeaders(key)),
+          api.get<SeriesPayload>('/api/admin/series?days=14', adminHeaders(key)),
+          api.get<{ promos: AdminPromo[] }>('/api/admin/promos', adminHeaders(key)),
+        ]);
+        setOverview(head);
+        setUsers(list.users);
+        setWithdrawals(queue.requests);
+        setDeposits(skinQueue.deposits);
+        setTickets(ticketQueue.tickets);
+        setSeries(chart);
+        setPromos(promoList.promos);
+        setSelected((current) => {
+          if (!current) return current;
+          const fresh = list.users.find((user) => user.id === current.id);
+          return fresh ?? current;
+        });
+      } catch (error) {
+        fail(error);
+      }
+    },
+    [fail],
+  );
+
+  useEffect(() => {
+    if (token) void load(token, query);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  const createPromoCode = async () => {
+    if (!token) return;
+    setPromoBusy(true);
+    try {
+      await api.post(
+        '/api/admin/promos',
+        {
+          code: promoCode,
+          amount: Math.round(Number(promoAmount)),
+          maxUses: Math.round(Number(promoUses)),
+          expiresAt: promoExpires ? new Date(promoExpires).toISOString() : null,
+        },
+        adminHeaders(token),
+      );
+      setPromoCode('');
+      toast('Промокод создан', 'ok');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setPromoBusy(false);
+    }
+  };
+
+  const togglePromo = async (promo: AdminPromo) => {
+    if (!token) return;
+    try {
+      const data = await api.post<{ promo: AdminPromo }>(
+        `/api/admin/promos/${promo.id}/active`,
+        { active: !promo.active },
+        adminHeaders(token),
+      );
+      setPromos((list) => list.map((entry) => (entry.id === promo.id ? data.promo : entry)));
+    } catch (error) {
+      fail(error);
+    }
+  };
+
+  const revokeSessions = async () => {
+    if (!selected || !token) return;
+    setSessionsBusy(true);
+    try {
+      const data = await api.post<{ dropped: number; sessions: number }>(
+        `/api/admin/users/${selected.id}/sessions/revoke`,
+        {},
+        adminHeaders(token),
+      );
+      setSelected({ ...selected, sessions: data.sessions });
+      toast(`Закрыто сессий: ${data.dropped}`, 'ok');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setSessionsBusy(false);
+    }
+  };
+
+  const open = async () => {
+    const key = input.trim();
+    if (!key) return;
+    adminCodeValue = code.trim();
+    sessionStorage.setItem(TOKEN_KEY, key);
+    if (adminCodeValue) sessionStorage.setItem(CODE_KEY, adminCodeValue);
+    else sessionStorage.removeItem(CODE_KEY);
+    try {
+      await api.post('/api/admin/session', { token: key, code: adminCodeValue });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'admin_totp') {
+        toast('Код 2FA неверный или устарел — введите свежий', 'error');
+        return;
+      }
+      if (error instanceof ApiError && error.status === 401) {
+        toast('Токен не подошёл', 'error');
+        return;
+      }
+    }
+    setToken(key);
+    setInput('');
+  };
+
+  const adjust = async (sign: 1 | -1) => {
+    if (!selected || !token) return;
+    const amount = Math.abs(Math.round(Number(delta) || 0)) * sign;
+    if (!amount) {
+      toast('Введите сумму', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const data = await api.post<{ user: AdminUser }>(`/api/admin/users/${selected.id}/adjust`, { delta: amount, note }, {
+        ...adminHeaders(token),
+      });
+      setSelected(data.user);
+      setDelta('500');
+      setNote('');
+      toast(`${amount > 0 ? '+' : ''}${money(amount)} капель: ${data.user.name}`, 'ok');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setWithdrawStatus = async (id: string, status: WithdrawalRequest['status']) => {
+    if (!token) return;
+    setWdBusy(id);
+    try {
+      await api.post(
+        `/api/admin/withdrawals/${id}/status`,
+        { status, note: adminNote || undefined, offerUrl: offerUrl || undefined },
+        adminHeaders(token),
+      );
+      toast(status === 'done' ? 'Вывод закрыт как выданный' : status === 'sent' ? 'Оффер помечен отправленным' : 'Заявка отклонена', 'ok');
+      setAdminNote('');
+      setOfferUrl('');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setWdBusy(null);
+    }
+  };
+
+  const reviewDeposit = async (id: string, action: 'accept' | 'reject') => {
+    if (!token) return;
+    setDepBusy(id);
+    try {
+      const data = await api.post<{ credited?: number; deposit: AdminDeposit }>(
+        `/api/admin/deposits/${id}/${action}`,
+        action === 'reject' ? { note: adminNote || 'обмен не получен' } : {},
+        adminHeaders(token),
+      );
+      toast(
+        action === 'accept'
+          ? `Депозит принят: зачислено ${money(data.credited ?? data.deposit.totalValue)} капель в предметах`
+          : 'Депозит отклонён',
+        'ok',
+      );
+      setAdminNote('');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setDepBusy(null);
+    }
+  };
+
+  const replyAdminTicket = async (id: string, close = false) => {
+    if (!token) return;
+    setTicketBusy(id);
+    try {
+      await api.post(`/api/admin/tickets/${id}/reply`, { text: ticketReply, close }, adminHeaders(token));
+      toast(close ? 'Обращение закрыто' : 'Ответ отправлен', 'ok');
+      setTicketReply('');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setTicketBusy(null);
+    }
+  };
+
+  const download = async (path: string, filename: string) => {
+    if (!token) return;
+    try {
+      const response = await fetch(path, { headers: adminHeaders(token), credentials: 'same-origin' });
+      if (!response.ok) throw new Error('Экспорт не удался');
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast('Файл скачан', 'ok');
+    } catch (error) {
+      fail(error);
+    }
+  };
+
+  const reviewKyc = async (status: 'verified' | 'rejected') => {
+    if (!selected || !token) return;
+    setBusy(true);
+    try {
+      const data = await api.post<{ user: AdminUser }>(
+        `/api/admin/users/${selected.id}/kyc`,
+        { status, note },
+        adminHeaders(token),
+      );
+      setSelected(data.user);
+      setNote('');
+      toast(status === 'verified' ? 'Проверка подтверждена' : 'Проверка отклонена — пользователь увидит причину', 'ok');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleBlock = async () => {
+    if (!selected || !token) return;
+    setBusy(true);
+    try {
+      const data = await api.post<{ user: AdminUser }>(`/api/admin/users/${selected.id}/block`, {
+        blocked: !selected.blocked,
+        note,
+      }, adminHeaders(token));
+      setSelected(data.user);
+      setNote('');
+      toast(data.user.blocked ? 'Пользователь заблокирован' : 'Блокировка снята', 'ok');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!token) {
+    return (
+      <div className="container page">
+        <div className="adminGate">
+          <span className="eyebrow">Служебное</span>
+          <h1>Админка</h1>
+          <p>
+            Доступ по токену <code>ADMIN_TOKEN</code> из окружения сервера. Токен хранится только в этой вкладке и
+            уходит в заголовке, в cookie не попадает. Если переменная не задана — раздел выключен.
+          </p>
+          <form
+            className="adminGateForm"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void open();
+            }}
+          >
+            <label className="field">
+              <span>Токен</span>
+              <input
+                type="password"
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                placeholder="из ADMIN_TOKEN"
+                autoComplete="off"
+                autoFocus
+              />
+            </label>
+            <label className="field">
+              <span>Код 2FA (если включён ADMIN_TOTP_SECRET)</span>
+              <input
+                inputMode="numeric"
+                value={code}
+                onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="123456"
+                autoComplete="one-time-code"
+              />
+            </label>
+            <button className="btn btnPrimary" type="submit" disabled={!input.trim()}>
+              <KeyRound size={15} />
+              Открыть
+            </button>
+          </form>
+          <p className="adminHint">
+            Запустите сервер с <code>ADMIN_TOKEN=…</code> и откройте этот адрес заново.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="container page">
+      <div className="adminHead">
+        <div>
+          <span className="eyebrow">Служебное</span>
+          <h1>Админка</h1>
+          <p>Сводка, поиск по пользователям, корректировка баланса с записью в аудит.</p>
+        </div>
+        <div className="adminHeadActions">
+          <button className="btn btnSm" onClick={() => void download('/api/admin/export-ledger.csv', 'bubs-ledger.csv')}>
+            Леджер CSV
+          </button>
+          <button
+            className="btn btnSm"
+            onClick={() => void download('/api/admin/export-withdrawals.csv', 'bubs-withdrawals.csv')}
+          >
+            Выводы CSV
+          </button>
+          <button
+            className="btn btnSm"
+            onClick={() => {
+              sessionStorage.removeItem(TOKEN_KEY);
+              setToken('');
+              setOverview(null);
+              setUsers([]);
+              setSelected(null);
+            }}
+          >
+            <LogOut size={14} />
+            Выйти
+          </button>
+        </div>
+      </div>
+
+      {overview && (
+        <>
+          <div className="statTiles adminTiles">
+            <div className="statTile">
+              <span>Пользователей</span>
+              <b>{overview.totals.users}</b>
+            </div>
+            <div className="statTile">
+              <span>Сессий</span>
+              <b>{overview.totals.sessions}</b>
+            </div>
+            <div className="statTile">
+              <span>Балансы</span>
+              <b>{money(overview.totals.balance)}</b>
+            </div>
+            <div className="statTile">
+              <span>Инвентарь</span>
+              <b>{money(overview.totals.inventory)}</b>
+            </div>
+            <div className="statTile">
+              <span>Открыто / апгрейдов</span>
+              <b>
+                {overview.totals.opened} / {overview.totals.upgrades}
+              </b>
+            </div>
+            <div className="statTile">
+              <span>Заблокировано</span>
+              <b>{overview.totals.blocked}</b>
+            </div>
+            <div className="statTile">
+              <span>Депозиты в очереди</span>
+              <b>{overview.totals.pendingDeposits}</b>
+            </div>
+            <div className="statTile">
+              <span>Обращения</span>
+              <b>{overview.totals.openTickets}</b>
+            </div>
+            <div className="statTile">
+              <span>Общие IP (мультиаккаунт)</span>
+              <b>{overview.totals.multiIp}</b>
+            </div>
+            <div className="statTile">
+              <span>KYC на проверке</span>
+              <b>{overview.totals.kycPending}</b>
+            </div>
+          </div>
+
+          {series && (
+            <div className="panel adminChart">
+              <div className="historyHead">
+                <h2>Динамика 14 дней</h2>
+                <span className="historyHint">
+                  ставки {money(series.totals.stakes)} · продажи {money(series.totals.sales)} · новые {series.totals.newUsers}
+                </span>
+              </div>
+              <div className="chartBars" role="img" aria-label="Ставки по дням за 14 дней">
+                {series.series.map((point) => {
+                  const max = Math.max(1, ...series.series.map((row) => row.stakes));
+                  const height = Math.max(3, Math.round((point.stakes / max) * 100));
+                  return (
+                    <div
+                      className="chartCol"
+                      key={point.date}
+                      title={`${point.date}: ставки ${money(point.stakes)}, продажи ${money(point.sales)}, игроков ${point.active}, новых ${point.newUsers}`}
+                    >
+                      <span className="chartBar">
+                        <i style={{ height: `${height}%` }} />
+                      </span>
+                      <em>{point.date.slice(8)}.{point.date.slice(5, 7)}</em>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="chartLegend">
+                <span>
+                  <i className="chartSwatch" /> ставки за день
+                </span>
+                <span>маржa {money(series.totals.ggr)} за период · наведите на столбик</span>
+              </div>
+            </div>
+          )}
+
+          <div className="panel adminFunnel">
+            <div className="historyHead">
+              <h2>Воронка</h2>
+              <span className="historyHint">регистрация → пополнение → игра → вывод</span>
+            </div>
+            <div className="funnel">
+              {[
+                { key: 'registered', label: 'Профили', value: overview.totals.funnel.registered },
+                { key: 'deposited', label: 'Пополнили', value: overview.totals.funnel.deposited },
+                { key: 'played', label: 'Играли', value: overview.totals.funnel.played },
+                { key: 'withdrew', label: 'Вывели', value: overview.totals.funnel.withdrew },
+              ].map((step, index, list) => {
+                const previous = index === 0 ? step.value : list[index - 1].value;
+                const share = previous > 0 ? Math.round((step.value / previous) * 100) : 0;
+                return (
+                  <div className="funnelStep" key={step.key}>
+                    <span className="funnelLabel">{step.label}</span>
+                    <b>{step.value}</b>
+                    <span className="funnelBar" aria-hidden="true">
+                      <i style={{ width: `${overview.totals.funnel.registered > 0 ? Math.max(2, Math.round((step.value / overview.totals.funnel.registered) * 100)) : 0}%` }} />
+                    </span>
+                    <em>{index === 0 ? '100%' : `${share}% от прошлого шага`}</em>
+                  </div>
+                );
+              })}
+            </div>
+            <dl className="adminMoney">
+              <div>
+                <dt>Ставки всего</dt>
+                <dd>{money(overview.totals.spent)}</dd>
+              </div>
+              <div>
+                <dt>Выдано скинами</dt>
+                <dd>{money(overview.totals.won)}</dd>
+              </div>
+              <div>
+                <dt>Маржа (ставки − выдача)</dt>
+                <dd className={overview.totals.spent - overview.totals.won >= 0 ? 'moneyPlus' : 'moneyMinus'}>
+                  {money(overview.totals.spent - overview.totals.won)}
+                </dd>
+              </div>
+              <div>
+                <dt>Пополнения</dt>
+                <dd>{money(overview.totals.deposits)}</dd>
+              </div>
+            </dl>
+          </div>
+
+          <section className="panel adminLedger" aria-label="Сверка леджера">
+            <div>
+              <h2>Сверка леджера</h2>
+              <p>
+                Сумма append-only операций сравнивается с балансами профилей. Расхождение — сигнал ошибки
+                начисления или потерянной записи, а не «нормальный шум».
+              </p>
+              {ledgerCheck && (
+                <p className={`adminLedgerState${ledgerCheck.ok ? ' adminLedgerOk' : ' adminLedgerBad'}`}>
+                  {ledgerCheck.ok
+                    ? `Сходится · ${ledgerCheck.ledgerUsers} из ${ledgerCheck.users} профилей в леджере · ${when(ledgerCheck.checkedAt)}`
+                    : `Расхождений: ${ledgerCheck.mismatchCount} у ${ledgerCheck.ledgerUsers} профилей с операциями`}
+                </p>
+              )}
+              {ledgerCheck && !ledgerCheck.ok && (
+                <ul className="adminLedgerList">
+                  {ledgerCheck.mismatches.slice(0, 5).map((entry) => (
+                    <li key={entry.userId}>
+                      <b>{entry.name}</b>: баланс {money(entry.balance)}, по леджеру {money(entry.ledger)} (
+                      {entry.diff > 0 ? '+' : ''}
+                      {money(entry.diff)})
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="adminLedgerActions">
+              <button className="btn btnSm" onClick={() => void checkLedger('check')} disabled={ledgerBusy !== null}>
+                {ledgerBusy === 'check' ? 'Сверяем…' : 'Сверить'}
+              </button>
+              <button className="btn btnSm" onClick={() => void checkLedger('backfill')} disabled={ledgerBusy !== null}>
+                {ledgerBusy === 'backfill' ? 'Пишем…' : 'Вступительные остатки'}
+              </button>
+            </div>
+          </section>
+
+          <section className="panel adminPromos" aria-label="Промокоды">
+            <div className="adminPromosHead">
+              <div>
+                <h2>Промокоды</h2>
+                <p>Коды создаются здесь и живут в хранилище: лимит погашений, срок и отключение без удаления.</p>
+              </div>
+              <span>{promos.length ? `${promos.length} шт.` : 'пусто'}</span>
+            </div>
+
+            <form
+              className="adminPromoForm"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void createPromoCode();
+              }}
+            >
+              <label className="field">
+                <span>Код</span>
+                <input
+                  value={promoCode}
+                  onChange={(event) => setPromoCode(event.target.value.toUpperCase())}
+                  placeholder="DROP2026"
+                  maxLength={24}
+                  autoComplete="off"
+                />
+              </label>
+              <label className="field">
+                <span>Капель</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100000}
+                  value={promoAmount}
+                  onChange={(event) => setPromoAmount(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Погашений</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100000}
+                  value={promoUses}
+                  onChange={(event) => setPromoUses(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Действует до</span>
+                <input
+                  type="datetime-local"
+                  value={promoExpires}
+                  onChange={(event) => setPromoExpires(event.target.value)}
+                />
+              </label>
+              <button className="btn btnSm btnGreen" disabled={promoBusy || !promoCode.trim()}>
+                {promoBusy ? 'Создаём…' : 'Создать'}
+              </button>
+            </form>
+
+            <div className="adminPromoRows">
+              {promos.map((promo) => (
+                <div key={promo.id} className={`adminPromoRow${promo.active ? '' : ' adminPromoOff'}`}>
+                  <b>{promo.code}</b>
+                  <span>{money(promo.amount)}</span>
+                  <span>
+                    {promo.uses} / {promo.maxUses}
+                  </span>
+                  <span>{promo.expiresAt ? when(promo.expiresAt) : 'без срока'}</span>
+                  <button className="btn btnSm" onClick={() => void togglePromo(promo)}>
+                    {promo.active ? 'Выключить' : 'Включить'}
+                  </button>
+                </div>
+              ))}
+              {promos.length === 0 && (
+                <p className="adminEmpty">
+                  Ни одного кода. Публичных кодов «из воздуха» больше нет — только созданные здесь и записанные в аудит.
+                </p>
+              )}
+            </div>
+          </section>
+
+          <div className="adminLayout">
+            <section className="panel adminList">
+              <div className="adminListHead">
+                <h2>Пользователи</h2>
+                <label className="searchField adminSearch">
+                  <Search size={15} aria-hidden="true" />
+                  <span className="visually-hidden">Поиск пользователя</span>
+                  <input
+                    type="search"
+                    value={query}
+                    placeholder="Имя, id, Steam"
+                    onChange={(event) => setQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') void load(token, query);
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div className="adminRows">
+                <div className="adminRow adminRowHead" aria-hidden="true">
+                  <span>пользователь</span>
+                  <span>баланс</span>
+                  <span>инв.</span>
+                  <span>откр.</span>
+                  <span>апр.</span>
+                </div>
+                {users.map((user) => (
+                  <button
+                    key={user.id}
+                    className={`adminRow${selected?.id === user.id ? ' active' : ''}`}
+                    onClick={() => setSelected(user)}
+                  >
+                    <span className="adminWho">
+                      <b>{user.name}</b>
+                      <em>{user.steamId ? `steam ${user.steamId.slice(0, 6)}…` : user.id.slice(0, 8)}</em>
+                      {user.blocked && <span className="badgeBlocked">блок</span>}
+                      {user.sameIp >= 2 && <span className="badgeRisk">IP ×{user.sameIp}</span>}
+                      {user.kyc.status === 'pending' && <span className="badgeKyc">KYC</span>}
+                    </span>
+                    <span className="adminNum">{money(user.balance)}</span>
+                    <span className="adminNum">{user.inventory}</span>
+                    <span className="adminNum">{user.stats.opened}</span>
+                    <span className="adminNum">{user.stats.upgrades}</span>
+                  </button>
+                ))}
+                {users.length === 0 && <p className="adminEmpty">Никого не нашли.</p>}
+              </div>
+            </section>
+
+            <aside className="panel adminPanel">
+              {selected ? (
+                <>
+                  <h2>{selected.name}</h2>
+                  <p className="adminPanelId">{selected.id}</p>
+                  <dl className="adminFacts">
+                    <div>
+                      <dt>Баланс</dt>
+                      <dd>{money(selected.balance)}</dd>
+                    </div>
+                    <div>
+                      <dt>Инвентарь</dt>
+                      <dd>
+                        {selected.inventory} · {money(selected.inventoryValue)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Потрачено</dt>
+                      <dd>{money(selected.stats.spent)}</dd>
+                    </div>
+                    <div>
+                      <dt>Trade URL</dt>
+                      <dd>{selected.tradeUrl ? 'привязана' : 'нет'}</dd>
+                    </div>
+                    <div>
+                      <dt>Промокоды</dt>
+                      <dd>{selected.promos.length ? selected.promos.join(', ') : '—'}</dd>
+                    </div>
+                    <div>
+                      <dt>Сессии</dt>
+                      <dd>{selected.sessions}</dd>
+                    </div>
+                    <div>
+                      <dt>nonce</dt>
+                      <dd>{selected.nonce}</dd>
+                    </div>
+                    <div>
+                      <dt>Последний IP</dt>
+                      <dd>{selected.lastIp ?? '—'}</dd>
+                    </div>
+                    <div>
+                      <dt>Аккаунтов на IP</dt>
+                      <dd>{selected.sameIp}</dd>
+                    </div>
+                    <div>
+                      <dt>Депозитов / выводов за 24 ч</dt>
+                      <dd>
+                        {selected.deposits24h} / {selected.withdrawals24h}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {(overview.totals.kycThreshold > 0 || selected.kyc.status !== 'none') && (
+                    <div className={`adminKyc kyc-${selected.kyc.status}`}>
+                      <div className="adminKycHead">
+                        <span>Проверка личности</span>
+                        <b>{KYC_LABEL[selected.kyc.status]}</b>
+                      </div>
+                      {selected.kyc.note && <em>{selected.kyc.note}</em>}
+                      <div className="adminActions">
+                        <button
+                          className="btn btnGreen btnSm"
+                          onClick={() => void reviewKyc('verified')}
+                          disabled={busy || selected.kyc.status === 'verified'}
+                        >
+                          Подтвердить
+                        </button>
+                        <button
+                          className="btn btnSm"
+                          onClick={() => void reviewKyc('rejected')}
+                          disabled={busy || selected.kyc.status === 'rejected'}
+                        >
+                          Отклонить
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="adminActions">
+                    <button
+                      className="btn btnSm"
+                      onClick={() => void revokeSessions()}
+                      disabled={sessionsBusy || selected.sessions === 0}
+                      title="Закрыть все сессии профиля: пользователю придётся войти заново"
+                    >
+                      {sessionsBusy ? 'Закрываем…' : `Закрыть сессии (${selected.sessions})`}
+                    </button>
+                  </div>
+
+                  {selected.flags.length > 0 && (
+                    <div className="adminFlags">
+                      {selected.flags.map((flag) => (
+                        <span className="adminFlag" key={flag}>
+                          {flag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <label className="field">
+                    <span>Корректировка, капель (+/−)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100000}
+                      step={100}
+                      value={delta}
+                      onChange={(event) => setDelta(event.target.value)}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Комментарий для аудита</span>
+                    <input
+                      value={note}
+                      maxLength={120}
+                      onChange={(event) => setNote(event.target.value)}
+                      placeholder="причина операции"
+                    />
+                  </label>
+                  <div className="adminActions">
+                    <button className="btn btnGreen btnSm" onClick={() => void adjust(1)} disabled={busy}>
+                      <Wallet size={14} />
+                      Начислить
+                    </button>
+                    <button className="btn btnSm" onClick={() => void adjust(-1)} disabled={busy}>
+                      Списать
+                    </button>
+                  </div>
+                  <button
+                    className={`btn btnSm btnBlock ${selected.blocked ? 'btnGreen' : 'btnDanger'}`}
+                    onClick={() => void toggleBlock()}
+                    disabled={busy}
+                  >
+                    {selected.blocked ? (
+                      <>
+                        <CheckCircle2 size={14} /> Снять блокировку
+                      </>
+                    ) : (
+                      <>
+                        <Ban size={14} /> Заблокировать
+                      </>
+                    )}
+                  </button>
+                  <p className="adminHint">
+                    <ShieldAlert size={13} aria-hidden="true" /> Каждое действие попадает в аудит с вашим именем и
+                    временем. Лимит — 100 000 капель за операцию.
+                  </p>
+                </>
+              ) : (
+                <p className="adminEmpty">Выберите пользователя в списке.</p>
+              )}
+            </aside>
+          </div>
+
+          <section className="section">
+            <div className="panel">
+              <div className="historyHead">
+                <h2>Очередь вывода</h2>
+                <span className="historyHint">
+                  активных: {withdrawals.filter((entry) => entry.status === 'pending' || entry.status === 'sent').length}
+                </span>
+              </div>
+              <div className="adminNoteGrid">
+                <label className="field adminNoteField">
+                  <span>Ссылка на обмен (для «оффер отправлен»)</span>
+                  <input
+                    value={offerUrl}
+                    maxLength={300}
+                    onChange={(event) => setOfferUrl(event.target.value)}
+                    placeholder="https://steamcommunity.com/tradeoffer/..."
+                  />
+                </label>
+                <label className="field adminNoteField">
+                  <span>Комментарий</span>
+                  <input
+                    value={adminNote}
+                    maxLength={160}
+                    onChange={(event) => setAdminNote(event.target.value)}
+                    placeholder="причина отказа или номер оффера"
+                  />
+                </label>
+              </div>
+              {withdrawals.length === 0 ? (
+                <p className="adminEmpty">Заявок нет. Здесь появятся запросы пользователей.</p>
+              ) : (
+                <ul className="withdrawList adminWithdrawList">
+                  {withdrawals.map((request) => (
+                    <li className="withdrawRow" key={request.id}>
+                      <img src={request.item.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                      <div className="withdrawBody">
+                        <b>{request.item.item.name}</b>
+                        <span>
+                          {request.userName} · {money(request.item.item.price)} · {when(request.createdAt)}
+                          {request.note ? ` · ${request.note}` : ''}
+                        </span>
+                      </div>
+                      <span className={`statusChip status-${request.status}`}>{request.status}</span>
+                      <span className="adminWithdrawActions">
+                        {request.status === 'pending' && (
+                          <button
+                            className="btn btnSm"
+                            onClick={() => void setWithdrawStatus(request.id, 'sent')}
+                            disabled={wdBusy === request.id}
+                          >
+                            Оффер отправлен
+                          </button>
+                        )}
+                        {request.status === 'sent' && (
+                          <button
+                            className="btn btnSm btnGreen"
+                            onClick={() => void setWithdrawStatus(request.id, 'done')}
+                            disabled={wdBusy === request.id}
+                          >
+                            Выдан
+                          </button>
+                        )}
+                        {(request.status === 'pending' || request.status === 'sent') && (
+                          <button
+                            className="btn btnSm btnDanger"
+                            onClick={() => void setWithdrawStatus(request.id, 'failed')}
+                            disabled={wdBusy === request.id}
+                          >
+                            Отклонить
+                          </button>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+
+          <section className="section">
+            <div className="panel">
+              <div className="historyHead">
+                <h2>Обращения в поддержку</h2>
+                <span className="historyHint">
+                  открытых: {tickets.filter((ticket) => ticket.status !== 'closed').length}
+                </span>
+              </div>
+              {tickets.length === 0 ? (
+                <p className="adminEmpty">Обращений нет.</p>
+              ) : (
+                <ul className="ticketList adminTicketList">
+                  {tickets.map((ticket) => {
+                    const open = activeTicket === ticket.id;
+                    return (
+                      <li className={`ticketRow status-${ticket.status}`} key={ticket.id}>
+                        <button className="ticketHead" onClick={() => setActiveTicket(open ? null : ticket.id)} aria-expanded={open}>
+                          <span className="ticketSubject">{ticket.subject}</span>
+                          <span className="ticketUser">
+                            {ticket.userName}
+                            {ticket.userBlocked ? ' · заблокирован' : ''}
+                          </span>
+                          <span className={`ticketStatus status-${ticket.status}`}>
+                            {ticket.status === 'open' ? 'ждёт ответа' : ticket.status === 'answered' ? 'отвечено' : 'закрыто'}
+                          </span>
+                          <span className="ticketTime">{when(ticket.updatedAt)}</span>
+                        </button>
+                        {open && (
+                          <div className="ticketThread">
+                            {ticket.messages.map((message) => (
+                              <div className={`ticketMessage from-${message.author}`} key={message.id}>
+                                <span>{message.author === 'support' ? 'Поддержка' : ticket.userName}</span>
+                                <p>{message.text}</p>
+                                <em>{when(message.at)}</em>
+                              </div>
+                            ))}
+                            {ticket.status !== 'closed' && (
+                              <div className="ticketReply">
+                                <textarea
+                                  rows={3}
+                                  value={ticketReply}
+                                  onChange={(event) => setTicketReply(event.target.value)}
+                                  placeholder="Ответ пользователю"
+                                />
+                                <div className="inlineActions">
+                                  <button
+                                    className="btn btnSm btnGreen"
+                                    disabled={ticketBusy === ticket.id || ticketReply.trim().length < 2}
+                                    onClick={() => void replyAdminTicket(ticket.id)}
+                                  >
+                                    Ответить
+                                  </button>
+                                  <button
+                                    className="btn btnSm"
+                                    disabled={ticketBusy === ticket.id || ticketReply.trim().length < 2}
+                                    onClick={() => void replyAdminTicket(ticket.id, true)}
+                                  >
+                                    Ответить и закрыть
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </section>
+
+          <section className="section">
+            <div className="panel">
+              <div className="historyHead">
+                <h2>Депозиты скинов</h2>
+                <span className="historyHint">
+                  в ожидании: {deposits.filter((deposit) => deposit.status === 'pending').length}
+                </span>
+              </div>
+              {deposits.length === 0 ? (
+                <p className="adminEmpty">Заявок нет: пользователи смогут прислать скины после входа через Steam.</p>
+              ) : (
+                <ul className="depositAdminList">
+                  {deposits.map((deposit) => (
+                    <li className={`depositAdminRow status-${deposit.status}`} key={deposit.id}>
+                      <div className="depositAdminHead">
+                        <b>
+                          {deposit.userName} · {deposit.items.length} шт. · {money(deposit.totalValue)}
+                        </b>
+                        <span>
+                          {when(deposit.createdAt)} · steam {deposit.steamId ?? '—'}
+                        </span>
+                        <span className={`statusChip status-${deposit.status}`}>{deposit.status}</span>
+                      </div>
+                      <div className="depositAdminItems">
+                        {deposit.items.map((item) => (
+                          <span className="depositAdminItem" key={item.assetId} title={item.marketHashName}>
+                            <img src={item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                            {money(item.price)}
+                          </span>
+                        ))}
+                      </div>
+                      {deposit.status === 'pending' && (
+                        <div className="depositAdminActions">
+                          <button
+                            className="btn btnSm btnGreen"
+                            onClick={() => void reviewDeposit(deposit.id, 'accept')}
+                            disabled={depBusy === deposit.id}
+                          >
+                            <CheckCircle2 size={13} /> Обмен получен — зачислить
+                          </button>
+                          <button
+                            className="btn btnSm btnDanger"
+                            onClick={() => void reviewDeposit(deposit.id, 'reject')}
+                            disabled={depBusy === deposit.id}
+                          >
+                            <Ban size={13} /> Отклонить
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+
+          <section className="section">
+            <div className="panel">
+              <h2>Аудит</h2>
+              {overview.audit.length === 0 ? (
+                <p className="adminEmpty">Пока пусто: действия из админки будут здесь.</p>
+              ) : (
+                <ul className="auditList">
+                  {overview.audit.map((entry) => (
+                    <li key={entry.id} className="auditRow">
+                      <span className={`auditAction action-${entry.action}`}>{entry.action}</span>
+                      <span className="auditTarget">{entry.target ?? '—'}</span>
+                      <span className="auditDetail">{entry.detail ?? ''}</span>
+                      <span className="auditTime">
+                        {entry.actor} · {when(entry.at)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

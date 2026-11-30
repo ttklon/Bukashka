@@ -1,0 +1,3656 @@
+import Fastify, { type FastifyReply } from 'fastify';
+import fastifyStatic from '@fastify/static';
+import fastifyCookie from '@fastify/cookie';
+import fastifyCompress from '@fastify/compress';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { createPubSub } from './pubsub.ts';
+import type {
+  Battle,
+  CaseDetails,
+  ContractResult,
+  DepositItem,
+  DropEvent,
+  HistoryEntry,
+  NotificationItem,
+  OpenResult,
+  Ticket,
+  SteamAsset,
+  UpgradeResult,
+  User,
+  Wear,
+  WithdrawalRequest,
+  WithdrawalStatus,
+} from '../shared/types.ts';
+import {
+  canonicalItem,
+  caseCount,
+  drawItem,
+  findTarget,
+  getCase,
+  itemCount,
+  listCases,
+  nearestTarget,
+  priceFor,
+  priceSource,
+  randomItemOf,
+  rawCase,
+  searchTargets,
+  skinByMarketHashName,
+} from '../shared/catalog.ts';
+import { CURRENCY } from '../shared/currency.ts';
+import {
+  CONTRACT_BAND_HIGH,
+  CONTRACT_BAND_LOW,
+  contractFactor,
+  UPGRADE_MAX_CHANCE,
+  UPGRADE_MIN_CHANCE,
+  upgradeChance,
+} from '../shared/economy.ts';
+import {
+  checkPromo,
+  normalizePromoCode,
+  promoCodeValid,
+  PROMO_MAX_AMOUNT,
+  PROMO_MIN_AMOUNT,
+} from '../shared/promos.ts';
+import { hash256, hexToUnit, hmac256, newServerSeed, provableRoll } from '../shared/rng.ts';
+import {
+  addAudit,
+  addHistory,
+  allBattles,
+  allPromos,
+  allDeposits,
+  allInvoices,
+  allUsers,
+  applyBalance,
+  auditSnapshot,
+  backfillLedger,
+  battleById,
+  createBattle,
+  createDeposit,
+  createInvoice,
+  createPromo,
+  createSession,
+  createTicket,
+  depositById,
+  depositsFor,
+  allTickets,
+  notify,
+  saveTicket,
+  ticketById,
+  ticketsFor,
+  userByRefCode,
+  invoiceById,
+  invoiceFor,
+  inventoryItemByUid,
+  saveBattle,
+  saveDeposit,
+  savePromo,
+  saveInvoice,
+  createUser,
+  dropSession,
+  dropUserSessions,
+  feedSnapshot,
+  forgetSession,
+  hydrateSession,
+  hydrateUser,
+  forgetUserSessions,
+  onSessionChange,
+  flushNow,
+  pendingChanges,
+  ledgerPending,
+  promoByCode,
+  pushFeed,
+  reconcileLedger,
+  revokeUserSessions,
+  rotateSeed,
+  secretOf,
+  sellItem,
+  sessionCount,
+  storeHealthy,
+  updateUser,
+  userById,
+  userBySession,
+  userBySteamId,
+  userSessionsCount,
+} from './store.ts';
+import { createProviderPayment, fetchProviderPayment, paymentsConfigured } from './payments.ts';
+import { checkWebhookSource, parseAllowlist } from './webhook.ts';
+import { fetchSteamInventory } from './steam.ts';
+import { totpSecretFrom, verifyTotp } from './totp.ts';
+
+const PORT = Number(process.env.PORT ?? 3000);
+const STEAM_OPENID_BASE = (process.env.STEAM_OPENID_BASE ?? 'https://steamcommunity.com').replace(/\/+$/, '');
+const DEPOSIT_BONUS_PERCENT = Math.max(0, Math.min(50, Number(process.env.DEPOSIT_BONUS_PERCENT ?? 10)));
+const DEPOSIT_BONUS_MAX = Math.max(0, Number(process.env.DEPOSIT_BONUS_MAX ?? 5000));
+const METRICS_TOKEN = process.env.METRICS_TOKEN ?? '';
+const WEBHOOK_IPS = parseAllowlist(process.env.YOOKASSA_WEBHOOK_IPS ?? '');
+const WEBHOOK_UA = process.env.YOOKASSA_WEBHOOK_UA ?? '';
+if (paymentsConfigured() && WEBHOOK_IPS.length === 0) {
+  console.warn('[webhook] YOOKASSA_WEBHOOK_IPS не задан — источник вебхука не фильтруется по IP');
+}
+
+const counters = {
+  requests: 0,
+  errors5xx: 0,
+  responseMs: 0,
+  opens: 0,
+  upgrades: 0,
+  contracts: 0,
+  invoicesCreated: 0,
+  invoicesPaid: 0,
+  depositsCreated: 0,
+  depositsAccepted: 0,
+  logins: 0,
+  tickets: 0,
+  battles: 0,
+  limitBlocks: { dailySpend: 0, dailyLoss: 0, selfExclusion: 0 },
+  webhookRejected: { ip_not_allowed: 0, user_agent_missing: 0, user_agent_mismatch: 0 } as Record<string, number>,
+  ageBlocks: 0,
+  providerErrors: {} as Record<string, number>,
+};
+
+function countProviderError(code: string) {
+  counters.providerErrors[code] = (counters.providerErrors[code] ?? 0) + 1;
+}
+const HOST = process.env.HOST ?? '0.0.0.0';
+const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
+const SESSION_COOKIE = 'bubs_sid';
+const REF_COOKIE = 'bubs_ref';
+const TRADE_URL_RE = /^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/;
+const UPGRADE_EDGE = Math.min(0.3, Math.max(0, Number(process.env.UPGRADE_EDGE ?? 0.05)));
+const DEV = process.env.NODE_ENV !== 'production';
+
+const app = Fastify({
+  logger: { level: process.env.LOG_LEVEL ?? 'info' },
+  // Доверяем X-Forwarded-For только от Caddy/локальной сети, иначе клиент подделает свой IP
+  // и обойдёт allowlist вебхука и rate-limit. Переопределяется через TRUST_PROXY (hops | CIDR-список).
+  trustProxy: process.env.TRUST_PROXY ?? '127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16',
+  bodyLimit: 64 * 1024,
+});
+
+/**
+ * Шина SSE: с `REDIS_URL` события общие для всех реплик, без него — память
+ * процесса. Падение Redis не роняет сайт: createPubSub вернёт memory-режим.
+ */
+const pubsub = await createPubSub({
+  url: process.env.REDIS_URL,
+  channel: process.env.REDIS_CHANNEL ?? 'bubs:feed',
+  onError: (error) => app.log.warn({ err: error.message }, 'redis pub/sub'),
+});
+const INSTANCE_ID = randomUUID();
+
+// Выход/истечение/админский сброс на одной реплике должны выкинуть токен и на остальных.
+onSessionChange((event) => {
+  void pubsub.publish(JSON.stringify({ origin: INSTANCE_ID, session: event }));
+});
+
+await app.register(fastifyCookie);
+
+/**
+ * Cookie могла прийти на реплику, которая этот вход не создавала. Один запрос
+ * в общий Postgres — и сессия с пользователем оказываются в локальном кэше.
+ * Для JSON-драйвера ничего не делает.
+ */
+app.addHook('onRequest', async (req) => {
+  if (!req.url.startsWith('/api/')) return;
+  const token = req.cookies?.[SESSION_COOKIE];
+  if (!token || userBySession(token)) return;
+  // Дешёвый тормоз: случайные cookie не должны превращаться в поток запросов к БД.
+  if (limited(`hydrate:${req.ip}`, 60, 60_000)) return;
+  await hydrateSession(token);
+});
+/**
+ * Сжимаем всё, что больше 1 КБ: JSON каталога, JS/CSS, HTML-оболочку.
+ * Статика уже с хешем в имени, поэтому кэш не мешает обновлениям.
+ */
+/** COMPRESSION=off — для замеров без сжатия; по умолчанию включено. */
+if (process.env.COMPRESSION !== 'off') {
+  await app.register(fastifyCompress, { global: true, threshold: 1024, encodings: ['gzip'] });
+}
+if (existsSync(DIST)) {
+  await app.register(fastifyStatic, {
+    root: DIST,
+    prefix: '/',
+    maxAge: '30d',
+    index: false,
+  });
+}
+
+app.addHook('onResponse', async (req, reply) => {
+  counters.requests += 1;
+  if (reply.statusCode >= 500) counters.errors5xx += 1;
+  counters.responseMs += reply.elapsedTime ?? 0;
+});
+
+/* ─────────────────────────── безопасность ─────────────────────────── */
+
+const ALLOWED_ORIGINS = new Set(
+  [process.env.PUBLIC_URL, process.env.STEAM_REALM]
+    .filter(Boolean)
+    .map((value) => String(value).replace(/\/+$/, '')),
+);
+
+/**
+ * CSRF-страховка поверх SameSite: изменяющие запросы из чужого origin отклоняем.
+ * Вебхуки платёжного провайдера идут без Origin — их не трогаем, они проверяются перезапросом платежа.
+ */
+app.addHook('onRequest', async (req, reply) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return;
+  const origin = req.headers.origin;
+  const site = req.headers['sec-fetch-site'];
+  if (site === 'cross-site') {
+    return reply.status(403).send({ error: 'Запрос с чужого сайта', code: 'bad_origin' });
+  }
+  if (!origin) return;
+  const host = req.headers.host ?? '';
+  const sameHost = origin === `http://${host}` || origin === `https://${host}`;
+  if (!sameHost && !ALLOWED_ORIGINS.has(origin)) {
+    return reply.status(403).send({ error: 'Запрос с чужого сайта', code: 'bad_origin' });
+  }
+});
+
+app.addHook('onSend', async (req, reply, payload) => {
+  // хешированные бандлы кешируем навсегда, html — никогда
+  if (req.url.startsWith('/assets/')) {
+    reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+  } else if (
+    !reply.getHeader('cache-control') &&
+    (typeof payload === 'string' || (reply.getHeader('content-type') as string | undefined)?.includes('text/html'))
+  ) {
+    // no-cache по умолчанию — но публичные чтения сами ставят свой max-age (см. sendCached)
+    reply.header('Cache-Control', 'no-cache');
+  }
+  reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('X-Frame-Options', 'DENY');
+  reply.header('Cross-Origin-Opener-Policy', 'same-origin');
+  reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(self)');
+  if (PUBLIC_URL.startsWith('https://')) {
+    reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  reply.header(
+    'Content-Security-Policy',
+    [
+      "default-src 'self'",
+      "img-src 'self' data: https://community.akamai.steamstatic.com https://community.cloudflare.steamstatic.com https://avatars.steamstatic.com",
+      "style-src 'self' 'unsafe-inline'",
+      "script-src 'self'",
+      "font-src 'self'",
+      "connect-src 'self'",
+      "base-uri 'self'",
+      "form-action 'self' https://steamcommunity.com",
+      "frame-ancestors 'none'",
+      "object-src 'none'",
+      "manifest-src 'self'",
+      "worker-src 'self'",
+    ].join('; '),
+  );
+});
+
+app.setErrorHandler((error: Error & { statusCode?: number }, _req, reply) => {
+  const status = error.statusCode ?? 500;
+  if (status >= 500) app.log.error(error);
+  reply.status(status).send({ error: status >= 500 ? 'Внутренняя ошибка' : error.message, code: 'error' });
+});
+
+const PACKAGE_VERSION = (() => {
+  try {
+    return String(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? '0.0.0');
+  } catch {
+    return '0.0.0';
+  }
+})();
+
+app.get('/api/health', async (_req, reply) => {
+  const storeOk = await storeHealthy();
+  const payload = {
+    ok: storeOk,
+    version: PACKAGE_VERSION,
+    commit: (process.env.GIT_SHA ?? process.env.COMMIT_SHA ?? '').slice(0, 12),
+    uptime: Math.round(process.uptime()),
+    cases: caseCount(),
+    store: process.env.STORE_DRIVER ?? 'json',
+    storeOk,
+    pendingWrites: pendingChanges(),
+    ledgerPending: ledgerPending(),
+    pubsub: pubsub.kind,
+    pubsubOk: pubsub.healthy(),
+  };
+  // Docker/Caddy видят 503 и не пускают трафик в инстанс без базы.
+  if (!storeOk) reply.status(503);
+  return payload;
+});
+
+/* ─────────────────────────── сессии ─────────────────────────── */
+
+function currentUser(req: { cookies: Record<string, string | undefined> }): User | null {
+  return userBySession(req.cookies[SESSION_COOKIE]);
+}
+
+function requireUser(
+  req: { cookies: Record<string, string | undefined> },
+  reply: { status: (code: number) => { send: (body: unknown) => unknown } },
+): User | null {
+  const user = currentUser(req);
+  if (!user) reply.status(401).send({ error: 'Нужен вход через Steam', code: 'unauthorized' });
+  else if (user.blocked) {
+    reply.status(403).send({ error: 'Аккаунт заблокирован — напишите в поддержку', code: 'blocked' });
+    return null;
+  }
+  return user;
+}
+
+function publicUser(user: User): Omit<User, 'serverSeedHash'> & { serverSeedHash: string } {
+  return { ...user, avatar: user.avatar };
+}
+
+/**
+ * Вход для локальной разработки. В production его нет физически:
+ * роут отвечает 404, если NODE_ENV=production или DEV_LOGIN не включён.
+ */
+const DEV_LOGIN = process.env.NODE_ENV !== 'production' && process.env.DEV_LOGIN === 'on';
+
+app.get('/api/auth/dev/available', async () => ({ available: DEV_LOGIN }));
+
+app.post('/api/auth/dev', async (req, reply) => {
+  if (!DEV_LOGIN) return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
+  counters.logins += 1;
+  if (limited(`ip:${req.ip}`, 30, 600_000)) {
+    return reply.status(429).send({ error: 'Слишком много dev-профилей с одного адреса', code: 'rate_limited' });
+  }
+  const body = (req.body ?? {}) as { name?: string };
+  const referrer = userByRefCode(String(req.cookies[REF_COOKIE] ?? ''));
+  const user = createUser({
+    name: typeof body.name === 'string' ? body.name : undefined,
+    balance: Number(process.env.DEV_LOGIN_BALANCE ?? 5000),
+    referredBy: referrer?.id ?? null,
+    regIp: req.ip,
+  });
+  user.lastIp = req.ip;
+  updateUser(user);
+  user.lastIp = req.ip;
+  updateUser(user);
+  const token = createSession(user.id);
+  // Сессия должна лежать в общей БД до ответа: на неё может прийти запрос на другую реплику.
+  await flushNow();
+  reply.setCookie(SESSION_COOKIE, token, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: req.protocol === 'https',
+    maxAge: 60 * 60 * 24 * 30,
+  });
+  return { user: publicUser(user) };
+});
+
+app.post('/api/auth/logout', async (req, reply) => {
+  dropSession(req.cookies[SESSION_COOKIE]);
+  reply.clearCookie(SESSION_COOKIE, { path: '/' });
+  return { ok: true };
+});
+
+/** Выйти везде: токены на других устройствах перестают работать, а не просто «удаляется cookie». */
+app.post('/api/me/logout-all', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const dropped = dropUserSessions(user.id);
+  reply.clearCookie(SESSION_COOKIE, { path: '/' });
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: user.name,
+    action: 'sessions_revoked',
+    target: user.id.slice(0, 8),
+    detail: `закрыто сессий: ${dropped}`,
+  });
+  return { ok: true, dropped };
+});
+
+/**
+ * Реальный Steam OpenID 2.0. Работает на VPS с публичным доменом:
+ * STEAM_REALM=https://bubsdrop.fan обязателен, иначе Steam не подтвердит return_to.
+ */
+app.get('/auth/steam', async (req, reply) => {
+  const realm = process.env.STEAM_REALM;
+  if (!realm) {
+    return reply
+      .status(501)
+      .type('text/html; charset=utf-8')
+      .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Steam-вход ещё не настроен</title>
+<body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0b0c10;color:#f6f2e9;font:16px/1.6 system-ui;padding:24px">
+<div style="max-width:520px">
+  <h1 style="font-size:22px;margin:0 0 8px">Steam-вход ещё не настроен</h1>
+  <p style="color:#8e8b83;margin:0 0 16px">Задайте на сервере <code>STEAM_REALM=https://bubsdrop.fan</code> и укажите
+  <code>https://bubsdrop.fan/auth/steam/callback</code> в настройках OpenID. До этого вход через Steam недоступен.</p>
+  <a href="/" style="display:inline-block;background:#ff3d6e;color:#2a0b12;text-decoration:none;font-weight:700;padding:10px 16px;border-radius:6px">Вернуться на сайт</a>
+</div></body></html>`);
+  }
+  const params = new URLSearchParams({
+    'openid.ns': 'http://specs.openid.net/auth/2.0',
+    'openid.mode': 'checkid_setup',
+    'openid.return_to': `${realm}/auth/steam/callback`,
+    'openid.realm': realm,
+    'openid.identity': 'http://specs.openid.net/auth/2.0/identifier_select',
+    'openid.claimed_id': 'http://specs.openid.net/auth/2.0/identifier_select',
+  });
+  return reply.redirect(`${STEAM_OPENID_BASE}/openid/login?${params}`);
+});
+
+app.get('/auth/steam/callback', async (req, reply) => {
+  const query = req.query as Record<string, string>;
+  const claimed = query['openid.claimed_id'] ?? '';
+  const match = claimed.match(/^https:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/);
+  if (!match) return reply.redirect('/?auth=failed');
+
+  const verify = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (key.startsWith('openid.')) verify.set(key, value);
+  }
+  verify.set('openid.mode', 'check_authentication');
+
+  try {
+    const response = await fetch(`${STEAM_OPENID_BASE}/openid/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: verify,
+    });
+    const text = await response.text();
+    if (!/is_valid\s*:\s*true/i.test(text)) {
+      return reply.redirect('/?auth=failed');
+    }
+  } catch (error) {
+    app.log.error(error);
+    return reply.redirect('/?auth=unreachable');
+  }
+
+  const steamId = match[1];
+  counters.logins += 1;
+  let user = userBySteamId(steamId);
+  if (!user) {
+    const referrer = userByRefCode(String(req.cookies[REF_COOKIE] ?? ''));
+    user = createUser({
+      steamId,
+      name: `Steam ${steamId.slice(-4)}`,
+      balance: 0,
+      referredBy: referrer?.id ?? null,
+      regIp: req.ip,
+    });
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: 'system',
+      action: 'user_created',
+      target: `${user.name} (${steamId})`,
+      detail: 'вход через Steam OpenID',
+    });
+  }
+
+  const apiKey = process.env.STEAM_API_KEY;
+  if (apiKey) {
+    try {
+      const response = await fetch(
+        `https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key=${encodeURIComponent(apiKey)}&steamids=${steamId}`,
+        { signal: AbortSignal.timeout(4000) },
+      );
+      if (response.ok) {
+        const data = (await response.json()) as {
+          response?: { players?: { personaname?: string; avatarfull?: string }[] };
+        };
+        const player = data.response?.players?.[0];
+        if (player?.personaname) user.name = player.personaname.slice(0, 28);
+        if (player?.avatarfull) user.avatar = player.avatarfull;
+        updateUser(user);
+      }
+    } catch (error) {
+      app.log.warn({ err: error }, 'Steam profile fetch failed');
+    }
+  }
+
+  user.lastIp = req.ip;
+  updateUser(user);
+  const token = createSession(user.id);
+  await flushNow();
+  reply.setCookie(SESSION_COOKIE, token, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: true,
+    maxAge: 60 * 60 * 24 * 30,
+  });
+  return reply.redirect('/');
+});
+
+/**
+ * Публичные чтения с ETag: браузер и CDN не тянут один и тот же JSON заново.
+ * Ответ 304 отдаём только при точном совпадении тега — данные каталога меняются лишь при рестарте.
+ */
+/** gzip публичных JSON: сжимаем один раз на тег, а не на каждый запрос (иначе минус 2× rps). */
+const gzipCache = new Map<string, Buffer>();
+const GZIP_CACHE_LIMIT = 64;
+
+function sendCached(
+  req: { headers: Record<string, unknown> },
+  reply: {
+    header: (name: string, value: string) => unknown;
+    status: (code: number) => { send: (body?: unknown) => unknown };
+    type: (value: string) => { send: (body?: unknown) => unknown };
+  },
+  body: unknown,
+  maxAge: number,
+): unknown {
+  const json = JSON.stringify(body);
+  const tag = `"${createHash('sha1').update(json).digest('base64url').slice(0, 22)}"`;
+  reply.header('etag', tag);
+  reply.header('cache-control', `public, max-age=${maxAge}, stale-while-revalidate=${maxAge * 3}`);
+  reply.header('vary', 'accept-encoding');
+  const incoming = String(req.headers['if-none-match'] ?? '');
+  if (incoming && incoming.split(',').some((value) => value.trim() === tag)) {
+    return reply.status(304).send();
+  }
+  const wantsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''));
+  if (!wantsGzip) return reply.type('application/json; charset=utf-8').send(json);
+
+  let compressed = gzipCache.get(tag);
+  if (!compressed) {
+    compressed = gzipSync(Buffer.from(json), { level: 6 });
+    if (gzipCache.size >= GZIP_CACHE_LIMIT) gzipCache.clear();
+    gzipCache.set(tag, compressed);
+  }
+  reply.header('content-encoding', 'gzip');
+  reply.header('content-length', String(compressed.length));
+  return reply.type('application/json; charset=utf-8').send(compressed);
+}
+
+/* ─────────────────────────── каталог ─────────────────────────── */
+
+app.get('/api/cases', async (req, reply) => {
+  const { q, sort } = req.query as { q?: string; sort?: string };
+  let cases = listCases();
+  if (q) {
+    const needle = q.toLowerCase();
+    cases = cases.filter((c) => c.name.toLowerCase().includes(needle));
+  }
+  if (sort === 'cheap') cases = cases.sort((a, b) => a.price - b.price);
+  if (sort === 'rich') cases = cases.sort((a, b) => b.topItem.price - a.topItem.price);
+  if (sort === 'new') cases = cases.sort((a, b) => b.released.localeCompare(a.released));
+  // Фильтры дают разные наборы — тег считается по ответу, кэш общий и корректный.
+  return sendCached(req, reply, { cases }, 120);
+});
+
+app.get('/api/cases/:id', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const found: CaseDetails | null = getCase(id);
+  if (!found) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  return sendCached(req, reply, found, 300);
+});
+
+app.get('/api/stats', async (req, reply) =>
+  sendCached(req, reply, {
+  cases: caseCount(),
+  items: itemCount(),
+  drops: feedSnapshot(40).length,
+  uptime: Math.round(process.uptime()),
+  prices: priceSource,
+  currency: CURRENCY,
+  upgrade: { edge: UPGRADE_EDGE, minChance: UPGRADE_MIN_CHANCE, maxChance: UPGRADE_MAX_CHANCE },
+  depositBonus: { percent: DEPOSIT_BONUS_PERCENT, max: DEPOSIT_BONUS_MAX },
+  payments: { provider: 'yookassa', configured: paymentsConfigured(), currency: 'RUB', min: 100, max: 50_000 },
+  steam: { login: Boolean(process.env.STEAM_REALM), deposits: true, apiKey: Boolean(process.env.STEAM_API_KEY) },
+  devLogin: DEV_LOGIN,
+  }, 10));
+
+/* ─────────────────────────── витрина апгрейда ─────────────────────────── */
+
+app.get('/api/items', async (req, reply) => {
+  const query = req.query as { q?: string; min?: string; max?: string; limit?: string; offset?: string };
+  const data = searchTargets({
+    q: query.q,
+    min: query.min ? Number(query.min) : undefined,
+    max: query.max ? Number(query.max) : undefined,
+    limit: query.limit ? Number(query.limit) : undefined,
+    offset: query.offset ? Number(query.offset) : undefined,
+  });
+  return sendCached(req, reply, { ...data, prices: priceSource }, 120);
+});
+
+app.get('/api/items/:id', async (req, reply) => {
+  const item = findTarget((req.params as { id: string }).id);
+  if (!item) return reply.status(404).send({ error: 'Предмет не найден', code: 'not_found' });
+  return { item };
+});
+
+app.get('/api/items/nearest', async (req, reply) => {
+  const { price } = req.query as { price?: string };
+  const value = Number(price);
+  if (!Number.isFinite(value) || value <= 0) {
+    return reply.status(400).send({ error: 'Нужна цена', code: 'bad_price' });
+  }
+  const item = nearestTarget(value);
+  return item ? { item } : reply.status(404).send({ error: 'Каталог пуст', code: 'empty' });
+});
+
+/* ─────────────────────────── пользователь ─────────────────────────── */
+
+app.get('/api/me', async (req, reply) => {
+  const user = currentUser(req);
+  if (!user) return reply.status(401).send({ error: 'Гость', code: 'unauthorized' });
+  return { user: publicUser(user) };
+});
+
+/**
+ * Подтверждение возраста. Отказ — не ошибка: сессия закрывается, аккаунт остаётся,
+ * но играть и пополнять нельзя (все такие маршруты проверяют `ageConfirmedAt`).
+ */
+app.post('/api/me/age', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const adult = Boolean((req.body as { adult?: boolean } | null)?.adult);
+  if (!adult) {
+    const token = req.cookies?.[SESSION_COOKIE];
+    if (token) dropSession(token);
+    reply.clearCookie(SESSION_COOKIE, { path: '/' });
+    return { ok: true, adult: false };
+  }
+  if (!user.ageConfirmedAt) {
+    user.ageConfirmedAt = new Date().toISOString();
+    updateUser(user);
+    addAudit({
+      id: randomUUID(),
+      at: user.ageConfirmedAt,
+      actor: user.name,
+      action: 'age_confirmed',
+      target: user.id.slice(0, 8),
+      detail: 'подтверждение 18+',
+    });
+  }
+  return { ok: true, adult: true, ageConfirmedAt: user.ageConfirmedAt };
+});
+
+app.get('/api/me/export.csv', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const escape = (value: string | number | undefined) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+  const lines = ['дата;операция;сумма;остаток;комментарий'];
+  for (const entry of [...user.ledger].reverse()) {
+    lines.push(
+      [entry.at, entry.kind, entry.amount, entry.balanceAfter, entry.note ?? entry.ref ?? ''].map(escape).join(';'),
+    );
+  }
+  reply
+    .header('content-type', 'text/csv; charset=utf-8')
+    .header('content-disposition', 'attachment; filename="bubs-operations.csv"');
+  return `\uFEFF${lines.join('\r\n')}`;
+});
+
+app.get('/api/notifications', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  return {
+    notifications: user.notifications ?? [],
+    unread: (user.notifications ?? []).filter((item) => !item.read).length,
+  };
+});
+
+app.post('/api/notifications/read', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = (req.body ?? {}) as { id?: string };
+  let changed = 0;
+  for (const item of user.notifications ?? []) {
+    if ((!id || item.id === id) && !item.read) {
+      item.read = true;
+      changed += 1;
+    }
+  }
+  updateUser(user);
+  return { ok: true, changed };
+});
+
+app.post('/api/referral/track', async (req, reply) => {
+  const { code } = (req.body ?? {}) as { code?: string };
+  if (!code) return reply.status(400).send({ error: 'Нужен код', code: 'bad_code' });
+  const referrer = userByRefCode(code);
+  if (!referrer) return reply.status(404).send({ error: 'Код не найден', code: 'unknown_code' });
+  reply.setCookie(REF_COOKIE, referrer.refCode, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: req.protocol === 'https',
+    maxAge: 60 * 60 * 24 * 30,
+  });
+  return { ok: true, referrer: referrer.name };
+});
+
+app.get('/api/me/referral', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const invited = allUsers().filter((entry) => entry.referredBy === user.id).length;
+  const credited = allUsers().filter((entry) => entry.referredBy === user.id && entry.referralCredited).length;
+  return {
+    code: user.refCode,
+    earned: user.referralEarned,
+    invited,
+    credited,
+    percent: 5,
+  };
+});
+
+app.get('/api/support/tickets', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  return { tickets: ticketsFor(user.id) };
+});
+
+app.post('/api/support/tickets', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { subject, text } = (req.body ?? {}) as { subject?: string; text?: string };
+  const cleanSubject = (subject ?? '').trim();
+  const cleanText = (text ?? '').trim();
+  if (cleanSubject.length < 3) return reply.status(400).send({ error: 'Тема минимум 3 символа', code: 'bad_subject' });
+  if (cleanText.length < 10) return reply.status(400).send({ error: 'Опишите проблему подробнее', code: 'bad_text' });
+  const open = ticketsFor(user.id).filter((ticket) => ticket.status !== 'closed');
+  if (open.length >= 3) {
+    return reply.status(409).send({ error: 'Уже три открытых обращения — дождитесь ответа', code: 'too_many_tickets' });
+  }
+  if (limited(`ticket:${user.id}`, 3, 3_600_000)) {
+    return reply.status(429).send({ error: 'Слишком много обращений. Попробуйте позже.', code: 'rate_limited' });
+  }
+  const ticket = createTicket({ userId: user.id, subject: cleanSubject, text: cleanText });
+  counters.tickets += 1;
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: user.name,
+    action: 'ticket_created',
+    target: ticket.id.slice(0, 8),
+    detail: cleanSubject,
+  });
+  return { ticket };
+});
+
+app.post('/api/support/tickets/:id/reply', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const ticket = ticketById((req.params as { id: string }).id);
+  if (!ticket || ticket.userId !== user.id) return reply.status(404).send({ error: 'Обращение не найдено', code: 'not_found' });
+  if (ticket.status === 'closed') return reply.status(409).send({ error: 'Обращение закрыто', code: 'ticket_closed' });
+  const { text } = (req.body ?? {}) as { text?: string };
+  const clean = (text ?? '').trim();
+  if (clean.length < 2) return reply.status(400).send({ error: 'Пустое сообщение', code: 'bad_text' });
+  ticket.messages.push({ id: randomUUID(), at: new Date().toISOString(), author: 'user', text: clean.slice(0, 2000) });
+  ticket.status = 'open';
+  saveTicket(ticket);
+  return { ticket };
+});
+
+app.post('/api/me/erase', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { confirm } = (req.body ?? {}) as { confirm?: string };
+  if (confirm !== 'УДАЛИТЬ') {
+    return reply.status(400).send({ error: 'Введите УДАЛИТЬ заглавными, чтобы подтвердить', code: 'confirm_required' });
+  }
+  const active = user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent');
+  if (active.length > 0) {
+    return reply.status(409).send({
+      error: 'Сначала дождитесь завершения вывода или отмените заявку',
+      code: 'withdrawals_active',
+    });
+  }
+  if (user.balance > 0) {
+    return reply.status(409).send({
+      error: 'На балансе есть капли. Потратьте их или напишите в поддержку — баланс не выводится деньгами',
+      code: 'balance_not_empty',
+    });
+  }
+  user.name = 'Удалённый профиль';
+  user.avatar = '';
+  user.tradeUrl = '';
+  user.steamId = null;
+  user.blocked = true;
+  updateUser(user);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'system',
+    action: 'account_erased',
+    target: user.id.slice(0, 8),
+    detail: 'персональные данные удалены, финансовые записи сохранены',
+  });
+  dropSession(req.cookies[SESSION_COOKIE]);
+  reply.clearCookie(SESSION_COOKIE, { path: '/' });
+  return { ok: true };
+});
+
+app.post('/api/me/name', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { name } = (req.body ?? {}) as { name?: string };
+  const clean = (name ?? '').trim().slice(0, 24);
+  if (clean.length < 2) return reply.status(400).send({ error: 'Минимум 2 символа', code: 'bad_name' });
+  user.name = clean;
+  updateUser(user);
+  return { user: publicUser(user) };
+});
+
+/* ─────────────────────────── ответственная игра ─────────────────────────── */
+
+function selfExcluded(user: User): boolean {
+  return Boolean(user.limits.selfExclusionUntil && new Date(user.limits.selfExclusionUntil).getTime() > Date.now());
+}
+
+interface DayTotals {
+  spent: number;
+  loss: number;
+}
+
+/**
+ * Траты и чистый проигрыш за сутки (UTC). Считаем по леджеру: кейсы и ставки баттлов минус продажи
+ * предметов за тот же день. Бонусы, пополнения и корректировки не в счёт — это не игра.
+ */
+function dayTotals(user: User): DayTotals {
+  const start = new Date();
+  start.setUTCHours(0, 0, 0, 0);
+  const since = start.getTime();
+  let spent = 0;
+  let net = 0;
+  for (const entry of user.ledger) {
+    if (new Date(entry.at).getTime() < since) continue;
+    if (entry.kind === 'purchase' || entry.kind === 'battle') {
+      if (entry.amount < 0) spent += -entry.amount;
+      net += entry.amount;
+    } else if (entry.kind === 'sale') {
+      net += entry.amount;
+    }
+  }
+  return { spent, loss: Math.max(0, -net) };
+}
+
+function spentToday(user: User): number {
+  return dayTotals(user).spent;
+}
+
+/** Действия с деньгами и инвентарём доступны только после подтверждения 18+. */
+function requireAdult(
+  user: User,
+  reply: { status: (code: number) => { send: (body: unknown) => unknown } },
+): boolean {
+  if (user.ageConfirmedAt) return true;
+  counters.ageBlocks += 1;
+  reply.status(403).send({ error: 'Подтвердите, что вам есть 18 лет', code: 'age_unconfirmed' });
+  return false;
+}
+
+function guardPlay(
+  user: User,
+  reply: { status: (code: number) => { send: (body: unknown) => unknown } },
+  price = 0,
+): boolean {
+  if (!requireAdult(user, reply)) return false;
+  if (selfExcluded(user)) {
+    counters.limitBlocks.selfExclusion += 1;
+    reply.status(403).send({
+      error: `Пауза до ${new Date(user.limits.selfExclusionUntil as string).toLocaleDateString('ru-RU')}. Игра и пополнения выключены.`,
+      code: 'self_excluded',
+    });
+    return false;
+  }
+  if (price > 0 && (user.limits.dailySpend > 0 || user.limits.dailyLoss > 0)) {
+    const today = dayTotals(user);
+    if (user.limits.dailySpend > 0 && today.spent + price > user.limits.dailySpend) {
+      counters.limitBlocks.dailySpend += 1;
+      reply.status(403).send({
+        error: `Дневной лимит трат: ${today.spent} из ${user.limits.dailySpend}. Лимит меняется в профиле.`,
+        code: 'daily_limit',
+      });
+      return false;
+    }
+    if (user.limits.dailyLoss > 0 && today.loss + price > user.limits.dailyLoss) {
+      counters.limitBlocks.dailyLoss += 1;
+      reply.status(403).send({
+        error: `Лимит проигрыша: минус ${today.loss} из ${user.limits.dailyLoss} за сутки. Хороший момент остановиться.`,
+        code: 'loss_limit',
+      });
+      return false;
+    }
+  }
+  return true;
+}
+
+app.get('/api/me/limits', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const today = dayTotals(user);
+  return { limits: user.limits, spentToday: today.spent, lossToday: today.loss, excluded: selfExcluded(user) };
+});
+
+app.post('/api/me/limits', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const body = (req.body ?? {}) as { dailySpend?: number; dailyLoss?: number };
+  if (body.dailySpend !== undefined) {
+    user.limits.dailySpend = Math.max(0, Math.min(1_000_000, Math.round(Number(body.dailySpend) || 0)));
+  }
+  if (body.dailyLoss !== undefined) {
+    user.limits.dailyLoss = Math.max(0, Math.min(1_000_000, Math.round(Number(body.dailyLoss) || 0)));
+  }
+  updateUser(user);
+  const today = dayTotals(user);
+  return { limits: user.limits, spentToday: today.spent, lossToday: today.loss };
+});
+
+app.post('/api/me/self-exclusion', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { hours } = (req.body ?? {}) as { hours?: number };
+  const allowed = [24, 168, 720, 4320];
+  const span = Number(hours);
+  if (!allowed.includes(span)) {
+    return reply.status(400).send({ error: 'Доступны паузы 24 ч, 7 дней, 30 дней и 6 месяцев', code: 'bad_duration' });
+  }
+  if (selfExcluded(user)) {
+    return reply.status(409).send({ error: 'Пауза уже идёт — продлить её нельзя, только дождаться', code: 'already_excluded' });
+  }
+  user.limits.selfExclusionUntil = new Date(Date.now() + span * 3_600_000).toISOString();
+  updateUser(user);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: user.name,
+    action: 'self_exclusion',
+    target: `${user.name} (${user.id.slice(0, 8)})`,
+    detail: `${span} ч`,
+  });
+  return { limits: user.limits };
+});
+
+/* ─────────────────────────── счета на оплату ─────────────────────────── */
+
+const PUBLIC_URL = (process.env.PUBLIC_URL ?? process.env.STEAM_REALM ?? '').replace(/\/+$/, '');
+const PROVIDER = 'yookassa';
+
+function paymentsReady(): boolean {
+  return paymentsConfigured() && Boolean(PUBLIC_URL);
+}
+
+function settleInvoice(invoiceId: string) {
+  const invoice = invoiceById(invoiceId);
+  if (!invoice) return { ok: false as const, code: 'not_found' };
+  if (invoice.status === 'paid') return { ok: true as const, invoice, already: true };
+  if (invoice.status === 'cancelled') return { ok: false as const, code: 'cancelled' };
+  const user = userById(invoice.userId);
+  if (!user) return { ok: false as const, code: 'no_user' };
+  invoice.status = 'paid';
+  invoice.paidAt = new Date().toISOString();
+  counters.invoicesPaid += 1;
+  applyBalance(user, invoice.amount, 'deposit', `пополнение · ${invoice.provider}`, invoice.id);
+  user.depositedTotal += invoice.amount;
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'deposit',
+    title: 'Пополнение баланса',
+    value: invoice.amount,
+    at: invoice.paidAt,
+    detail: `${invoice.provider} · счёт ${invoice.id.slice(0, 8)}`,
+  });
+  if (!user.depositBonusUsed && DEPOSIT_BONUS_PERCENT > 0) {
+    const bonus = Math.min(DEPOSIT_BONUS_MAX, Math.round((invoice.amount * DEPOSIT_BONUS_PERCENT) / 100));
+    if (bonus > 0) {
+      applyBalance(user, bonus, 'bonus', 'бонус к первому пополнению', invoice.id);
+      addHistory(user, {
+        id: randomUUID(),
+        kind: 'bonus',
+        title: `Бонус к первому пополнению +${bonus}`,
+        value: bonus,
+        at: new Date().toISOString(),
+        detail: `${DEPOSIT_BONUS_PERCENT}% от ${invoice.amount} ₽`,
+      });
+      notify(user, { kind: 'bonus', title: `Бонус к пополнению +${bonus}`, body: `${DEPOSIT_BONUS_PERCENT}% от первого платежа` });
+    }
+    user.depositBonusUsed = true;
+  }
+  if (!user.referralCredited && user.referredBy && invoice.amount >= 500) {
+    const referrer = userById(user.referredBy);
+    user.referralCredited = true;
+    if (referrer && referrer.id !== user.id) {
+      const bonus = Math.round(invoice.amount * 0.05);
+      applyBalance(referrer, bonus, 'referral', `реферал ${user.refCode}`, invoice.id);
+      referrer.referralEarned += bonus;
+      addHistory(referrer, {
+        id: randomUUID(),
+        kind: 'bonus',
+        title: 'Реферальный бонус',
+        value: bonus,
+        at: new Date().toISOString(),
+        detail: `5% от первого пополнения ${user.refCode}`,
+      });
+      notify(referrer, {
+        kind: 'referral',
+        title: `Реферальный бонус +${bonus}`,
+        body: `${user.name} пополнил баланс на ${invoice.amount} ₽`,
+      });
+      updateUser(referrer);
+    }
+  }
+  notify(user, {
+    kind: 'deposit',
+    title: `Баланс пополнен на ${invoice.amount}`,
+    body: `Счёт ${invoice.id.slice(0, 8)} · ${invoice.provider}`,
+  });
+  updateUser(user);
+  saveInvoice(invoice);
+  return { ok: true as const, invoice, already: false };
+}
+
+/** Перепроверяет платёж у провайдера: вебхуку и возврату из браузера не доверяем. */
+async function syncInvoice(invoiceId: string) {
+  const invoice = invoiceById(invoiceId);
+  if (!invoice || invoice.status !== 'pending' || !invoice.providerId) return invoice;
+  const payment = await fetchProviderPayment(invoice.providerId);
+  if (!payment) {
+    countProviderError('provider_unreachable');
+    return invoice;
+  }
+  if (payment.status === 'succeeded') {
+    if (payment.amount !== invoice.amount || payment.currency !== 'RUB') {
+      invoice.status = 'cancelled';
+      invoice.cancelledAt = new Date().toISOString();
+      saveInvoice(invoice);
+      return invoice;
+    }
+    settleInvoice(invoice.id);
+  } else if (payment.status === 'canceled') {
+    invoice.status = 'cancelled';
+    invoice.cancelledAt = new Date().toISOString();
+    saveInvoice(invoice);
+  }
+  return invoiceById(invoiceId);
+}
+
+app.post('/api/wallet/invoices', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  if (selfExcluded(user)) {
+    return reply.status(403).send({ error: 'Пополнения выключены на время паузы', code: 'self_excluded' });
+  }
+  if (!paymentsReady()) {
+    return reply.status(503).send({
+      error: 'Оплата пока не подключена: нужны ключи магазина и публичный домен',
+      code: 'payments_unavailable',
+    });
+  }
+  const { amount } = (req.body ?? {}) as { amount?: number };
+  const value = Math.min(50_000, Math.max(100, Math.round(Number(amount) || 1000)));
+  const invoice = createInvoice(user.id, value, PROVIDER);
+  const { payment, error } = await createProviderPayment({
+    invoiceId: invoice.id,
+    amount: value,
+    description: `Пополнение BUBS DROP №${invoice.id.slice(0, 8)}`,
+    returnUrl: `${PUBLIC_URL}/deposit?invoice=${invoice.id}`,
+  });
+  if (!payment) {
+    countProviderError(error ?? 'provider_error');
+    return reply.status(502).send({ error: 'Платёж не создался, попробуйте позже', code: error ?? 'provider_error' });
+  }
+  counters.invoicesCreated += 1;
+  invoice.providerId = payment.id;
+  invoice.confirmationUrl = payment.confirmationUrl;
+  saveInvoice(invoice);
+  return { invoice, provider: PROVIDER, payUrl: payment.confirmationUrl ?? null, configured: true };
+});
+
+app.get('/api/wallet/invoices', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const rows = allInvoices()
+    .filter((invoice) => invoice.userId === user.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 20);
+  return { invoices: rows };
+});
+
+app.get('/api/wallet/invoices/:id', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const invoice = invoiceFor(user.id, (req.params as { id: string }).id);
+  if (!invoice) return reply.status(404).send({ error: 'Счёт не найден', code: 'not_found' });
+  const fresh = await syncInvoice(invoice.id);
+  return { invoice: fresh ?? invoice, balance: userById(user.id)?.balance ?? 0 };
+});
+
+app.post('/api/wallet/webhook', async (req, reply) => {
+  const source = checkWebhookSource({
+    ip: req.ip,
+    userAgent: req.headers['user-agent'],
+    allowlist: WEBHOOK_IPS,
+    userAgentNeedle: WEBHOOK_UA,
+  });
+  if (!source.ok) {
+    counters.webhookRejected[source.reason] = (counters.webhookRejected[source.reason] ?? 0) + 1;
+    req.log.warn({ ip: req.ip, reason: source.reason }, '[webhook] источник отклонён');
+    return reply.status(403).send({ ok: false, error: 'forbidden' });
+  }
+  const body = (req.body ?? {}) as { event?: string; object?: { id?: string } };
+  const providerId = body.object?.id;
+  if (!providerId) return reply.status(200).send({ ok: false, error: 'bad_payload' });
+  const invoice = allInvoices().find((entry) => entry.providerId === providerId);
+  if (!invoice) return reply.status(200).send({ ok: true, ignored: 'unknown_payment' });
+
+  const payment = await fetchProviderPayment(providerId);
+  if (!payment) {
+    countProviderError('provider_unreachable');
+    return reply.status(500).send({ ok: false, error: 'provider_unreachable' });
+  }
+  if (payment.status === 'succeeded') {
+    if (payment.amount !== invoice.amount || payment.currency !== 'RUB') {
+      invoice.status = 'cancelled';
+      invoice.cancelledAt = new Date().toISOString();
+      saveInvoice(invoice);
+      return reply.status(200).send({ ok: false, error: 'amount_mismatch' });
+    }
+    const result = settleInvoice(invoice.id);
+    return reply.status(200).send({ ok: true, already: result.ok ? result.already : false });
+  }
+  if (payment.status === 'canceled') {
+    invoice.status = 'cancelled';
+    invoice.cancelledAt = new Date().toISOString();
+    saveInvoice(invoice);
+    return reply.status(200).send({ ok: true, cancelled: true });
+  }
+  return reply.status(200).send({ ok: true, status: payment.status });
+});
+
+app.get('/api/admin/invoices', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const rows = allInvoices()
+    .map((invoice) => ({
+      ...invoice,
+      userName: userById(invoice.userId)?.name ?? '—',
+    }))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 100);
+  return { invoices: rows };
+});
+
+/* ─────────────────────────── депозит скинов из Steam ─────────────────────────── */
+
+const DEPOSIT_MAX_ITEMS = 20;
+
+function wearFromMarketName(marketHashName: string): Wear | null {
+  const match = marketHashName.match(/\((Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle-Scarred)\)$/);
+  return (match?.[1] as Wear | undefined) ?? null;
+}
+
+function priceItem(marketHashName: string): { price: number; skinId: string | null; wear: Wear | null } {
+  const matched = skinByMarketHashName(marketHashName);
+  if (!matched) return { price: 0, skinId: null, wear: wearFromMarketName(marketHashName) };
+  const wear = matched.wear ?? 'Field-Tested';
+  return { price: priceFor(matched.skin, wear), skinId: matched.skin.id, wear };
+}
+
+app.get('/api/steam/inventory', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!user.steamId) {
+    return reply.status(409).send({ error: 'Сначала войдите через Steam', code: 'steam_required' });
+  }
+  if (selfExcluded(user)) {
+    return reply.status(403).send({ error: 'На время паузы депозиты выключены', code: 'self_excluded' });
+  }
+  const result = await fetchSteamInventory(user.steamId);
+  if (!result.ok) {
+    const map: Record<string, { status: number; error: string }> = {
+      private: { status: 403, error: 'Инвентарь закрыт: включите «Открытый» в настройках Steam' },
+      unavailable: { status: 502, error: 'Steam не ответил — попробуйте через минуту' },
+      rate_limited: { status: 429, error: 'Steam просит подождать: слишком много запросов' },
+      bad_steam_id: { status: 409, error: 'Некорректный Steam ID' },
+    };
+    const entry = map[result.code] ?? map.unavailable;
+    return reply.status(entry.status).send({ error: entry.error, code: `steam_${result.code}` });
+  }
+  const assets = result.assets
+    .filter((asset) => asset.tradable && asset.marketable)
+    .map((asset) => {
+      const price = priceItem(asset.marketHashName);
+      return { ...asset, price: price.price, matched: price.skinId !== null };
+    });
+  return { assets, total: assets.length, matched: assets.filter((asset) => asset.matched).length };
+});
+
+app.post('/api/deposits', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  if (!user.steamId) return reply.status(409).send({ error: 'Нужен вход через Steam', code: 'steam_required' });
+  if (selfExcluded(user)) {
+    return reply.status(403).send({ error: 'На время паузы депозиты выключены', code: 'self_excluded' });
+  }
+  if (user.blocked) return reply.status(403).send({ error: 'Аккаунт заблокирован', code: 'blocked' });
+  const { assetIds } = (req.body ?? {}) as { assetIds?: string[] };
+  if (!Array.isArray(assetIds) || assetIds.length === 0 || assetIds.length > DEPOSIT_MAX_ITEMS) {
+    return reply.status(400).send({ error: `От 1 до ${DEPOSIT_MAX_ITEMS} предметов`, code: 'bad_items' });
+  }
+  const wanted = [...new Set(assetIds.map(String))];
+  if (wanted.length !== assetIds.length) {
+    return reply.status(400).send({ error: 'Предметы не должны повторяться', code: 'duplicate_items' });
+  }
+  if (limited(`deposit:${user.id}`, 4, 10_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Подождите немного.', code: 'rate_limited' });
+  }
+
+  const inventory = await fetchSteamInventory(user.steamId);
+  if (!inventory.ok) {
+    return reply.status(502).send({ error: 'Не удалось перечитать инвентарь Steam', code: `steam_${inventory.code}` });
+  }
+  /** Предмет уже в заявке (в том числе принятой) — второй раз не принимаем. */
+  const claimed = new Set(
+    allDeposits()
+      .filter((deposit) => deposit.status !== 'rejected')
+      .flatMap((deposit) => deposit.items.map((item) => item.assetId)),
+  );
+  const duplicate = wanted.find((assetId) => claimed.has(assetId));
+  if (duplicate) {
+    return reply.status(409).send({
+      error: 'Один из предметов уже в заявке — обновите инвентарь',
+      code: 'already_deposited',
+    });
+  }
+
+  const byId = new Map<string, SteamAsset>(inventory.assets.map((asset) => [asset.assetId, asset]));
+  const items: DepositItem[] = [];
+  for (const assetId of wanted) {
+    const asset = byId.get(assetId);
+    if (!asset) return reply.status(409).send({ error: 'Предмет не найден в инвентаре — обновите список', code: 'asset_missing' });
+    if (!asset.tradable || !asset.marketable) {
+      return reply.status(409).send({ error: `«${asset.name}» нельзя передать`, code: 'not_tradable' });
+    }
+    const priced = priceItem(asset.marketHashName);
+    if (!priced.skinId) {
+      return reply.status(409).send({
+        error: `«${asset.marketHashName}» нет в каталоге — принимаем только скины CS2`,
+        code: 'unknown_item',
+      });
+    }
+    items.push({
+      assetId: asset.assetId,
+      name: asset.name,
+      marketHashName: asset.marketHashName,
+      image: asset.image,
+      wear: priced.wear,
+      skinId: priced.skinId,
+      price: priced.price,
+    });
+  }
+  const totalValue = items.reduce((sum, item) => sum + item.price, 0);
+  if (totalValue < 10) {
+    return reply.status(400).send({ error: 'Минимальная сумма депозита — 10 капель', code: 'below_minimum' });
+  }
+  const deposit = createDeposit({ userId: user.id, items, totalValue });
+  counters.depositsCreated += 1;
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: user.name,
+    action: 'deposit_created',
+    target: `${user.name} (${user.id.slice(0, 8)})`,
+    detail: `${items.length} шт. на ${totalValue}`,
+  });
+  return { deposit };
+});
+
+app.get('/api/deposits', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  return { deposits: depositsFor(user.id) };
+});
+
+app.get('/api/admin/deposits', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { status } = req.query as { status?: string };
+  const rows = allDeposits()
+    .filter((deposit) => (status ? deposit.status === status : true))
+    .map((deposit) => {
+      const owner = userById(deposit.userId);
+      return {
+        ...deposit,
+        userName: owner?.name ?? '—',
+        steamId: owner?.steamId ?? null,
+        tradeUrl: owner?.tradeUrl ?? '',
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return { deposits: rows };
+});
+
+app.post('/api/admin/deposits/:id/accept', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const deposit = depositById((req.params as { id: string }).id);
+  if (!deposit) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
+  if (deposit.status !== 'pending') {
+    return reply.status(409).send({ error: 'Заявка уже обработана', code: 'bad_status' });
+  }
+  const user = userById(deposit.userId);
+  if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'no_user' });
+
+  const at = new Date().toISOString();
+  let credited = 0;
+  for (const item of deposit.items) {
+    if (!item.skinId) continue;
+    const base = findTarget(item.skinId);
+    if (!base) continue;
+    const wear = item.wear ?? base.wear;
+    const entry = {
+      uid: randomUUID(),
+      item: { ...base, wear, price: item.price || base.price },
+      caseId: 'deposit',
+      caseName: 'Депозит Steam',
+      obtainedAt: at,
+    };
+    user.inventory.unshift(entry);
+    credited += entry.item.price;
+    addHistory(user, {
+      id: entry.uid,
+      kind: 'deposit',
+      title: `Депозит: ${entry.item.name}`,
+      item: entry.item,
+      value: entry.item.price,
+      at,
+      detail: `asset ${item.assetId}`,
+    });
+  }
+  user.depositedTotal += credited;
+  notify(user, {
+    kind: 'deposit',
+    title: `Депозит принят: ${deposit.items.length} предметов`,
+    body: `В инвентарь добавлено на ${credited} капель`,
+  });
+  updateUser(user);
+  deposit.status = 'accepted';
+  deposit.updatedAt = at;
+  counters.depositsAccepted += 1;
+  saveDeposit(deposit);
+  addAudit({
+    id: randomUUID(),
+    at,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'deposit_accepted',
+    target: `${user.name} (${user.id.slice(0, 8)})`,
+    detail: `${deposit.items.length} шт. на ${credited}`,
+  });
+  return { deposit, credited };
+});
+
+app.post('/api/admin/deposits/:id/reject', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const deposit = depositById((req.params as { id: string }).id);
+  if (!deposit) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
+  if (deposit.status !== 'pending') {
+    return reply.status(409).send({ error: 'Заявка уже обработана', code: 'bad_status' });
+  }
+  const { note } = (req.body ?? {}) as { note?: string };
+  deposit.status = 'rejected';
+  deposit.updatedAt = new Date().toISOString();
+  if (note) deposit.note = note.slice(0, 200);
+  saveDeposit(deposit);
+  addAudit({
+    id: randomUUID(),
+    at: deposit.updatedAt,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'deposit_rejected',
+    target: deposit.id.slice(0, 8),
+    detail: note ?? '',
+  });
+  return { deposit };
+});
+
+/* ─────────────────────────── открытие кейса ─────────────────────────── */
+
+const rate = new Map<string, number[]>();
+const idempotent = new Map<string, { at: number; payload: unknown }>();
+
+function limited(userId: string, limit = 8, windowMs = 3000): boolean {
+  const now = Date.now();
+  const stamps = (rate.get(userId) ?? []).filter((t) => now - t < windowMs);
+  if (stamps.length >= limit) return true;
+  stamps.push(now);
+  rate.set(userId, stamps);
+  return false;
+}
+
+function reelFor(caseId: string, winnerIndex: number, prize: ReturnType<typeof drawItem>) {
+  const record = rawCase(caseId)!;
+  const reel = Array.from({ length: 62 }, () => randomItemOf(record));
+  reel[winnerIndex] = prize;
+  return reel;
+}
+
+app.post('/api/cases/:id/open', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  counters.opens += 1;
+  const { id } = req.params as { id: string };
+  const record = rawCase(id);
+  if (!record) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  if (limited(user.id)) return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+
+  const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
+  const idempotencyId = idempotencyKey ? `${user.id}:${idempotencyKey}` : '';
+  if (idempotencyId) {
+    const cached = idempotent.get(idempotencyId);
+    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+  }
+
+  if (!guardPlay(user, reply, record.price)) return;
+
+  if (user.balance < record.price) {
+    return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+  }
+
+  applyBalance(user, -record.price, 'purchase', `кейс: ${record.name}`);
+  user.stats.spent += record.price;
+  user.nonce += 1;
+
+  const serverSeed = secretOf(user.id);
+  const roll = provableRoll(serverSeed, user.clientSeed, user.nonce, record.id);
+  const prize = drawItem(record, roll, hexToUnit(roll, 2));
+  const winIndex = 55;
+
+  const inventoryItem = {
+    uid: randomUUID(),
+    item: prize,
+    caseId: record.id,
+    caseName: record.name,
+    obtainedAt: new Date().toISOString(),
+  };
+  user.inventory.unshift(inventoryItem);
+  user.stats.opened += 1;
+  user.stats.won += prize.price;
+  user.stats.best = Math.max(user.stats.best, prize.price);
+  addHistory(user, {
+    id: inventoryItem.uid,
+    kind: 'open',
+    title: record.name,
+    item: prize,
+    value: prize.price,
+    at: inventoryItem.obtainedAt,
+    detail: `nonce ${user.nonce}`,
+  });
+  updateUser(user);
+
+  const drop: DropEvent = {
+    id: inventoryItem.uid,
+    userName: user.name,
+    avatar: user.avatar,
+    item: prize,
+    caseName: record.name,
+    at: inventoryItem.obtainedAt,
+  };
+  pushFeed(drop);
+  broadcast({ type: 'drop', drop });
+
+  const payload: OpenResult = {
+    item: inventoryItem,
+    reel: reelFor(record.id, winIndex, prize),
+    winIndex,
+    balance: user.balance,
+    nonce: user.nonce,
+    clientSeed: user.clientSeed,
+    serverSeedHash: user.serverSeedHash,
+    roll,
+  };
+
+  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  return payload;
+});
+
+app.post('/api/cases/:id/open-batch', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = req.params as { id: string };
+  const record = rawCase(id);
+  if (!record) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  const count = Math.max(1, Math.min(5, Math.round(Number((req.body as { count?: number } | null)?.count) || 1)));
+  const total = record.price * count;
+  if (limited(user.id)) return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  if (!guardPlay(user, reply, total)) return;
+  if (user.balance < total) {
+    return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+  }
+
+  const items: OpenResult[] = [];
+  for (let index = 0; index < count; index += 1) {
+    applyBalance(user, -record.price, 'purchase', `кейс: ${record.name}`);
+    user.stats.spent += record.price;
+    user.nonce += 1;
+    const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, record.id);
+    const prize = drawItem(record, roll, hexToUnit(roll, 2));
+    const inventoryItem = {
+      uid: randomUUID(),
+      item: prize,
+      caseId: record.id,
+      caseName: record.name,
+      obtainedAt: new Date().toISOString(),
+    };
+    user.inventory.unshift(inventoryItem);
+    user.stats.opened += 1;
+    user.stats.won += prize.price;
+    user.stats.best = Math.max(user.stats.best, prize.price);
+    addHistory(user, {
+      id: inventoryItem.uid,
+      kind: 'open',
+      title: record.name,
+      item: prize,
+      value: prize.price,
+      at: inventoryItem.obtainedAt,
+      detail: `nonce ${user.nonce} · ×${count}`,
+    });
+    const drop: DropEvent = {
+      id: inventoryItem.uid,
+      userName: user.name,
+      avatar: user.avatar,
+      item: prize,
+      caseName: record.name,
+      at: inventoryItem.obtainedAt,
+    };
+    pushFeed(drop);
+    broadcast({ type: 'drop', drop });
+    items.push({
+      item: inventoryItem,
+      reel: reelFor(record.id, 55, prize),
+      winIndex: 55,
+      balance: 0,
+      nonce: user.nonce,
+      clientSeed: user.clientSeed,
+      serverSeedHash: user.serverSeedHash,
+      roll,
+    });
+  }
+  updateUser(user);
+  for (const entry of items) entry.balance = user.balance;
+  return { items, balance: user.balance, spent: total, nonce: user.nonce };
+});
+
+/* ─────────────────────────── раскладки (контракт) ─────────────────────────── */
+
+const CONTRACT_MIN_ITEMS = 3;
+const CONTRACT_MAX_ITEMS = 10;
+
+app.post('/api/contract', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  counters.contracts += 1;
+  const { stakeUids } = (req.body ?? {}) as { stakeUids?: string[] };
+  if (!guardPlay(user, reply)) return;
+  if (!Array.isArray(stakeUids) || stakeUids.length < CONTRACT_MIN_ITEMS || stakeUids.length > CONTRACT_MAX_ITEMS) {
+    return reply.status(400).send({
+      error: `В раскладке от ${CONTRACT_MIN_ITEMS} до ${CONTRACT_MAX_ITEMS} предметов`,
+      code: 'bad_stake',
+    });
+  }
+  const unique = [...new Set(stakeUids)];
+  if (unique.length !== stakeUids.length) {
+    return reply.status(400).send({ error: 'Предметы не должны повторяться', code: 'duplicate_stake' });
+  }
+  const stakes = unique
+    .map((uid) => user.inventory.find((entry) => entry.uid === uid))
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+  if (stakes.length !== unique.length) {
+    return reply.status(400).send({ error: 'Предмет не найден в инвентаре', code: 'missing_stake' });
+  }
+  if (limited(user.id, 5, 3000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+
+  const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
+  const idempotencyId = idempotencyKey ? `${user.id}:contract:${idempotencyKey}` : '';
+  if (idempotencyId) {
+    const cached = idempotent.get(idempotencyId);
+    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+  }
+
+  const stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
+  user.nonce += 1;
+  const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `contract:${stakeValue}`);
+  const factor = contractFactor(hexToUnit(roll, 0), CONTRACT_BAND_LOW, CONTRACT_BAND_HIGH);
+  const targetPrice = Math.max(1, Math.round(stakeValue * factor));
+  const target = nearestTarget(targetPrice);
+  if (!target) return reply.status(503).send({ error: 'Каталог пуст', code: 'empty' });
+
+  const removed = new Set(unique);
+  user.inventory = user.inventory.filter((entry) => !removed.has(entry.uid));
+  const item = {
+    uid: randomUUID(),
+    item: target,
+    caseId: 'contract',
+    caseName: 'Раскладка',
+    obtainedAt: new Date().toISOString(),
+  };
+  user.inventory.unshift(item);
+  user.stats.contracts += 1;
+  user.stats.won += target.price;
+  user.stats.best = Math.max(user.stats.best, target.price);
+
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'contract',
+    title: `Раскладка: ${target.name}`,
+    item: target,
+    value: target.price,
+    at: item.obtainedAt,
+    detail: `${stakes.length} шт. на ${stakeValue} → ${Math.round(factor * 100)}% · nonce ${user.nonce}`,
+  });
+  updateUser(user);
+
+  if (target.price >= 300) {
+    const drop: DropEvent = {
+      id: item.uid,
+      userName: user.name,
+      avatar: user.avatar,
+      item: target,
+      caseName: 'Раскладка',
+      at: item.obtainedAt,
+      };
+    pushFeed(drop);
+    broadcast({ type: 'drop', drop });
+  }
+
+  const payload: ContractResult = {
+    item,
+    stakeValue,
+    factor,
+    roll,
+    nonce: user.nonce,
+    serverSeedHash: user.serverSeedHash,
+  };
+  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  return payload;
+});
+
+app.post('/api/inventory/:uid/sell', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { uid } = req.params as { uid: string };
+  const sold = sellItem(user, uid);
+  if (!sold) return reply.status(404).send({ error: 'Предмет не найден', code: 'not_found' });
+  return { balance: user.balance, sold };
+});
+
+/** Пакетная продажа: до 50 предметов за раз, 90% цены, каждая операция — в леджере. */
+app.post('/api/inventory/sell-batch', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  if (limited(`sell-batch:${user.id}`, 12, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const body = (req.body ?? {}) as { uids?: unknown };
+  const requested = Array.isArray(body.uids) ? [...new Set(body.uids.map(String))].slice(0, 50) : [];
+  if (requested.length === 0) {
+    return reply.status(400).send({ error: 'Выберите хотя бы один предмет', code: 'empty_selection' });
+  }
+
+  const soldUids: string[] = [];
+  let amount = 0;
+  const names: string[] = [];
+  for (const uid of requested) {
+    const index = user.inventory.findIndex((entry) => entry.uid === uid);
+    if (index < 0) continue;
+    const [entry] = user.inventory.splice(index, 1);
+    const gain = Math.round(entry.item.price * 0.9);
+    applyBalance(user, gain, 'sale', `продажа: ${entry.item.name}`);
+    soldUids.push(entry.uid);
+    names.push(entry.item.name);
+    amount += gain;
+  }
+  if (soldUids.length === 0) {
+    return reply.status(404).send({ error: 'Предметы не найдены в инвентаре', code: 'not_found' });
+  }
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'sale',
+    title: `Продажа предметов: ${soldUids.length}`,
+    value: amount,
+    at: new Date().toISOString(),
+    detail: names.slice(0, 3).join(', ') + (names.length > 3 ? ` и ещё ${names.length - 3}` : ''),
+  });
+  updateUser(user);
+  return { balance: user.balance, sold: soldUids.length, amount, uids: soldUids };
+});
+
+/* ─────────────────────────── вывод предметов ─────────────────────────── */
+
+const WITHDRAW_MIN = Number(process.env.WITHDRAW_MIN ?? 100);
+const WITHDRAW_MAX_ACTIVE = Number(process.env.WITHDRAW_MAX_ACTIVE ?? 3);
+const WITHDRAW_HOLD_HOURS = Number(process.env.WITHDRAW_HOLD_HOURS ?? 0);
+const WITHDRAW_MIN_DEPOSIT = Number(process.env.WITHDRAW_MIN_DEPOSIT ?? 0);
+/** Порог, с которого вывод требует проверки личности (0 — выключено). */
+const KYC_THRESHOLD = Math.max(0, Number(process.env.KYC_THRESHOLD ?? 0));
+
+type ActiveWithdrawal = WithdrawalRequest;
+
+function withdrawalRules() {
+  return {
+    minValue: WITHDRAW_MIN,
+    maxActive: WITHDRAW_MAX_ACTIVE,
+    holdHours: WITHDRAW_HOLD_HOURS,
+    minDeposit: WITHDRAW_MIN_DEPOSIT,
+    kycThreshold: KYC_THRESHOLD,
+  };
+}
+
+function activeWithdrawals(user: User): number {
+  return user.withdrawals.filter((entry) => entry.status === 'pending' || entry.status === 'sent').length;
+}
+
+function historyFor(user: User, entry: HistoryEntry) {
+  addHistory(user, entry);
+  updateUser(user);
+}
+
+function returnWithdrawalItem(user: User, request: ActiveWithdrawal) {
+  if (!user.inventory.some((entry) => entry.uid === request.item.uid)) {
+    user.inventory.unshift({ ...request.item, caseName: request.item.caseName || 'Вывод' });
+  }
+}
+
+app.post('/api/inventory/:uid/withdraw', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  const { uid } = req.params as { uid: string };
+  const entry = user.inventory.find((item) => item.uid === uid);
+  if (!entry) return reply.status(404).send({ error: 'Предмет не найден в инвентаре', code: 'not_found' });
+
+  if (!user.tradeUrl) {
+    return reply.status(400).send({ error: 'Сначала сохраните Trade-ссылку в профиле', code: 'trade_url_required' });
+  }
+  if (entry.item.price < WITHDRAW_MIN) {
+    return reply.status(400).send({
+      error: `Минимум для вывода — ${WITHDRAW_MIN} капель. Этот предмет дешевле: продайте его на баланс.`,
+      code: 'below_minimum',
+    });
+  }
+  if (activeWithdrawals(user) >= WITHDRAW_MAX_ACTIVE) {
+    return reply.status(429).send({
+      error: `Одновременно можно держать ${WITHDRAW_MAX_ACTIVE} заявки. Дождитесь обработки текущих.`,
+      code: 'too_many_active',
+    });
+  }
+  if (user.depositedTotal < WITHDRAW_MIN_DEPOSIT) {
+    return reply.status(403).send({
+      error: `Вывод открывается после пополнения на ${WITHDRAW_MIN_DEPOSIT} капель`,
+      code: 'deposit_required',
+    });
+  }
+  if (KYC_THRESHOLD > 0 && entry.item.price >= KYC_THRESHOLD && user.kyc.status !== 'verified') {
+    return reply.status(403).send({
+      error: `Вывод от ${KYC_THRESHOLD} капель — после проверки личности. Отправьте заявку в профиле: поддержка свяжется в тикете.`,
+      code: 'kyc_required',
+    });
+  }
+  if (WITHDRAW_HOLD_HOURS > 0) {
+    const age = Date.now() - new Date(entry.obtainedAt).getTime();
+    const holdMs = WITHDRAW_HOLD_HOURS * 3_600_000;
+    if (Number.isFinite(age) && age < holdMs) {
+      const left = Math.ceil((holdMs - age) / 3_600_000);
+      return reply.status(400).send({
+        error: `Предмет новый: вывод откроется через ${left} ч (защита от мгновенного оборота)`,
+        code: 'item_on_hold',
+      });
+    }
+  }
+
+  const now = new Date().toISOString();
+  const request: ActiveWithdrawal = {
+    id: randomUUID(),
+    item: entry,
+    status: 'pending',
+    createdAt: now,
+    updatedAt: now,
+    tradeUrl: user.tradeUrl,
+  };
+  user.inventory = user.inventory.filter((item) => item.uid !== uid);
+  user.withdrawals.unshift(request);
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'withdraw',
+    title: `Вывод: ${entry.item.name}`,
+    item: entry.item,
+    value: entry.item.price,
+    at: now,
+    detail: 'заявка создана',
+  });
+  updateUser(user);
+  return { request, rules: withdrawalRules() };
+});
+
+app.get('/api/withdrawals', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  return { requests: user.withdrawals.slice(0, 50), rules: withdrawalRules(), kyc: user.kyc };
+});
+
+app.post('/api/me/kyc', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (user.kyc.status === 'verified') {
+    return reply.status(409).send({ error: 'Проверка уже пройдена', code: 'kyc_verified' });
+  }
+  if (user.kyc.status === 'pending') {
+    return reply.status(409).send({ error: 'Заявка уже на проверке', code: 'kyc_pending' });
+  }
+  user.kyc = { status: 'pending', requestedAt: new Date().toISOString() };
+  notify(user, {
+    kind: 'ticket',
+    title: 'Заявка на проверку личности отправлена',
+    body: 'Ответим в этом же тикете. Вывод крупных предметов откроется после подтверждения.',
+  });
+  updateUser(user);
+  return { kyc: user.kyc };
+});
+
+app.post('/api/withdrawals/:id/cancel', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = req.params as { id: string };
+  const request = user.withdrawals.find((entry) => entry.id === id);
+  if (!request) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
+  if (request.status !== 'pending') {
+    return reply.status(409).send({ error: 'Отменить можно только заявку до отправки ботом', code: 'bad_status' });
+  }
+  request.status = 'cancelled';
+  request.updatedAt = new Date().toISOString();
+  returnWithdrawalItem(user, request);
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'withdraw',
+    title: `Вывод отменён: ${request.item.item.name}`,
+    item: request.item.item,
+    value: request.item.item.price,
+    at: request.updatedAt,
+    detail: 'предмет возвращён в инвентарь',
+  });
+  updateUser(user);
+  return { request };
+});
+
+
+/* ─────────────────────────── баттлы ─────────────────────────── */
+
+const BATTLE_SEATS = [2, 3, 4] as const;
+const BATTLE_OPEN_LIMIT = 3;
+const BATTLE_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const BATTLE_COUNTDOWN_MS = Math.max(0, Number(process.env.BATTLE_COUNTDOWN_MS ?? 12_000));
+/** Пауза между раскрытием мест в баттле: клиенты синхронизируются по finishedAt. */
+const BATTLE_STEP_MS = Math.max(0, Number(process.env.BATTLE_STEP_MS ?? 1600));
+const battleRate = new Map<string, number[]>();
+const battleTimers = new Map<string, NodeJS.Timeout>();
+
+function newBattleCode(): string {
+  let code = '';
+  for (let index = 0; index < 6; index += 1) {
+    code += BATTLE_CODE_ALPHABET[Math.floor(Math.random() * BATTLE_CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+function uniqueBattleCode(): string {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const code = newBattleCode();
+    const taken = allBattles().some((battle) => battle.status === 'waiting' && battle.code === code);
+    if (!taken) return code;
+  }
+  return randomUUID().slice(0, 6).toUpperCase();
+}
+
+function battlePasswordHash(battleId: string, password: string): string {
+  return hash256(`${battleId}:${password}`);
+}
+
+function isBattleMember(battle: Battle, userId?: string): boolean {
+  return Boolean(userId && battle.players.some((player) => player.userId === userId));
+}
+
+/**
+ * Лобби заполнилось — объявляем короткий старт вместо мгновенного открытия:
+ * у участников есть BATTLE_COUNTDOWN_MS, чтобы передумать. Таймер не держит процесс,
+ * а после рестарта состояние восстанавливается из `startsAt` (см. `resumeBattleTimers`).
+ */
+function scheduleBattleStart(battle: Battle) {
+  if (!battle.startsAt) return;
+  const existing = battleTimers.get(battle.id);
+  if (existing) clearTimeout(existing);
+  const delay = Math.max(0, new Date(battle.startsAt).getTime() - Date.now());
+  const timer = setTimeout(() => {
+    battleTimers.delete(battle.id);
+    const fresh = battleById(battle.id);
+    if (!fresh || fresh.status !== 'waiting' || !fresh.startsAt) return;
+    if (fresh.players.length < fresh.seats) {
+      fresh.startsAt = undefined;
+      saveBattle(fresh);
+      broadcast({ type: 'battle', battle: publicBattle(fresh) });
+      return;
+    }
+    settleBattle(fresh);
+  }, delay + 20);
+  timer.unref();
+  battleTimers.set(battle.id, timer);
+}
+
+function cancelBattleStart(battle: Battle) {
+  const timer = battleTimers.get(battle.id);
+  if (timer) clearTimeout(timer);
+  battleTimers.delete(battle.id);
+  if (battle.startsAt) {
+    battle.startsAt = undefined;
+    saveBattle(battle);
+  }
+}
+
+/** После рестарта досрочно завершаем просроченные старты и возвращаем таймеры в память. */
+function resumeBattleTimers() {
+  for (const battle of allBattles()) {
+    if (battle.status !== 'waiting' || !battle.startsAt) continue;
+    if (battle.players.length < battle.seats) {
+      battle.startsAt = undefined;
+      saveBattle(battle);
+      continue;
+    }
+    scheduleBattleStart(battle);
+  }
+}
+
+/** Приватное лобби показываем только участникам: в общих списках его нет. */
+function battleVisible(battle: Battle, viewerId?: string): boolean {
+  return battle.visibility !== 'private' || isBattleMember(battle, viewerId);
+}
+
+function battleLimited(userId: string, limit = 6, windowMs = 10_000): boolean {
+  const now = Date.now();
+  const stamps = (battleRate.get(userId) ?? []).filter((stamp) => now - stamp < windowMs);
+  if (stamps.length >= limit) return true;
+  stamps.push(now);
+  battleRate.set(userId, stamps);
+  return false;
+}
+
+/** Клиент видит сид только после завершения — до этого только его хеш. */
+function publicBattle(battle: Battle, viewerId?: string) {
+  const finished = battle.status !== 'waiting';
+  return {
+    id: battle.id,
+    caseId: battle.caseId,
+    caseName: battle.caseName,
+    caseImage: battle.caseImage,
+    price: battle.price,
+    seats: battle.seats,
+    status: battle.status,
+    createdAt: battle.createdAt,
+    finishedAt: battle.finishedAt ?? null,
+    winnerId: battle.winnerId ?? null,
+    winnerName: battle.winnerName ?? null,
+    totalValue: battle.totalValue,
+    seedHash: battle.seedHash,
+    seed: finished ? battle.seed ?? null : null,
+    startsAt: battle.startsAt ?? null,
+    stepMs: BATTLE_STEP_MS,
+    visibility: battle.visibility ?? 'public',
+    // Код приглашения — секрет лобби, отдаём только участникам.
+    code: isBattleMember(battle, viewerId) ? battle.code ?? null : null,
+    mine: isBattleMember(battle, viewerId),
+    players: battle.players.map((player) => ({
+      userId: player.userId,
+      name: player.name,
+      avatar: player.avatar,
+      item: player.item ?? null,
+      value: player.value,
+      roll: player.roll ?? null,
+    })),
+  };
+}
+
+/** Победитель забирает все скины баттла; при равной сумме решает старший ролл. */
+function settleBattle(battle: Battle) {
+  const record = rawCase(battle.caseId);
+  if (!record) {
+    battle.status = 'cancelled';
+    saveBattle(battle);
+    return;
+  }
+  const seed = battle.seed!;
+  battle.players.forEach((player, index) => {
+    const roll = provableRoll(seed, battle.id, index, record.id);
+    const item = drawItem(record, roll, hexToUnit(roll, 2));
+    player.item = item;
+    player.value = item.price;
+    player.roll = roll;
+  });
+  const winner = battle.players.reduce((best, player) => {
+    if (player.value > best.value) return player;
+    if (player.value < best.value) return best;
+    return String(player.roll) > String(best.roll) ? player : best;
+  });
+  battle.winnerId = winner.userId;
+  battle.winnerName = winner.name;
+  battle.totalValue = battle.players.reduce((sum, player) => sum + player.value, 0);
+  battle.finishedAt = new Date().toISOString();
+  battle.status = 'finished';
+  counters.battles += 1;
+
+  const owner = userById(winner.userId);
+  if (owner) {
+    for (const player of battle.players) {
+      if (!player.item) continue;
+      const uid = randomUUID();
+      owner.inventory.unshift({
+        uid,
+        item: player.item,
+        caseId: battle.caseId,
+        caseName: battle.caseName,
+        obtainedAt: battle.finishedAt,
+      });
+      addHistory(owner, {
+        id: uid,
+        kind: 'battle',
+        title: `баттл: ${battle.caseName}`,
+        item: player.item,
+        value: player.item.price,
+        at: battle.finishedAt,
+        detail: player.userId === winner.userId ? 'мой скин' : `скин ${player.name}`,
+      });
+    }
+    owner.stats.won += battle.totalValue;
+    const best = Math.max(...battle.players.map((player) => player.value));
+    owner.stats.best = Math.max(owner.stats.best, best);
+    notify(owner, {
+      kind: 'bonus',
+      title: `Победа в баттле: +${battle.totalValue} ₽ в инвентаре`,
+      body: `${battle.caseName} · ${battle.players.length} участника`,
+    });
+    updateUser(owner);
+  }
+
+  for (const player of battle.players) {
+    if (!player.item) continue;
+    const drop: DropEvent = {
+      id: randomUUID(),
+      userName: player.name,
+      avatar: player.avatar,
+      item: player.item,
+      caseName: `${battle.caseName} · баттл`,
+      at: new Date().toISOString(),
+    };
+    pushFeed(drop);
+    broadcast({ type: 'drop', drop });
+  }
+
+  addAudit({
+    id: randomUUID(),
+    at: battle.finishedAt,
+    actor: 'system',
+    action: 'battle_finished',
+    target: battle.id.slice(0, 8),
+    detail: `победитель ${battle.winnerName} · ${battle.totalValue} ₽`,
+  });
+  saveBattle(battle);
+  broadcast({ type: 'battle', battle: publicBattle(battle) });
+}
+
+function refundBattle(battle: Battle, note: string) {
+  for (const player of battle.players) {
+    const owner = userById(player.userId);
+    if (!owner) continue;
+    applyBalance(owner, battle.price, 'battle', note);
+    owner.stats.spent = Math.max(0, owner.stats.spent - battle.price);
+    notify(owner, { kind: 'bonus', title: 'Баттл отменён, ставка возвращена', body: battle.caseName });
+    updateUser(owner);
+  }
+  battle.status = 'cancelled';
+  battle.finishedAt = new Date().toISOString();
+  saveBattle(battle);
+  broadcast({ type: 'battle', battle: publicBattle(battle) });
+}
+
+app.get('/api/battles', async (req) => {
+  const viewer = userBySession(req.cookies?.bubs_sid);
+  const { status } = req.query as { status?: string };
+  const all = allBattles().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const open = all
+    .filter((battle) => battle.status === 'waiting' && battleVisible(battle, viewer?.id))
+    .slice(0, 30);
+  const recent = all
+    .filter((battle) => battle.status === 'finished' && battleVisible(battle, viewer?.id))
+    .slice(0, 24);
+  return {
+    open: open.map((battle) => publicBattle(battle, viewer?.id)),
+    recent: recent.map((battle) => publicBattle(battle, viewer?.id)),
+    mine: viewer
+      ? all
+          .filter((battle) => battle.players.some((player) => player.userId === viewer.id))
+          .slice(0, 12)
+          .map((battle) => publicBattle(battle, viewer.id))
+      : [],
+    filter: status ?? 'all',
+    seats: BATTLE_SEATS,
+  };
+});
+
+app.get('/api/battles/:id', async (req, reply) => {
+  const viewer = userBySession(req.cookies?.bubs_sid);
+  const { id } = req.params as { id: string };
+  const battle = battleById(id);
+  if (!battle) return reply.status(404).send({ error: 'Баттл не найден', code: 'not_found' });
+  return { battle: publicBattle(battle, viewer?.id) };
+});
+
+app.post('/api/battles', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (battleLimited(user.id)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const body = (req.body ?? {}) as { caseId?: string; seats?: number; visibility?: string; password?: string };
+  const record = rawCase(String(body.caseId ?? ''));
+  if (!record) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  const seats = Math.round(Number(body.seats));
+  if (!BATTLE_SEATS.includes(seats as 2 | 3 | 4)) {
+    return reply.status(400).send({ error: 'Мест может быть 2, 3 или 4', code: 'bad_seats' });
+  }
+  const visibility = body.visibility === 'private' ? 'private' : 'public';
+  const password = String(body.password ?? '').slice(0, 32);
+  if (password && visibility !== 'private') {
+    return reply.status(400).send({ error: 'Пароль имеет смысл только для приватного лобби', code: 'password_without_private' });
+  }
+  if (password.length > 0 && password.length < 4) {
+    return reply.status(400).send({ error: 'Пароль — от 4 символов', code: 'weak_password' });
+  }
+  const openOwn = allBattles().filter(
+    (battle) => battle.status === 'waiting' && battle.players[0]?.userId === user.id,
+  );
+  if (openOwn.length >= BATTLE_OPEN_LIMIT) {
+    return reply.status(409).send({ error: 'У вас уже 3 открытых лобби', code: 'too_many_battles' });
+  }
+  if (!guardPlay(user, reply, record.price)) return;
+  if (user.balance < record.price) {
+    return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+  }
+
+  applyBalance(user, -record.price, 'battle', `баттл: ${record.name}`);
+  user.stats.spent += record.price;
+  updateUser(user);
+
+  const battle: Battle = {
+    id: randomUUID(),
+    caseId: record.id,
+    caseName: record.name,
+    caseImage: record.image,
+    price: record.price,
+    seats,
+    status: 'waiting',
+    players: [{ userId: user.id, name: user.name, avatar: user.avatar, value: 0 }],
+    createdAt: new Date().toISOString(),
+    totalValue: 0,
+    visibility,
+    seed: newServerSeed(),
+    seedHash: '',
+  };
+  if (visibility === 'private') {
+    battle.code = uniqueBattleCode();
+    if (password) battle.passwordHash = battlePasswordHash(battle.id, password);
+  }
+  battle.seedHash = hash256(battle.seed!);
+  createBattle(battle);
+  broadcast({ type: 'battle', battle: publicBattle(battle) });
+  return { battle: publicBattle(battle, user.id), balance: user.balance };
+});
+
+/** Общая часть входа в лобби: и по id из списка, и по коду приглашения. */
+function joinBattle(user: User, battle: Battle, reply: FastifyReply) {
+  if (battle.status !== 'waiting') {
+    return reply.status(409).send({ error: 'Баттл уже начался', code: 'battle_closed' });
+  }
+  if (battle.players.some((player) => player.userId === user.id)) {
+    return reply.status(409).send({ error: 'Вы уже участвуете', code: 'already_joined' });
+  }
+  if (battle.players.length >= battle.seats) {
+    return reply.status(409).send({ error: 'Мест нет', code: 'battle_full' });
+  }
+  if (battleLimited(user.id)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  if (!guardPlay(user, reply, battle.price)) return;
+  if (user.balance < battle.price) {
+    return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+  }
+
+  applyBalance(user, -battle.price, 'battle', `баттл: ${battle.caseName}`);
+  user.stats.spent += battle.price;
+  updateUser(user);
+  battle.players.push({ userId: user.id, name: user.name, avatar: user.avatar, value: 0 });
+  saveBattle(battle);
+  broadcast({ type: 'battle', battle: publicBattle(battle) });
+
+  if (battle.players.length >= battle.seats) {
+    if (BATTLE_COUNTDOWN_MS > 0) {
+      battle.startsAt = new Date(Date.now() + BATTLE_COUNTDOWN_MS).toISOString();
+      saveBattle(battle);
+      scheduleBattleStart(battle);
+      broadcast({ type: 'battle', battle: publicBattle(battle) });
+    } else {
+      settleBattle(battle);
+    }
+  }
+
+  return { battle: publicBattle(battle, user.id), balance: user.balance };
+}
+
+app.post('/api/battles/:id/join', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = req.params as { id: string };
+  const battle = battleById(id);
+  if (!battle) return reply.status(404).send({ error: 'Баттл не найден', code: 'not_found' });
+  const password = String((req.body as { password?: string } | null)?.password ?? '').slice(0, 32);
+  if (battle.passwordHash && battlePasswordHash(battle.id, password) !== battle.passwordHash) {
+    return reply.status(403).send({ error: 'Неверный пароль лобби', code: 'bad_password' });
+  }
+  return joinBattle(user, battle, reply);
+});
+
+/** Вход по коду приглашения: `{ code, password? }`. */
+app.post('/api/battles/join', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const body = (req.body ?? {}) as { code?: string; password?: string };
+  const code = String(body.code ?? '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{4,12}$/.test(code)) {
+    return reply.status(400).send({ error: 'Код лобби — 6 символов из письма/ссылки', code: 'bad_code' });
+  }
+  const battle = allBattles().find((entry) => entry.code === code && entry.status === 'waiting');
+  if (!battle) {
+    return reply.status(404).send({ error: 'Лобби с таким кодом не найдено или уже началось', code: 'code_not_found' });
+  }
+  const password = String(body.password ?? '').slice(0, 32);
+  if (battle.passwordHash && battlePasswordHash(battle.id, password) !== battle.passwordHash) {
+    return reply.status(403).send({ error: 'Неверный пароль лобби', code: 'bad_password' });
+  }
+  return joinBattle(user, battle, reply);
+});
+
+app.post('/api/battles/:id/leave', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = req.params as { id: string };
+  const battle = battleById(id);
+  if (!battle) return reply.status(404).send({ error: 'Баттл не найден', code: 'not_found' });
+  if (battle.status !== 'waiting') {
+    return reply.status(409).send({ error: 'Баттл уже начался', code: 'battle_closed' });
+  }
+  const index = battle.players.findIndex((player) => player.userId === user.id);
+  if (index < 0) return reply.status(409).send({ error: 'Вы не участвуете', code: 'not_joined' });
+
+  if (index === 0) {
+    cancelBattleStart(battle);
+    refundBattle(battle, 'возврат за отменённый баттл');
+    return { battle: publicBattle(battle, user.id), balance: user.balance };
+  }
+  cancelBattleStart(battle);
+  battle.players.splice(index, 1);
+  applyBalance(user, battle.price, 'battle', `выход из баттла: ${battle.caseName}`);
+  user.stats.spent = Math.max(0, user.stats.spent - battle.price);
+  updateUser(user);
+  saveBattle(battle);
+  broadcast({ type: 'battle', battle: publicBattle(battle) });
+  return { battle: publicBattle(battle, user.id), balance: user.balance };
+});
+
+/* ─────────────────────────── апгрейд ─────────────────────────── */
+
+app.post('/api/upgrade', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  counters.upgrades += 1;
+  const { stakeUids, targetId } = (req.body ?? {}) as { stakeUids?: string[]; targetId?: string };
+
+  if (!guardPlay(user, reply)) return;
+
+  const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
+  const idempotencyId = idempotencyKey ? `${user.id}:${idempotencyKey}` : '';
+  if (idempotencyId) {
+    const cached = idempotent.get(idempotencyId);
+    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+  }
+
+  if (!Array.isArray(stakeUids) || stakeUids.length < 1 || stakeUids.length > 4) {
+    return reply.status(400).send({ error: 'Нужно от 1 до 4 предметов', code: 'bad_stake' });
+  }
+  const unique = [...new Set(stakeUids)];
+  const stakes = unique
+    .map((uid) => user.inventory.find((entry) => entry.uid === uid))
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+  if (stakes.length !== unique.length) {
+    return reply.status(400).send({ error: 'Предмет не найден в инвентаре', code: 'missing_stake' });
+  }
+  const target = targetId ? findTarget(targetId) : null;
+  if (!target) return reply.status(404).send({ error: 'Целевой предмет не найден', code: 'not_found' });
+
+  const stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
+  const chance = upgradeChance(stakeValue, target.price, UPGRADE_EDGE);
+  if (chance === null) {
+    return reply.status(400).send({ error: 'Цель слишком дорогая для этого набора', code: 'chance_too_low' });
+  }
+  if (limited(user.id, 6, 3000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+
+  user.nonce += 1;
+  const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `upgrade:${target.id}`);
+  const won = hexToUnit(roll, 0) < chance;
+
+  const removed = new Set(unique);
+  user.inventory = user.inventory.filter((entry) => !removed.has(entry.uid));
+  user.stats.upgrades += 1;
+
+  let item;
+  if (won) {
+    item = {
+      uid: randomUUID(),
+      item: target,
+      caseId: 'upgrade',
+      caseName: 'Апгрейд',
+      obtainedAt: new Date().toISOString(),
+    };
+    user.inventory.unshift(item);
+    user.stats.won += target.price;
+    user.stats.best = Math.max(user.stats.best, target.price);
+  }
+
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'upgrade',
+    title: won ? `Апгрейд: ${target.name}` : 'Апгрейд не прошёл',
+    item: target,
+    value: won ? target.price : stakeValue,
+    at: new Date().toISOString(),
+    detail: `шанс ${(chance * 100).toFixed(1)}% · nonce ${user.nonce}`,
+  });
+  updateUser(user);
+
+  if (won && item) {
+    const drop: DropEvent = {
+      id: item.uid,
+      userName: user.name,
+      avatar: user.avatar,
+      item: target,
+      caseName: 'Апгрейд',
+      at: item.obtainedAt,
+      };
+    pushFeed(drop);
+    broadcast({ type: 'drop', drop });
+  }
+
+  const payload: UpgradeResult = {
+    won,
+    chance,
+    roll,
+    nonce: user.nonce,
+    serverSeedHash: user.serverSeedHash,
+    balance: user.balance,
+    removed: unique,
+    item,
+    target,
+  };
+
+  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  return payload;
+});
+
+/* ─────────────────────────── бонусы ─────────────────────────── */
+
+const DAILY_AMOUNT = 150;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function nextDailyAt(user: User): string {
+  if (!user.dailyClaimedAt) return new Date(0).toISOString();
+  return new Date(new Date(user.dailyClaimedAt).getTime() + DAY_MS).toISOString();
+}
+
+app.get('/api/bonus', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const next = nextDailyAt(user);
+  return {
+    dailyAvailable: Date.now() >= new Date(next).getTime(),
+    nextDailyAt: next,
+    dailyAmount: DAILY_AMOUNT,
+    promos: user.promos,
+  };
+});
+
+app.post('/api/bonus/daily', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  const next = nextDailyAt(user);
+  if (Date.now() < new Date(next).getTime()) {
+    return reply.status(409).send({ error: 'Бонус уже получен сегодня', code: 'already_claimed' });
+  }
+  applyBalance(user, DAILY_AMOUNT, 'bonus', 'капля дня');
+  user.dailyClaimedAt = new Date().toISOString();
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'bonus',
+    title: 'Ежедневный бонус',
+    value: DAILY_AMOUNT,
+    at: new Date().toISOString(),
+  });
+  updateUser(user);
+  return { balance: user.balance, amount: DAILY_AMOUNT, nextDailyAt: nextDailyAt(user) };
+});
+
+app.post('/api/bonus/promo', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  if (limited(`promo:${user.id}`, 10, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком много попыток. Подождите минуту.', code: 'rate_limited' });
+  }
+  const { code } = (req.body ?? {}) as { code?: string };
+  const clean = normalizePromoCode(String(code ?? ''));
+  if (!promoCodeValid(clean)) {
+    return reply.status(400).send({ error: 'Код — от 4 до 24 букв и цифр', code: 'bad_promo' });
+  }
+  const promo = promoByCode(clean);
+  if (!promo) return reply.status(404).send({ error: 'Такого промокода нет', code: 'unknown_promo' });
+  const check = checkPromo({ ...promo, code: clean, usedCodes: user.promos });
+  if (!check.ok) {
+    const map = {
+      used: { status: 409, error: 'Этот промокод уже использован', code: 'promo_used' },
+      exhausted: { status: 409, error: 'Лимит погашений исчерпан', code: 'promo_exhausted' },
+      expired: { status: 410, error: 'Срок действия промокода истёк', code: 'promo_expired' },
+      inactive: { status: 410, error: 'Промокод отключён', code: 'promo_inactive' },
+      unknown: { status: 404, error: 'Такого промокода нет', code: 'unknown_promo' },
+    } as const;
+    const answer = map[check.reason];
+    return reply.status(answer.status).send({ error: answer.error, code: answer.code });
+  }
+  promo.uses += 1;
+  savePromo(promo);
+  user.promos.push(clean);
+  applyBalance(user, promo.amount, 'bonus', `промокод ${clean}`);
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'bonus',
+    title: `Промокод ${clean}`,
+    value: promo.amount,
+    at: new Date().toISOString(),
+  });
+  updateUser(user);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: user.name,
+    action: 'promo_redeemed',
+    target: clean,
+    detail: `+${promo.amount} капель · ${promo.uses}/${promo.maxUses}`,
+  });
+  return { balance: user.balance, amount: promo.amount, code: clean };
+});
+
+/* ─────────────────────────── профиль ─────────────────────────── */
+
+app.post('/api/me/trade-url', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { tradeUrl } = (req.body ?? {}) as { tradeUrl?: string };
+  const clean = (tradeUrl ?? '').trim();
+  if (clean && !TRADE_URL_RE.test(clean)) {
+    return reply.status(400).send({ error: 'Ссылка должна быть trade-ссылкой Steam', code: 'bad_trade_url' });
+  }
+  user.tradeUrl = clean;
+  updateUser(user);
+  return { tradeUrl: user.tradeUrl };
+});
+
+/* ─────────────────────────── честность ─────────────────────────── */
+
+app.get('/api/fair', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  return { serverSeedHash: user.serverSeedHash, clientSeed: user.clientSeed, nonce: user.nonce };
+});
+
+app.post('/api/fair/client-seed', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { clientSeed } = (req.body ?? {}) as { clientSeed?: string };
+  const clean = (clientSeed ?? '').trim();
+  if (!/^[A-Za-z0-9_-]{4,32}$/.test(clean)) {
+    return reply.status(400).send({ error: '4–32 символа: латиница, цифры, _ и -', code: 'bad_seed' });
+  }
+  user.clientSeed = clean;
+  user.nonce = 0;
+  updateUser(user);
+  return { clientSeed: user.clientSeed, nonce: user.nonce };
+});
+
+app.post('/api/fair/rotate', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const result = rotateSeed(user);
+  return { ...result, clientSeed: user.clientSeed, nonce: user.nonce };
+});
+
+/* ─────────────────────────── топ дропов ─────────────────────────── */
+
+const leaderboardCache = new Map<number, { at: number; payload: unknown }>();
+
+function leaderboard(days: number) {
+  const cached = leaderboardCache.get(days);
+  if (cached && Date.now() - cached.at < 30_000) return cached.payload;
+  const since = Date.now() - days * 86_400_000;
+  const rows: {
+    uid: string;
+    userName: string;
+    avatar: string;
+    item: ReturnType<typeof canonicalItem>;
+    caseId: string;
+    caseName: string;
+    at: string;
+    value: number;
+  }[] = [];
+  for (const user of allUsers()) {
+    for (const entry of user.inventory) {
+      const at = new Date(entry.obtainedAt).getTime();
+      if (!Number.isFinite(at) || at < since) continue;
+      rows.push({
+        uid: entry.uid,
+        userName: user.name,
+        avatar: user.avatar,
+        item: entry.item,
+        caseId: entry.caseId,
+        caseName: entry.caseName,
+        at: entry.obtainedAt,
+        value: entry.item.price,
+      });
+    }
+  }
+  rows.sort((a, b) => b.value - a.value || b.at.localeCompare(a.at));
+  const payload = {
+    days,
+    drops: rows.length,
+    value: rows.reduce((sum, row) => sum + row.value, 0),
+    top: rows.slice(0, 24),
+    updatedAt: new Date().toISOString(),
+  };
+  leaderboardCache.set(days, { at: Date.now(), payload });
+  return payload;
+}
+
+app.get('/api/leaderboard', async (req) => {
+  const query = req.query as { days?: string };
+  const days = Math.max(1, Math.min(30, Math.round(Number(query.days) || 7)));
+  return leaderboard(days);
+});
+
+/* ─────────────────────────── публичный дроп ─────────────────────────── */
+
+app.get('/api/drops/:uid', async (req, reply) => {
+  const { uid } = req.params as { uid: string };
+  const found = inventoryItemByUid(uid);
+  if (!found) return reply.status(404).send({ error: 'Дроп не найден', code: 'not_found' });
+  return {
+    drop: {
+      id: found.item.uid,
+      item: found.item.item,
+      caseId: found.item.caseId,
+      caseName: found.item.caseName,
+      at: found.item.obtainedAt,
+      userName: found.user.name,
+      avatar: found.user.avatar,
+    },
+  };
+});
+
+/* ─────────────────────────── лента дропов ─────────────────────────── */
+
+const clients = new Set<{ write: (chunk: string) => void }>();
+/** Ограничения SSE: одно соединение — один браузерный таб, но их можно открыть много. */
+const SSE_MAX_CLIENTS = Math.max(1, Number(process.env.SSE_MAX_CLIENTS ?? 5000));
+const SSE_MAX_PER_IP = Math.max(1, Number(process.env.SSE_MAX_PER_IP ?? 12));
+/** После мегабайта неотправленных данных клиент считается мёртвым и отключается. */
+const SSE_MAX_BUFFERED = Math.max(64 * 1024, Number(process.env.SSE_MAX_BUFFERED ?? 1_048_576));
+const sseByIp = new Map<string, number>();
+
+/** Пишет SSE-кадр только локальным клиентам этого процесса. */
+function writeLocal(payload: string) {
+  for (const client of clients) {
+    try {
+      client.write(payload);
+    } catch {
+      clients.delete(client);
+    }
+  }
+}
+
+function broadcast(event: unknown) {
+  const data = JSON.stringify(event);
+  writeLocal(`data: ${data}\n\n`);
+  // В Redis уходит конверт с origin: своё эхо не дублируем, чужие события — отдаём.
+  void pubsub.publish(JSON.stringify({ origin: INSTANCE_ID, data }));
+}
+
+// События других реплик — в свои SSE-соединения.
+pubsub.onMessage((raw) => {
+  try {
+    const envelope = JSON.parse(raw) as {
+      origin?: string;
+      data?: string;
+      session?: { action?: string; token?: string; userId?: string };
+    };
+    if (envelope.origin === INSTANCE_ID) return;
+    if (envelope.data) {
+      writeLocal(`data: ${envelope.data}\n\n`);
+      return;
+    }
+    if (envelope.session?.action === 'drop' && envelope.session.token) forgetSession(envelope.session.token);
+    else if (envelope.session?.action === 'drop-user' && envelope.session.userId) {
+      forgetUserSessions(envelope.session.userId);
+    }
+  } catch {
+    // чужой формат в канале не должен ломать ленту
+  }
+});
+
+/* ─────────────────────────── админка ─────────────────────────── */
+
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN ?? '';
+const ADMIN_TOTP_SECRET = totpSecretFrom(process.env.ADMIN_TOTP_SECRET ?? '');
+const ADMIN_COOKIE = 'bubs_admin';
+const adminSessions = new Map<string, number>();
+
+function adminSessionValid(req: { cookies?: Record<string, string | undefined> }): boolean {
+  const token = req.cookies?.[ADMIN_COOKIE];
+  if (!token) return false;
+  const expires = adminSessions.get(token);
+  if (!expires) return false;
+  if (expires < Date.now()) {
+    adminSessions.delete(token);
+    return false;
+  }
+  return true;
+}
+
+function adminOk(req: { headers: Record<string, unknown> }): boolean {
+  if (!ADMIN_TOKEN) return false;
+  const provided = Buffer.from(String(req.headers['x-admin-token'] ?? ''));
+  const expected = Buffer.from(ADMIN_TOKEN);
+  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) return false;
+  if (ADMIN_TOTP_SECRET) {
+    return verifyTotp(ADMIN_TOTP_SECRET, String(req.headers['x-admin-code'] ?? ''));
+  }
+  return true;
+}
+
+function adminGate(reply: { status: (code: number) => { send: (body: unknown) => unknown } }): boolean {
+  if (!ADMIN_TOKEN) {
+    reply.status(503).send({ error: 'Админка выключена: задайте ADMIN_TOKEN', code: 'admin_disabled' });
+    return false;
+  }
+  return true;
+}
+
+function adminDenied(
+  req: { headers: Record<string, unknown>; ip?: string; cookies?: Record<string, string | undefined> },
+  reply: { status: (code: number) => { send: (body: unknown) => unknown } },
+): boolean {
+  if (!adminGate(reply)) return true;
+  if (adminSessionValid(req)) return false;
+  if (limited(`admin:${req.ip ?? 'local'}`, 30, 60_000)) {
+    reply.status(429).send({ error: 'Слишком много попыток входа в админку', code: 'rate_limited' });
+    return true;
+  }
+  if (!adminOk(req)) {
+    const code = ADMIN_TOTP_SECRET && String(req.headers['x-admin-code'] ?? '') === '' ? 'admin_totp' : 'admin_denied';
+    reply.status(401).send({
+      error: code === 'admin_totp' ? 'Нужен код двухфакторной аутентификации' : 'Нет доступа',
+      code,
+    });
+    return true;
+  }
+  return false;
+}
+
+app.post('/api/admin/session', async (req, reply) => {
+  if (!adminGate(reply)) return;
+  if (limited(`admin-login:${req.ip}`, 10, 300_000)) {
+    return reply.status(429).send({ error: 'Слишком много попыток. Подождите пять минут.', code: 'rate_limited' });
+  }
+  const { token, code } = (req.body ?? {}) as { token?: string; code?: string };
+  const provided = Buffer.from(String(token ?? ''));
+  const expected = Buffer.from(ADMIN_TOKEN);
+  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+    return reply.status(401).send({ error: 'Неверный токен', code: 'admin_denied' });
+  }
+  if (ADMIN_TOTP_SECRET && !verifyTotp(ADMIN_TOTP_SECRET, String(code ?? ''))) {
+    return reply.status(401).send({ error: 'Неверный или просроченный код 2FA', code: 'admin_totp' });
+  }
+  const session = randomUUID().replace(/-/g, '');
+  adminSessions.set(session, Date.now() + 8 * 3_600_000);
+  reply.setCookie(ADMIN_COOKIE, session, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: req.protocol === 'https',
+    maxAge: 8 * 3600,
+  });
+  return { ok: true, totp: Boolean(ADMIN_TOTP_SECRET), expiresIn: 8 * 3600 };
+});
+
+function adminView(user: User, everyone: User[] = allUsers()) {
+  const dayAgo = Date.now() - 24 * 3_600_000;
+  const sameIp = user.regIp
+    ? everyone.filter((entry) => entry.id !== user.id && (entry.regIp === user.regIp || entry.lastIp === user.regIp)).length
+    : 0;
+  const flags: string[] = [];
+  if (sameIp >= 2) flags.push('мультиаккаунты');
+  if (user.blocked) flags.push('заблокирован');
+  if (user.limits.selfExclusionUntil) flags.push('самоисключение');
+  if (user.depositedTotal === 0 && user.balance >= 10_000) flags.push('баланс без депозита');
+  if (user.withdrawals.some((request) => request.status === 'pending')) flags.push('вывод в очереди');
+  if (user.kyc.status === 'pending') flags.push('заявка KYC');
+  return {
+    id: user.id,
+    name: user.name,
+    steamId: user.steamId,
+    avatar: user.avatar,
+    balance: user.balance,
+    blocked: user.blocked,
+    tradeUrl: user.tradeUrl,
+    inventory: user.inventory.length,
+    inventoryValue: user.inventory.reduce((sum, entry) => sum + entry.item.price, 0),
+    stats: user.stats,
+    promos: user.promos,
+    sessions: userSessionsCount(user.id),
+    nonce: user.nonce,
+    depositedTotal: user.depositedTotal,
+    withdrawals: user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length,
+    risk: user.history.filter((entry) => entry.kind === 'upgrade').length,
+    lastIp: user.lastIp,
+    sameIp,
+    flags,
+    kyc: user.kyc,
+    deposits24h: user.ledger.filter((entry) => entry.kind === 'deposit' && new Date(entry.at).getTime() > dayAgo).length,
+    withdrawals24h: user.withdrawals.filter((request) => new Date(request.createdAt).getTime() > dayAgo).length,
+  };
+}
+
+app.get('/api/admin/overview', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const users = allUsers();
+  return {
+    totals: {
+      users: users.length,
+      blocked: users.filter((user) => user.blocked).length,
+      sessions: sessionCount(),
+      balance: users.reduce((sum, user) => sum + user.balance, 0),
+      inventory: users.reduce(
+        (sum, user) => sum + user.inventory.reduce((inner, entry) => inner + entry.item.price, 0),
+        0,
+      ),
+      opened: users.reduce((sum, user) => sum + user.stats.opened, 0),
+      upgrades: users.reduce((sum, user) => sum + user.stats.upgrades, 0),
+      spent: users.reduce((sum, user) => sum + user.stats.spent, 0),
+      won: users.reduce((sum, user) => sum + user.stats.won, 0),
+      deposits: users.reduce((sum, user) => sum + user.depositedTotal, 0),
+      funnel: {
+        registered: users.length,
+        deposited: users.filter((user) => user.depositedTotal > 0).length,
+        played: users.filter((user) => user.stats.opened > 0 || user.stats.upgrades > 0).length,
+        withdrew: users.filter((user) => user.withdrawals.length > 0).length,
+      },
+      pendingWithdrawals: users.reduce(
+        (sum, user) => sum + user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length,
+        0,
+      ),
+      pendingDeposits: allDeposits().filter((deposit) => deposit.status === 'pending').length,
+      openTickets: allTickets().filter((ticket) => ticket.status !== 'closed').length,
+      kycThreshold: KYC_THRESHOLD,
+      kycPending: users.filter((user) => user.kyc.status === 'pending').length,
+      multiIp: users.filter((user) => {
+        if (!user.regIp) return false;
+        return users.filter((entry) => entry.id !== user.id && entry.regIp === user.regIp).length >= 2;
+      }).length,
+    },
+    users: users
+      .slice()
+      .sort((a, b) => b.stats.spent - a.stats.spent)
+      .slice(0, 24)
+      .map((user) => adminView(user, users)),
+    audit: auditSnapshot(20),
+    feed: feedSnapshot(8),
+  };
+});
+
+app.get('/api/admin/users', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { q, limit } = req.query as { q?: string; limit?: string };
+  const needle = (q ?? '').trim().toLowerCase();
+  const size = Math.min(100, Math.max(1, Number(limit) || 50));
+  const everyone = allUsers();
+  const list = everyone
+    .filter((user) => {
+      if (!needle) return true;
+      return (
+        user.name.toLowerCase().includes(needle) ||
+        user.id.toLowerCase().includes(needle) ||
+        (user.steamId ?? '').includes(needle)
+      );
+    })
+    .sort((a, b) => b.stats.spent - a.stats.spent)
+    .slice(0, size)
+    .map((user) => adminView(user, everyone));
+  return { users: list, total: allUsers().length };
+});
+
+app.post('/api/admin/users/:id/adjust', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const user = userById((req.params as { id: string }).id);
+  if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'not_found' });
+  const { delta, note } = (req.body ?? {}) as { delta?: number; note?: string };
+  const amount = Math.round(Number(delta));
+  if (!Number.isFinite(amount) || amount === 0) {
+    return reply.status(400).send({ error: 'Нужна ненулевая сумма', code: 'bad_delta' });
+  }
+  if (Math.abs(amount) > 100_000) {
+    return reply.status(400).send({ error: 'Максимум 100 000 капель за операцию', code: 'delta_limit' });
+  }
+  const next = user.balance + amount;
+  if (next < 0 || next > 10_000_000) {
+    return reply.status(400).send({ error: 'Баланс вышел за допустимые границы', code: 'balance_limit' });
+  }
+  applyBalance(user, amount, 'adjust', note ?? 'корректировка админом', 'admin');
+  updateUser(user);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'balance',
+    target: `${user.name} (${user.id.slice(0, 8)})`,
+    detail: `${amount > 0 ? '+' : ''}${amount} → ${next}${note ? ` · ${note.slice(0, 120)}` : ''}`,
+  });
+  return { user: adminView(user) };
+});
+
+app.post('/api/admin/users/:id/block', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const user = userById((req.params as { id: string }).id);
+  if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'not_found' });
+  const { blocked, note } = (req.body ?? {}) as { blocked?: boolean; note?: string };
+  user.blocked = Boolean(blocked);
+  updateUser(user);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: user.blocked ? 'block' : 'unblock',
+    target: `${user.name} (${user.id.slice(0, 8)})`,
+    detail: note?.slice(0, 160),
+  });
+  return { user: adminView(user) };
+});
+
+app.get('/api/admin/withdrawals', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { status } = req.query as { status?: string };
+  const rows = allUsers()
+    .flatMap((user) =>
+      user.withdrawals.map((request) => ({
+        ...request,
+        userId: user.id,
+        userName: user.name,
+        userBlocked: user.blocked,
+      })),
+    )
+    .filter((request) => (status ? request.status === status : true))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 100);
+  return { requests: rows, rules: withdrawalRules() };
+});
+
+app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const { status, note, offerId, offerUrl } = (req.body ?? {}) as {
+    status?: WithdrawalStatus;
+    note?: string;
+    offerId?: string;
+    offerUrl?: string;
+  };
+  const allowed: Record<string, WithdrawalStatus[]> = {
+    pending: ['sent', 'failed'],
+    sent: ['done', 'failed'],
+  };
+  const owner = allUsers().find((user) => user.withdrawals.some((request) => request.id === id));
+  const request = owner?.withdrawals.find((entry) => entry.id === id);
+  if (!owner || !request) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
+  if (!status || !(allowed[request.status] ?? []).includes(status)) {
+    return reply.status(409).send({
+      error: `Из статуса ${request.status} нельзя перейти в ${status ?? '—'}`,
+      code: 'bad_transition',
+    });
+  }
+
+  request.status = status;
+  request.updatedAt = new Date().toISOString();
+  if (note) request.note = note.slice(0, 200);
+  if (offerId) request.offerId = offerId.slice(0, 64);
+  if (offerUrl && /^https:\/\/steamcommunity\.com\/tradeoffer\//.test(offerUrl)) {
+    request.offerUrl = offerUrl.slice(0, 300);
+  }
+
+  if (status === 'failed') returnWithdrawalItem(owner, request);
+  const statusTitle: Record<string, string> = {
+    sent: 'Обмен по выводу отправлен',
+    done: 'Вывод завершён',
+    failed: 'Вывод отклонён, предмет вернулся',
+  };
+  notify(owner, {
+    kind: 'withdraw',
+    title: statusTitle[status] ?? `Заявка на вывод: ${status}`,
+    body: request.item.item.name,
+  });
+  addHistory(owner, {
+    id: randomUUID(),
+    kind: 'withdraw',
+    title:
+      status === 'done'
+        ? `Вывод выполнен: ${request.item.item.name}`
+        : status === 'sent'
+          ? `Оффер отправлен: ${request.item.item.name}`
+          : `Вывод не удался: ${request.item.item.name}`,
+    item: request.item.item,
+    value: request.item.item.price,
+    at: request.updatedAt,
+    detail: status === 'failed' ? `предмет возвращён · ${note ?? 'без причины'}` : (note ?? undefined),
+  });
+  updateUser(owner);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: `withdraw_${status}`,
+    target: `${owner.name} (${owner.id.slice(0, 8)})`,
+    detail: `${request.item.item.name} · ${request.item.item.price}${note ? ` · ${note}` : ''}`,
+  });
+  return { request };
+});
+
+app.get('/api/admin/tickets', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { status } = req.query as { status?: string };
+  const rows = allTickets()
+    .filter((ticket) => (status ? ticket.status === status : true))
+    .slice(0, 100)
+    .map((ticket) => {
+      const owner = userById(ticket.userId);
+      return {
+        ...ticket,
+        userName: owner?.name ?? '—',
+        userBlocked: owner?.blocked ?? false,
+      };
+    });
+  return { tickets: rows };
+});
+
+app.post('/api/admin/tickets/:id/reply', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const ticket = ticketById((req.params as { id: string }).id);
+  if (!ticket) return reply.status(404).send({ error: 'Обращение не найдено', code: 'not_found' });
+  const { text, close } = (req.body ?? {}) as { text?: string; close?: boolean };
+  const clean = (text ?? '').trim();
+  if (clean.length < 2) return reply.status(400).send({ error: 'Пустой ответ', code: 'bad_text' });
+  ticket.messages.push({ id: randomUUID(), at: new Date().toISOString(), author: 'support', text: clean.slice(0, 2000) });
+  ticket.status = close ? 'closed' : 'answered';
+  saveTicket(ticket);
+  const owner = userById(ticket.userId);
+  if (owner) {
+    notify(owner, {
+      kind: 'ticket',
+      title: close ? 'Обращение закрыто' : 'Ответ поддержки',
+      body: ticket.subject,
+    });
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: process.env.ADMIN_NAME ?? 'admin',
+      action: close ? 'ticket_closed' : 'ticket_replied',
+      target: ticket.id.slice(0, 8),
+      detail: ticket.subject,
+    });
+  }
+  return { ticket };
+});
+
+app.post('/api/admin/users/:id/kyc', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const user = userById(id);
+  if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'not_found' });
+  const body = (req.body ?? {}) as { status?: string; note?: string };
+  const status = body.status === 'verified' || body.status === 'rejected' ? body.status : null;
+  if (!status) {
+    return reply.status(400).send({ error: 'Статус: verified или rejected', code: 'bad_status' });
+  }
+  user.kyc = {
+    status,
+    requestedAt: user.kyc.requestedAt,
+    reviewedAt: new Date().toISOString(),
+    note: typeof body.note === 'string' ? body.note.slice(0, 200) : '',
+  };
+  notify(user, {
+    kind: 'ticket',
+    title: status === 'verified' ? 'Проверка личности пройдена' : 'Проверка личности отклонена',
+    body:
+      status === 'verified'
+        ? 'Крупные выводы открыты. Проверка действует, пока аккаунт не сменил владельца.'
+        : user.kyc.note || 'Напишите в поддержку — обсудим, что нужно дослать.',
+  });
+  updateUser(user);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: `kyc_${status}`,
+    target: user.id.slice(0, 8),
+    detail: user.kyc.note ?? '',
+  });
+  return { user: adminView(user) };
+});
+
+/* ─────────────────────────── выгрузки для бухгалтерии ─────────────────────────── */
+
+function csvCell(value: unknown): string {
+  const text = value === null || value === undefined ? '' : String(value);
+  return /[";\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function csvFile(rows: unknown[][], filename: string) {
+  // BOM + «;» — чтобы Excel открыл русскую локаль без танцев с импортом.
+  const body = rows.map((row) => row.map(csvCell).join(';')).join('\r\n');
+  return { body: `\uFEFF${body}\r\n`, filename };
+}
+
+function exportRange(query: { from?: string; to?: string }) {
+  const now = Date.now();
+  const from = query.from ? new Date(query.from) : new Date(now - 30 * 86_400_000);
+  const to = query.to ? new Date(query.to) : new Date(now);
+  const fromMs = Number.isFinite(from.getTime()) ? from.getTime() : now - 30 * 86_400_000;
+  const toMs = Number.isFinite(to.getTime()) ? to.getTime() + 86_399_999 : now;
+  return { fromMs, toMs };
+}
+
+app.get('/api/admin/export-ledger.csv', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const range = exportRange(req.query as { from?: string; to?: string });
+  const rows: unknown[][] = [
+    ['дата', 'пользователь', 'id профиля', 'операция', 'сумма, капель', 'баланс после', 'ссылка', 'комментарий'],
+  ];
+  for (const user of allUsers()) {
+    for (const entry of user.ledger) {
+      const at = new Date(entry.at).getTime();
+      if (at < range.fromMs || at > range.toMs) continue;
+      rows.push([
+        entry.at,
+        user.name,
+        user.id,
+        entry.kind,
+        entry.amount,
+        entry.balanceAfter,
+        entry.ref ?? '',
+        entry.note ?? '',
+      ]);
+    }
+  }
+  rows.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const file = csvFile(rows, `bubs-ledger-${new Date(range.fromMs).toISOString().slice(0, 10)}.csv`);
+  return reply
+    .header('Content-Disposition', `attachment; filename="${file.filename}"`)
+    .type('text/csv; charset=utf-8')
+    .send(file.body);
+});
+
+app.get('/api/admin/export-withdrawals.csv', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const range = exportRange(req.query as { from?: string; to?: string });
+  const rows: unknown[][] = [
+    ['создана', 'обновлена', 'пользователь', 'статус', 'предмет', 'цена, капель', 'trade url', 'оффер', 'комментарий'],
+  ];
+  for (const user of allUsers()) {
+    for (const request of user.withdrawals) {
+      const at = new Date(request.createdAt).getTime();
+      if (at < range.fromMs || at > range.toMs) continue;
+      rows.push([
+        request.createdAt,
+        request.updatedAt,
+        user.name,
+        request.status,
+        request.item.item.name,
+        request.item.item.price,
+        request.tradeUrl,
+        request.offerUrl ?? '',
+        request.note ?? '',
+      ]);
+    }
+  }
+  rows.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const file = csvFile(rows, `bubs-withdrawals-${new Date(range.fromMs).toISOString().slice(0, 10)}.csv`);
+  return reply
+    .header('Content-Disposition', `attachment; filename="${file.filename}"`)
+    .type('text/csv; charset=utf-8')
+    .send(file.body);
+});
+
+app.get('/api/admin/series', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { days: rawDays } = req.query as { days?: string };
+  const days = Math.max(7, Math.min(60, Math.round(Number(rawDays) || 14)));
+  const start = new Date();
+  start.setUTCHours(0, 0, 0, 0);
+  start.setUTCDate(start.getUTCDate() - (days - 1));
+
+  const dayKey = (iso: string) => new Date(iso).toISOString().slice(0, 10);
+  const buckets = new Map<
+    string,
+    { date: string; stakes: number; sales: number; deposits: number; newUsers: number; active: Set<string> }
+  >();
+  for (let index = 0; index < days; index += 1) {
+    const date = new Date(start.getTime() + index * 86_400_000).toISOString().slice(0, 10);
+    buckets.set(date, { date, stakes: 0, sales: 0, deposits: 0, newUsers: 0, active: new Set() });
+  }
+
+  for (const user of allUsers()) {
+    if (user.createdAt) {
+      const bucket = buckets.get(dayKey(user.createdAt));
+      if (bucket) bucket.newUsers += 1;
+    }
+    for (const entry of user.ledger) {
+      const bucket = buckets.get(dayKey(entry.at));
+      if (!bucket) continue;
+      bucket.active.add(user.id);
+      if ((entry.kind === 'purchase' || entry.kind === 'battle') && entry.amount < 0) {
+        bucket.stakes += -entry.amount;
+      } else if (entry.kind === 'sale' && entry.amount > 0) {
+        bucket.sales += entry.amount;
+      } else if (entry.kind === 'deposit' && entry.amount > 0) {
+        bucket.deposits += entry.amount;
+      }
+    }
+  }
+
+  const series = [...buckets.values()]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((bucket) => ({
+      date: bucket.date,
+      stakes: bucket.stakes,
+      sales: bucket.sales,
+      deposits: bucket.deposits,
+      newUsers: bucket.newUsers,
+      active: bucket.active.size,
+      ggr: Math.max(0, bucket.stakes - bucket.sales),
+    }));
+
+  return {
+    days,
+    series,
+    totals: {
+      stakes: series.reduce((sum, row) => sum + row.stakes, 0),
+      sales: series.reduce((sum, row) => sum + row.sales, 0),
+      deposits: series.reduce((sum, row) => sum + row.deposits, 0),
+      newUsers: series.reduce((sum, row) => sum + row.newUsers, 0),
+      ggr: series.reduce((sum, row) => sum + row.ggr, 0),
+    },
+  };
+});
+
+app.get('/api/admin/audit', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { limit } = req.query as { limit?: string };
+  return { audit: auditSnapshot(Math.min(200, Math.max(1, Number(limit) || 40))) };
+});
+
+app.get('/api/feed', async () => ({ drops: feedSnapshot(20) }));
+
+app.get('/api/feed/stream', async (req, reply) => {
+  const ip = req.ip;
+  const forIp = sseByIp.get(ip) ?? 0;
+  if (clients.size >= SSE_MAX_CLIENTS) {
+    return reply.status(503).send({ error: 'Лента перегружена, попробуйте через минуту', code: 'sse_full' });
+  }
+  if (forIp >= SSE_MAX_PER_IP) {
+    return reply.status(429).send({ error: 'Слишком много вкладок с лентой. Закройте лишние.', code: 'sse_per_ip' });
+  }
+  sseByIp.set(ip, forIp + 1);
+
+  reply.raw.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  const client = {
+    write: (chunk: string) => {
+      // Медленный потребитель не должен копить данные в памяти процесса.
+      if (reply.raw.writableLength > SSE_MAX_BUFFERED) {
+        reply.raw.destroy();
+        return false;
+      }
+      return reply.raw.write(chunk);
+    },
+  };
+  clients.add(client);
+  client.write(`data: ${JSON.stringify({ type: 'snapshot', drops: feedSnapshot(20) })}\n\n`);
+  const heartbeat = setInterval(() => client.write(': ping\n\n'), 20_000);
+  req.raw.on('close', () => {
+    clearInterval(heartbeat);
+    clients.delete(client);
+    const left = (sseByIp.get(ip) ?? 1) - 1;
+    if (left <= 0) sseByIp.delete(ip);
+    else sseByIp.set(ip, left);
+  });
+  return reply;
+});
+
+/* ─────────────────────────── метрики Prometheus ─────────────────────────── */
+
+app.get('/metrics', async (req, reply) => {
+  const provided =
+    String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '') ||
+    String((req.query as { token?: string }).token ?? '');
+  // С токеном — только по токену; без токена отдаём агрегаты всем (там нет персональных данных),
+  // но оператору проще задать METRICS_TOKEN и закрыть эндпоинт.
+  const allowed = METRICS_TOKEN ? provided === METRICS_TOKEN : true;
+  if (!allowed) return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
+
+  const users = allUsers();
+  const lines: string[] = [];
+  const metric = (name: string, help: string, typeGuess: string, values: [string, number][]) => {
+    lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${typeGuess}`);
+    for (const [label, value] of values) lines.push(`${name}${label} ${value}`);
+  };
+  metric('bubs_uptime_seconds', 'Время работы процесса', 'gauge', [['', Math.round(process.uptime())]]);
+  metric('bubs_pubsub_redis', '1 — SSE-шина на Redis, 0 — в памяти', 'gauge', [['', pubsub.kind === 'redis' ? 1 : 0]]);
+  metric('bubs_pubsub_up', '1 — соединение с Redis живо, 0 — переподключение', 'gauge', [
+    ['', pubsub.healthy() ? 1 : 0],
+  ]);
+  metric('bubs_sse_clients', 'Открытые SSE-соединения', 'gauge', [['', clients.size]]);
+  metric('bubs_requests_total', 'Обработанные HTTP-запросы', 'counter', [['', counters.requests]]);
+  metric('bubs_errors_5xx_total', 'Ответы 5xx', 'counter', [['', counters.errors5xx]]);
+  metric('bubs_response_ms_total', 'Суммарное время ответов, мс', 'counter', [['', Math.round(counters.responseMs)]]);
+  metric('bubs_logins_total', 'Успешные входы', 'counter', [['', counters.logins]]);
+  metric('bubs_opens_total', 'Запросы на открытие кейсов', 'counter', [['', counters.opens]]);
+  metric('bubs_upgrades_total', 'Запросы на апгрейд', 'counter', [['', counters.upgrades]]);
+  metric('bubs_contracts_total', 'Раскладки', 'counter', [['', counters.contracts]]);
+  metric('bubs_battles_total', 'Проведённые баттлы', 'counter', [['', counters.battles]]);
+  metric('bubs_battles_open', 'Открытые лобби баттлов', 'gauge', [['', allBattles().filter((battle) => battle.status === 'waiting').length]]);
+  metric('bubs_battles_private_open', 'Открытые приватные лобби', 'gauge', [
+    ['', allBattles().filter((battle) => battle.status === 'waiting' && battle.visibility === 'private').length],
+  ]);
+  metric('bubs_kyc_pending', 'Заявки на проверку личности', 'gauge', [
+    ['', users.filter((user) => user.kyc.status === 'pending').length],
+  ]);
+  metric('bubs_withdrawals_pending', 'Заявки на вывод в работе', 'gauge', [
+    ['', users.reduce((sum, user) => sum + user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length, 0)],
+  ]);
+  metric('bubs_invoices_created_total', 'Созданные счета', 'counter', [['', counters.invoicesCreated]]);
+  metric('bubs_invoices_paid_total', 'Оплаченные счета', 'counter', [['', counters.invoicesPaid]]);
+  metric('bubs_deposits_created_total', 'Заявки на депозит скинов', 'counter', [['', counters.depositsCreated]]);
+  metric('bubs_deposits_accepted_total', 'Принятые депозиты', 'counter', [['', counters.depositsAccepted]]);
+  metric('bubs_tickets_total', 'Созданные обращения', 'counter', [['', counters.tickets]]);
+  metric('bubs_webhook_rejected_total', 'Отклонённые вебхуки платёжного провайдера по причине', 'counter', [
+    ['{reason="ip_not_allowed"}', counters.webhookRejected.ip_not_allowed ?? 0],
+    ['{reason="user_agent_missing"}', counters.webhookRejected.user_agent_missing ?? 0],
+    ['{reason="user_agent_mismatch"}', counters.webhookRejected.user_agent_mismatch ?? 0],
+  ]);
+  metric('bubs_provider_errors_total', 'Ошибки платёжного провайдера по коду', 'counter', [
+    ['{code="provider_unreachable"}', counters.providerErrors.provider_unreachable ?? 0],
+    ['{code="bad_response"}', counters.providerErrors.provider_bad_response ?? 0],
+    ['{code="rejected"}', Object.entries(counters.providerErrors)
+      .filter(([code]) => /^provider_\d+$/.test(code))
+      .reduce((sum, [, value]) => sum + value, 0)],
+    ['{code="other"}', Object.entries(counters.providerErrors)
+      .filter(([code]) => !['provider_unreachable', 'provider_bad_response'].includes(code) && !/^provider_\d+$/.test(code))
+      .reduce((sum, [, value]) => sum + value, 0)],
+  ]);
+  metric('bubs_limit_blocks_total', 'Отказы по лимитам ответственной игры', 'counter', [
+    ['{kind="daily_spend"}', counters.limitBlocks.dailySpend],
+    ['{kind="daily_loss"}', counters.limitBlocks.dailyLoss],
+    ['{kind="self_exclusion"}', counters.limitBlocks.selfExclusion],
+  ]);
+  metric('bubs_users', 'Пользователей', 'gauge', [['', users.length]]);
+  metric('bubs_users_blocked', 'Заблокированных', 'gauge', [['', users.filter((user) => user.blocked).length]]);
+  metric('bubs_balance_total', 'Суммарный баланс, капель', 'gauge', [['', users.reduce((sum, user) => sum + user.balance, 0)]]);
+  metric('bubs_sessions', 'Активные сессии', 'gauge', [['', sessionCount()]]);
+  metric('bubs_store_pending_writes', 'Изменений, ожидающих записи в хранилище', 'gauge', [['', pendingChanges()]]);
+  metric('bubs_ledger_pending', 'Строк леджера, ожидающих записи', 'gauge', [['', ledgerPending()]]);
+  metric('bubs_age_blocks_total', 'Отказы без подтверждения 18+', 'counter', [['', counters.ageBlocks]]);
+  metric('bubs_deposits_pending', 'Заявок на депозит в очереди', 'gauge', [['', allDeposits().filter((deposit) => deposit.status === 'pending').length]]);
+  metric('bubs_tickets_open', 'Открытых обращений', 'gauge', [['', allTickets().filter((ticket) => ticket.status !== 'closed').length]]);
+  reply.type('text/plain; version=0.0.4; charset=utf-8');
+  return `${lines.join('\n')}\n`;
+});
+
+app.post('/api/admin/users/:id/sessions/revoke', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const user = userById(id) ?? (await hydrateUser(id));
+  if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'not_found' });
+  const dropped = await revokeUserSessions(id);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'admin_sessions_revoked',
+    target: `${user.name} (${id.slice(0, 8)})`,
+    detail: `закрыто сессий: ${dropped}`,
+  });
+  return { ok: true, dropped, sessions: userSessionsCount(id) };
+});
+
+/* ─────────────────────────── промокоды (админка) ─────────────────────────── */
+
+app.get('/api/admin/promos', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return { promos: allPromos() };
+});
+
+app.post('/api/admin/promos', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { code?: string; amount?: number; maxUses?: number; expiresAt?: string | null };
+  const code = normalizePromoCode(String(body.code ?? ''));
+  if (!promoCodeValid(code)) {
+    return reply.status(400).send({ error: 'Код — от 4 до 24 букв и цифр, без пробелов и дефисов', code: 'bad_promo' });
+  }
+  if (promoByCode(code)) {
+    return reply.status(409).send({ error: 'Такой промокод уже есть', code: 'promo_exists' });
+  }
+  const amount = Math.round(Number(body.amount));
+  if (!Number.isFinite(amount) || amount < PROMO_MIN_AMOUNT || amount > PROMO_MAX_AMOUNT) {
+    return reply
+      .status(400)
+      .send({ error: `Сумма — от ${PROMO_MIN_AMOUNT} до ${PROMO_MAX_AMOUNT} капель`, code: 'bad_amount' });
+  }
+  const maxUses = Math.round(Number(body.maxUses ?? 1));
+  if (!Number.isFinite(maxUses) || maxUses < 1 || maxUses > 100_000) {
+    return reply.status(400).send({ error: 'Погашений — от 1 до 100 000', code: 'bad_uses' });
+  }
+  let expiresAt: string | null = null;
+  if (body.expiresAt) {
+    const when = new Date(body.expiresAt);
+    if (Number.isNaN(when.getTime())) {
+      return reply.status(400).send({ error: 'Дата окончания не разобрана', code: 'bad_expires' });
+    }
+    if (when.getTime() <= Date.now()) {
+      return reply.status(400).send({ error: 'Дата окончания уже прошла', code: 'expires_past' });
+    }
+    expiresAt = when.toISOString();
+  }
+  const promo = createPromo({ code, amount, maxUses, expiresAt, createdBy: process.env.ADMIN_NAME ?? 'admin' });
+  addAudit({
+    id: randomUUID(),
+    at: promo.createdAt,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'promo_created',
+    target: promo.code,
+    detail: `${promo.amount} капель · ${promo.maxUses} погашений${expiresAt ? ` · до ${expiresAt.slice(0, 10)}` : ''}`,
+  });
+  return { promo };
+});
+
+app.post('/api/admin/promos/:id/active', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const promo = allPromos().find((entry) => entry.id === id);
+  if (!promo) return reply.status(404).send({ error: 'Промокод не найден', code: 'not_found' });
+  const active = Boolean((req.body as { active?: boolean } | null)?.active);
+  promo.active = active;
+  savePromo(promo);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: active ? 'promo_enabled' : 'promo_disabled',
+    target: promo.code,
+    detail: `${promo.uses}/${promo.maxUses}`,
+  });
+  return { promo };
+});
+
+/* ─────────────────────────── сверка леджера ─────────────────────────── */
+
+app.get('/api/admin/ledger/reconcile', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return reconcileLedger();
+});
+
+/**
+ * Вступительные остатки для профилей, созданных до включения append-only леджера.
+ * Идемпотентно: повторный вызов не добавляет строк пользователям, у которых они уже есть.
+ */
+app.post('/api/admin/ledger/backfill', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const result = await backfillLedger();
+  if (result.created > 0) {
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: 'admin',
+      action: 'ledger_backfill',
+      target: 'ledger_entries',
+      detail: `вступительных остатков: ${result.created}`,
+    });
+  }
+  return { ...result, reconcile: await reconcileLedger() };
+});
+
+/* ─────────────────────────── SEO-оболочка ─────────────────────────── */
+
+const SHELL_PATH = `${DIST}/index.html`;
+const PAGE_META: Record<string, { title: string; description: string }> = {
+  '/': {
+    title: 'BUBS DROP — кейсы CS2 с честными шансами',
+    description:
+      'Открывай кейсы Counter-Strike 2 с официальными шансами Valve, проверяемой честностью и мгновенной продажей скинов.',
+  },
+  '/upgrade': { title: 'Апгрейд скинов CS2 — BUBS DROP', description: 'Апгрейдь скины CS2: видимый шанс, HMAC-ролл и проверяемая история.' },
+  '/contract': { title: 'Раскладки скинов CS2 — BUBS DROP', description: 'Собери один скин из нескольких: вилка 60–120% от суммы и честный ролл.' },
+  '/top': {
+    title: 'Топ дропов CS2 — BUBS DROP',
+    description: 'Самые дорогие скины, выбитые на BUBS DROP за сутки, неделю и месяц. Только реальные дропы из инвентарей.',
+  },
+  '/battles': {
+    title: 'Баттлы CS2 — BUBS DROP',
+    description: 'Баттлы 2–4 игрока: один кейс, победитель забирает все скины. Проверяемый сид и живые лобби.',
+  },
+  '/bonus': { title: 'Бонусы и промокоды — BUBS DROP', description: 'Ежедневная капля и промокоды на капли для кейсов CS2.' },
+  '/deposit': { title: 'Пополнение и приём скинов — BUBS DROP', description: 'Пополнение через ЮKassa и приём скинов из Steam-инвентаря.' },
+  '/inventory': { title: 'Инвентарь и вывод — BUBS DROP', description: 'Ваши скины, история операций, вывод через Steam-обмен.' },
+  '/fair': { title: 'Проверяемая честность — BUBS DROP', description: 'Формула ролла, сиды и nonce: проверьте любой дроп сами.' },
+  '/how': { title: 'Как это работает — BUBS DROP', description: 'Как устроены кейсы, капли, шансы и вывод скинов.' },
+  '/legal': { title: 'Правила и 18+ — BUBS DROP', description: 'Правила площадки, капли, вывод скинов и ответственная игра.' },
+  '/terms': { title: 'Пользовательское соглашение — BUBS DROP', description: 'Условия использования: аккаунт, капли, честность, ограничения и споры.' },
+  '/privacy': { title: 'Политика обработки данных — BUBS DROP', description: 'Какие данные получаем из Steam, зачем храним и как удалить.' },
+  '/refunds': { title: 'Оплата и возвраты — BUBS DROP', description: 'Платежи, возвраты, вывод скинов и чарджбэки.' },
+};
+
+function esc(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function publicOrigin(req: { protocol: string; headers: Record<string, unknown> }): string {
+  if (PUBLIC_URL) return PUBLIC_URL;
+  const host = String(req.headers.host ?? 'localhost:3000');
+  return `${req.protocol}://${host}`;
+}
+
+function renderShell(
+  req: { protocol: string; headers: Record<string, unknown> },
+  meta: { title: string; description: string; image?: string; path: string; jsonLd?: unknown },
+): string | null {
+  if (!existsSync(SHELL_PATH)) return null;
+  const origin = publicOrigin(req);
+  const image = meta.image ? (meta.image.startsWith('http') ? meta.image : `${origin}${meta.image}`) : `${origin}/art/mascot.png`;
+  let html = readFileSync(SHELL_PATH, 'utf8');
+  html = html.replace(/<title>.*?<\/title>/, `<title>${esc(meta.title)}</title>`);
+  html = html.replace(/(<meta name="description" content=")[^"]*(")/, `$1${esc(meta.description)}$2`);
+  html = html.replace(/(<meta property="og:title" content=")[^"]*(")/, `$1${esc(meta.title)}$2`);
+  html = html.replace(/(<meta property="og:description" content=")[^"]*(")/, `$1${esc(meta.description)}$2`);
+  html = html.replace(/(<meta property="og:image" content=")[^"]*(")/, `$1${esc(image)}$2`);
+  const extra = [
+    `<meta property="og:url" content="${esc(origin + meta.path)}" />`,
+    `<link rel="canonical" href="${esc(origin + meta.path)}" />`,
+    meta.jsonLd ? `<script type="application/ld+json">${JSON.stringify(meta.jsonLd)}</script>` : '',
+  ]
+    .filter(Boolean)
+    .join('\n    ');
+  html = html.replace('</head>', `    ${extra}\n  </head>`);
+  return html;
+}
+
+/* ─────────────────────────── SPA ─────────────────────────── */
+
+app.setNotFoundHandler(async (req, reply) => {
+  if (req.method === 'GET' && !req.url.startsWith('/api/')) {
+    const path = req.url.split('?')[0].replace(/\/+$/, '') || '/';
+    if (path.startsWith('/drop/')) {
+      const found = inventoryItemByUid(path.slice('/drop/'.length));
+      if (found) {
+        const html = renderShell(req, {
+          title: `${found.item.item.name} — дроп с ${found.item.caseName} | BUBS DROP`,
+          description: `${found.user.name} выбил ${found.item.item.name} (${found.item.item.wear}) из кейса «${found.item.caseName}» на BUBS DROP.`,
+          image: found.item.item.image,
+          path,
+        });
+        if (html) return reply.type('text/html; charset=utf-8').send(html);
+      }
+    }
+    if (path.startsWith('/battle/')) {
+      const battle = battleById(path.slice('/battle/'.length));
+      if (battle && (battle.visibility !== 'private' || battle.status === 'finished')) {
+        const finished = battle.status === 'finished';
+        const title = finished
+          ? `Баттл «${battle.caseName}»: победил ${battle.winnerName ?? '—'} | BUBS DROP`
+          : `Баттл «${battle.caseName}» — BUBS DROP`;
+        const description = finished
+          ? `${battle.players.length} игрока, банк ${battle.totalValue} капель. Проверяемый сид, победитель забирает все скины.`
+          : `Лобби на ${battle.seats} игрока, ставка ${battle.price} капель. Присоединяйтесь к баттлу на BUBS DROP.`;
+        const html = renderShell(req, { title, description, image: battle.caseImage, path });
+        if (html) return reply.type('text/html; charset=utf-8').send(html);
+      }
+    }
+    if (path.startsWith('/case/')) {
+      const details = getCase(path.slice('/case/'.length));
+      if (details) {
+        const html = renderShell(req, {
+          title: `${details.name} — открыть кейс CS2 | BUBS DROP`,
+          description: `${details.name}: ${details.items} предметов, цена ${details.price} капель, шансы Valve и проверяемый ролл.`,
+          image: details.image,
+          path,
+          jsonLd: {
+            '@context': 'https://schema.org',
+            '@type': 'Product',
+            name: details.name,
+            image: details.image,
+            description: `Кейс Counter-Strike 2 «${details.name}»`,
+            offers: { '@type': 'Offer', price: details.price, priceCurrency: 'RUB', availability: 'https://schema.org/InStock' },
+          },
+        });
+        if (html) return reply.type('text/html; charset=utf-8').send(html);
+      }
+    }
+    const meta = PAGE_META[path];
+    const html = renderShell(req, {
+      title: meta?.title ?? 'BUBS DROP — кейсы CS2',
+      description: meta?.description ?? 'Кейсы Counter-Strike 2: проверяемая честность, апгрейд, раскладки и вывод скинов.',
+      path,
+    });
+    if (html) return reply.type('text/html; charset=utf-8').send(html);
+    return reply
+      .status(503)
+      .type('text/html')
+      .send('<h1>Сборка не найдена</h1><p>Выполните <code>npm run build</code> и перезапустите сервер.</p>');
+  }
+  return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
+});
+
+app.get('/', async (req, reply) => {
+  const meta = PAGE_META['/'];
+  const html = renderShell(req, { ...meta, path: '/' });
+  if (html) return reply.type('text/html; charset=utf-8').send(html);
+  return reply.status(503).type('text/html').send('<h1>Сборка не найдена</h1>');
+});
+
+app.get('/robots.txt', async (req, reply) => {
+  const origin = publicOrigin(req);
+  reply.header('cache-control', 'public, max-age=3600');
+  return `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`;
+});
+
+app.get('/sitemap.xml', async (req, reply) => {
+  reply.header('cache-control', 'public, max-age=3600');
+  const origin = publicOrigin(req);
+  const paths = [
+    '/',
+    '/upgrade',
+    '/contract',
+    '/battles',
+    '/top',
+    '/bonus',
+    '/deposit',
+    '/inventory',
+    '/fair',
+    '/how',
+    '/legal',
+    '/terms',
+    '/privacy',
+    '/refunds',
+  ];
+  const casePaths = listCases().map((entry) => `/case/${entry.id}`);
+  // Публичные завершённые баттлы — живые страницы с результатами и сидом.
+  const battlePaths = allBattles()
+    .filter((battle) => battle.status === 'finished' && (battle.visibility ?? 'public') !== 'private')
+    .slice(0, 100)
+    .map((battle) => `/battle/${battle.id}`);
+  const urls = [...paths, ...casePaths, ...battlePaths]
+    .map((path) => `  <url><loc>${origin}${path}</loc><changefreq>daily</changefreq></url>`)
+    .join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
+});
+
+resumeBattleTimers();
+
+await app.listen({ port: PORT, host: HOST });
+app.log.info(
+  `BUBS DROP готов: http://${HOST}:${PORT} · кейсов ${caseCount()} · предметов ${itemCount()} · оплата: ${
+    paymentsConfigured() ? 'ЮKassa' : 'не настроена'
+  } · SSE: ${pubsub.kind === 'redis' ? 'redis' : 'память'} · dev-вход: ${DEV_LOGIN ? 'вкл' : 'выкл'}`,
+);
+
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, async () => {
+    app.log.info(`получен ${signal}, закрываемся`);
+    try {
+      await app.close();
+      await flushNow();
+      await pubsub.close();
+    } finally {
+      process.exit(0);
+    }
+  });
+}

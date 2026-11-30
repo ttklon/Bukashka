@@ -1,0 +1,934 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  AuditEntry,
+  Battle,
+  DropEvent,
+  HistoryEntry,
+  InventoryItem,
+  Invoice,
+  LedgerEntry,
+  LedgerKind,
+  NotificationItem,
+  PromoCode,
+  SkinDeposit,
+  Ticket,
+  User,
+} from '../shared/types.ts';
+import { newClientSeed, newServerSeed, hash256 } from '../shared/rng.ts';
+import { normalizePromoCode } from '../shared/promos.ts';
+import {
+  createBackend,
+  dirtyCount,
+  emptyDirty,
+  mergeDirty,
+  type DirtyState,
+  type LedgerRow,
+  type Persisted,
+  type SessionRecord,
+} from './db/backend.ts';
+
+/**
+ * Хранилище: состояние в памяти + изменённые строки в бэкенд.
+ * Бэкенд выбирается через env: `STORE_DRIVER=json` (файл) или `STORE_DRIVER=postgres` (DATABASE_URL).
+ * Контракт одинаковый, поэтому роуты не знают, где лежат данные.
+ */
+
+const emptyState: Persisted = {
+  users: [],
+  sessions: {},
+  feed: [],
+  audit: [],
+  seeds: {},
+  invoices: [],
+  deposits: [],
+  tickets: [],
+  battles: [],
+  promos: [],
+};
+
+/** Состояние из старой версии могло не знать про поля профиля — добиваем дефолтами. */
+function normalizeUser(raw: User): User {
+  /** Старые профили не знали createdAt — берём самую раннюю дату из их же записей. */
+  const earliest = raw.createdAt
+    ? raw.createdAt
+    : [
+        ...(raw.history ?? []).map((entry) => entry.at),
+        ...(raw.ledger ?? []).map((entry) => entry.at),
+        ...(raw.withdrawals ?? []).map((entry) => entry.createdAt),
+      ]
+        .filter((value): value is string => Boolean(value))
+        .sort()[0] ?? null;
+  return {
+    ...raw,
+    createdAt: earliest,
+    tradeUrl: raw.tradeUrl ?? '',
+    inventory: raw.inventory ?? [],
+    history: raw.history ?? [],
+    stats: {
+      opened: raw.stats?.opened ?? 0,
+      spent: raw.stats?.spent ?? 0,
+      won: raw.stats?.won ?? 0,
+      best: raw.stats?.best ?? 0,
+      upgrades: raw.stats?.upgrades ?? 0,
+      contracts: raw.stats?.contracts ?? 0,
+    },
+    dailyClaimedAt: raw.dailyClaimedAt ?? null,
+    promos: raw.promos ?? [],
+    blocked: raw.blocked ?? false,
+    withdrawals: raw.withdrawals ?? [],
+    depositedTotal: raw.depositedTotal ?? 0,
+    ledger: raw.ledger ?? [],
+    limits: {
+      dailySpend: raw.limits?.dailySpend ?? 0,
+      dailyLoss: raw.limits?.dailyLoss ?? 0,
+      selfExclusionUntil: raw.limits?.selfExclusionUntil ?? null,
+    },
+    notifications: raw.notifications ?? [],
+    refCode: raw.refCode ?? raw.id.slice(0, 8),
+    referredBy: raw.referredBy ?? null,
+    referralEarned: raw.referralEarned ?? 0,
+    referralCredited: raw.referralCredited ?? false,
+    depositBonusUsed: raw.depositBonusUsed ?? false,
+    regIp: raw.regIp ?? null,
+    lastIp: raw.lastIp ?? raw.regIp ?? null,
+    kyc: raw.kyc ?? { status: 'none' },
+    ageConfirmedAt: raw.ageConfirmedAt ?? null,
+  };
+}
+
+function normalizeState(parsed: Partial<Persisted> | null): Persisted {
+  if (!parsed) return structuredClone(emptyState);
+  return {
+    users: (parsed.users ?? []).map(normalizeUser),
+    sessions: Object.fromEntries(
+      Object.entries((parsed.sessions ?? {}) as Record<string, SessionRecord | string>).map(([token, value]) => {
+        if (typeof value === 'string') {
+          // Старый формат: токен → userId. Даём такому входу полный срок, чтобы не разлогинить всех разом.
+          const now = new Date();
+          return [
+            token,
+            {
+              userId: value,
+              createdAt: now.toISOString(),
+              lastSeenAt: now.toISOString(),
+              expiresAt: new Date(now.getTime() + SESSION_TTL_MS).toISOString(),
+            } satisfies SessionRecord,
+          ];
+        }
+        return [token, value];
+      }),
+    ),
+    feed: (parsed.feed ?? []).filter((event) => !(event as DropEvent & { demo?: boolean }).demo),
+    audit: parsed.audit ?? [],
+    seeds: parsed.seeds ?? {},
+    invoices: parsed.invoices ?? [],
+    tickets: parsed.tickets ?? [],
+    battles: (parsed.battles ?? []).map((battle) => ({
+      ...battle,
+      players: (battle.players ?? []).map((player) => ({ ...player, value: player.value ?? 0 })),
+      totalValue: battle.totalValue ?? 0,
+      status: battle.status ?? 'waiting',
+    })),
+    promos: (parsed.promos ?? []).map((promo) => ({
+      ...promo,
+      uses: promo.uses ?? 0,
+      maxUses: promo.maxUses ?? 1,
+      active: promo.active ?? true,
+      expiresAt: promo.expiresAt ?? null,
+    })),
+    deposits: (parsed.deposits ?? []).map((deposit) => ({
+      ...deposit,
+      items: deposit.items ?? [],
+      totalValue: deposit.totalValue ?? 0,
+      status: deposit.status ?? 'pending',
+      updatedAt: deposit.updatedAt ?? deposit.createdAt,
+    })),
+  };
+}
+
+const backend = await createBackend({});
+const state = normalizeState(await backend.load());
+
+const users = new Map(state.users.map((u) => [u.id, u]));
+const sessions = new Map(Object.entries(state.sessions));
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Продлеваем только на активности раз в час и только у сессий, которым осталось меньше недели. */
+const SESSION_TOUCH_MS = 60 * 60 * 1000;
+const SESSION_REFRESH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** Старые состояния могли хранить фейковые дропы ботов — в ленту они не попадают. */
+const feed: DropEvent[] = state.feed.filter((event) => !(event as DropEvent & { demo?: boolean }).demo).slice(0, 40);
+const audit: AuditEntry[] = state.audit.slice(0, 300);
+/** Серверные сиды переживают перезапуск: хеш, опубликованный до ролла, остаётся верным. */
+const secrets = new Map<string, string>(Object.entries(state.seeds));
+const invoices = new Map<string, Invoice>(state.invoices.slice(-500).map((invoice) => [invoice.id, invoice]));
+const deposits = new Map<string, SkinDeposit>(state.deposits.slice(-1000).map((deposit) => [deposit.id, deposit]));
+const tickets = new Map<string, Ticket>((state.tickets ?? []).slice(-2000).map((ticket) => [ticket.id, ticket]));
+const promos = new Map<string, PromoCode>((state.promos ?? []).map((promo) => [promo.id, promo]));
+const battles = new Map<string, Battle>((state.battles ?? []).slice(-500).map((battle) => [battle.id, battle]));
+
+let flushTimer: NodeJS.Timeout | null = null;
+let flushing = false;
+const dirty: DirtyState = emptyDirty();
+/** Леджер — события, а не документы: копим и дописываем пачкой. */
+const pendingLedger: LedgerRow[] = [];
+
+function snapshot(): Persisted {
+  return {
+    users: [...users.values()],
+    sessions: Object.fromEntries(sessions),
+    feed: feed.slice(0, 40),
+    audit: audit.slice(0, 300),
+    seeds: Object.fromEntries(secrets),
+    invoices: [...invoices.values()].slice(-500),
+    promos: [...promos.values()],
+    deposits: [...deposits.values()].slice(-1000),
+    tickets: [...tickets.values()].slice(-2000),
+    battles: [...battles.values()].slice(-500),
+  };
+}
+
+function takeDirty(): DirtyState {
+  const taken = emptyDirty();
+  mergeDirty(taken, dirty);
+  for (const key of Object.keys(dirty) as (keyof DirtyState)[]) dirty[key].clear();
+  return taken;
+}
+
+async function persistOnce() {
+  if (flushing) return;
+  if (dirtyCount(dirty) === 0 && pendingLedger.length === 0) return;
+  flushing = true;
+  const changes = takeDirty();
+  const rows = pendingLedger.splice(0, pendingLedger.length);
+  try {
+    await backend.save(snapshot(), changes, rows);
+  } catch (error) {
+    mergeDirty(dirty, changes);
+    pendingLedger.unshift(...rows);
+    console.error('[store] не удалось сохранить изменения', error);
+  } finally {
+    flushing = false;
+    if (dirtyCount(dirty) > 0 || pendingLedger.length > 0) scheduleFlush();
+  }
+}
+
+function scheduleFlush() {
+  if (flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    void persistOnce();
+  }, 120);
+}
+
+function flush() {
+  scheduleFlush();
+}
+
+/** Дождаться записи перед выключением: SIGTERM, тесты, ручные скрипты. */
+export async function flushNow(): Promise<void> {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (flushing) {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+  await persistOnce();
+}
+
+/** Живо ли хранилище: Postgres отвечает на `select 1`, JSON-файл читается. */
+export async function storeHealthy(): Promise<boolean> {
+  try {
+    return (await backend.ping?.()) ?? true;
+  } catch {
+    return false;
+  }
+}
+
+/** Счётчик несохранённых изменений — для healthcheck и тестов. */
+export function pendingChanges(): number {
+  return dirtyCount(dirty) + pendingLedger.length;
+}
+
+/** Сколько строк леджера ещё не дописано. */
+export function ledgerPending(): number {
+  return pendingLedger.length;
+}
+
+export function createUser(input: {
+  name?: string;
+  steamId?: string;
+  balance?: number;
+  referredBy?: string | null;
+  regIp?: string | null;
+}): User {
+  const id = randomUUID();
+  const serverSeed = newServerSeed();
+  const user: User = {
+    id,
+    createdAt: new Date().toISOString(),
+    name: input.name?.slice(0, 28) || `Гость ${id.slice(0, 4)}`,
+    avatar: '',
+    steamId: input.steamId ?? null,
+    tradeUrl: '',
+    balance: 0,
+    inventory: [],
+    history: [],
+    stats: { opened: 0, spent: 0, won: 0, best: 0, upgrades: 0, contracts: 0 },
+    clientSeed: newClientSeed(),
+    serverSeedHash: hash256(serverSeed),
+    nonce: 0,
+    dailyClaimedAt: null,
+    promos: [],
+    blocked: false,
+    withdrawals: [],
+    depositedTotal: 0,
+    ledger: [],
+    limits: { dailySpend: 0, dailyLoss: 0, selfExclusionUntil: null },
+    notifications: [],
+    refCode: id.slice(0, 8),
+    referredBy: input.referredBy ?? null,
+    referralEarned: 0,
+    referralCredited: false,
+    depositBonusUsed: false,
+    regIp: input.regIp ?? null,
+    lastIp: input.regIp ?? null,
+    kyc: { status: 'none' },
+    ageConfirmedAt: null,
+  };
+  // Стартовый баланс (dev-вход) — тоже операция леджера, иначе сверка не сойдётся.
+  const initial = Math.round(input.balance ?? 0);
+  if (initial !== 0) applyBalance(user, initial, 'bonus', 'стартовый баланс');
+  users.set(id, user);
+  secrets.set(id, serverSeed);
+  dirty.users.add(id);
+  dirty.seeds.add(id);
+  flush();
+  return user;
+}
+
+export function secretOf(userId: string): string {
+  let secret = secrets.get(userId);
+  if (!secret) {
+    secret = newServerSeed();
+    secrets.set(userId, secret);
+    dirty.seeds.add(userId);
+    const user = users.get(userId);
+    if (user) {
+      user.serverSeedHash = hash256(secret);
+      dirty.users.add(userId);
+    }
+  }
+  return secret;
+}
+
+export function rotateSeed(user: User): { revealed: string; hash: string } {
+  const previous = secretOf(user.id);
+  const next = newServerSeed();
+  secrets.set(user.id, next);
+  dirty.seeds.add(user.id);
+  user.serverSeedHash = hash256(next);
+  user.nonce = 0;
+  dirty.users.add(user.id);
+  flush();
+  return { revealed: previous, hash: user.serverSeedHash };
+}
+
+/**
+ * События сессий для других реплик: `add` — новый токен, `drop` — выход,
+ * истечение или админский сброс. Подписчик публикует их в Redis (см. index.ts).
+ */
+export type SessionEvent =
+  | { action: 'add'; token: string; userId: string }
+  | { action: 'drop'; token: string }
+  | { action: 'drop-user'; userId: string };
+let sessionListener: ((event: SessionEvent) => void) | null = null;
+
+export function onSessionChange(listener: ((event: SessionEvent) => void) | null) {
+  sessionListener = listener;
+}
+
+function emitSession(event: SessionEvent) {
+  try {
+    sessionListener?.(event);
+  } catch {
+    // сломанный транспорт не должен ломать вход и выход
+  }
+}
+
+/** Гонки гидратации одного токена: два параллельных запроса не должны сходить в БД дважды. */
+const hydrating = new Map<string, Promise<User | null>>();
+/** Негативный кэш: чужой/протухший токен не должен бить в БД на каждый запрос. */
+const hydrationMisses = new Map<string, number>();
+const HYDRATION_MISS_MS = 15_000;
+
+/**
+ * Поднимает сессию, созданную на другой реплике: смотрит в общий бэкенд
+ * (Postgres) и кладёт найденное в локальный кэш. Для JSON-драйвера это no-op.
+ */
+export async function hydrateSession(token?: string): Promise<User | null> {
+  if (!token) return null;
+  const cached = userBySession(token);
+  if (cached) return cached;
+  if (!backend.loadSession) return null;
+  const missAt = hydrationMisses.get(token);
+  if (missAt && Date.now() - missAt < HYDRATION_MISS_MS) return null;
+  const running = hydrating.get(token);
+  if (running) return running;
+  const task = (async () => {
+    try {
+      const found = await backend.loadSession!(token);
+      if (!found) {
+        hydrationMisses.set(token, Date.now());
+        if (hydrationMisses.size > 5000) hydrationMisses.clear();
+        return null;
+      }
+      if (!users.has(found.session.userId)) users.set(found.user.id, normalizeUser(found.user));
+      sessions.set(token, { ...found.session, lastSeenAt: new Date().toISOString() });
+      return users.get(found.session.userId) ?? null;
+    } catch (error) {
+      console.warn('[store] не удалось поднять сессию из БД', error);
+      return null;
+    } finally {
+      hydrating.delete(token);
+    }
+  })();
+  hydrating.set(token, task);
+  return task;
+}
+
+const hydratingUsers = new Map<string, Promise<User | null>>();
+
+/** Поднимает профиль, созданный на другой реплике (админка, поддержка). */
+export async function hydrateUser(id: string): Promise<User | null> {
+  const local = users.get(id);
+  if (local) return local;
+  if (!backend.loadUser) return null;
+  const running = hydratingUsers.get(id);
+  if (running) return running;
+  const task = (async () => {
+    try {
+      const found = await backend.loadUser!(id);
+      if (!found) return null;
+      const user = normalizeUser(found);
+      if (!users.has(user.id)) users.set(user.id, user);
+      return users.get(user.id) ?? null;
+    } catch (error) {
+      console.warn('[store] не удалось поднять профиль из БД', error);
+      return null;
+    } finally {
+      hydratingUsers.delete(id);
+    }
+  })();
+  hydratingUsers.set(id, task);
+  return task;
+}
+
+/** Забыть сессию по событию другой реплики — без записи в бэкенд, там уже удалено. */
+export function forgetSession(token: string): void {
+  sessions.delete(token);
+  dirty.sessions.delete(token);
+  dirty.droppedSessions.delete(token);
+}
+
+/** То же для всех сессий профиля: админский сброс, пришедший с другой реплики. */
+export function forgetUserSessions(userId: string): void {
+  for (const [token, session] of sessions) {
+    if (session.userId !== userId) continue;
+    sessions.delete(token);
+    dirty.sessions.delete(token);
+    dirty.droppedSessions.delete(token);
+  }
+}
+
+export function createSession(userId: string): string {
+  const token = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
+  const now = new Date();
+  sessions.set(token, {
+    userId,
+    createdAt: now.toISOString(),
+    lastSeenAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + SESSION_TTL_MS).toISOString(),
+  });
+  dirty.sessions.add(token);
+  dirty.droppedSessions.delete(token);
+  flush();
+  emitSession({ action: 'add', token, userId });
+  return token;
+}
+
+export function userBySession(token?: string): User | null {
+  if (!token) return null;
+  const session = sessions.get(token);
+  if (!session) return null;
+  const now = Date.now();
+  if (new Date(session.expiresAt).getTime() <= now) {
+    // Истёкшую сессию выкидываем из хранилища, а не просто «не пускаем».
+    sessions.delete(token);
+    dirty.sessions.delete(token);
+    dirty.droppedSessions.add(token);
+    flush();
+    return null;
+  }
+  const lastSeen = new Date(session.lastSeenAt).getTime();
+  const left = new Date(session.expiresAt).getTime() - now;
+  if (now - lastSeen > SESSION_TOUCH_MS && left < SESSION_REFRESH_WINDOW_MS) {
+    session.lastSeenAt = new Date(now).toISOString();
+    session.expiresAt = new Date(now + SESSION_TTL_MS).toISOString();
+    dirty.sessions.add(token);
+    flush();
+  }
+  return users.get(session.userId) ?? null;
+}
+
+/** Сколько живых сессий у профиля (для админки и антифрода). */
+export function userSessionsCount(userId: string): number {
+  const now = Date.now();
+  let count = 0;
+  for (const session of sessions.values()) {
+    if (session.userId === userId && new Date(session.expiresAt).getTime() > now) count += 1;
+  }
+  return count;
+}
+
+/** Выйти на всех устройствах: `keepToken` оставляет текущую сессию, если нужно. */
+export function dropUserSessions(userId: string, keepToken?: string): number {
+  let dropped = 0;
+  for (const [token, session] of sessions) {
+    if (session.userId !== userId || token === keepToken) continue;
+    sessions.delete(token);
+    dirty.sessions.delete(token);
+    dirty.droppedSessions.add(token);
+    dropped += 1;
+    emitSession({ action: 'drop', token });
+  }
+  // Удаление сессий фиксируем сразу: иначе другая реплика успеет поднять токен из БД.
+  if (dropped > 0) void flushNow();
+  return dropped;
+}
+
+/**
+ * Админский сброс на любой реплике: локальные токены забываем, строки в общем
+ * Postgres удаляем, остальным репликам шлём `drop-user`.
+ */
+export async function revokeUserSessions(userId: string): Promise<number> {
+  const local = dropUserSessions(userId);
+  let removed = local;
+  if (backend.dropSessionsForUser) {
+    try {
+      const tokens = await backend.dropSessionsForUser(userId);
+      removed = Math.max(removed, tokens.length);
+    } catch (error) {
+      console.warn('[store] не удалось удалить сессии из БД', error);
+    }
+  }
+  emitSession({ action: 'drop-user', userId });
+  return removed;
+}
+
+export function dropSession(token?: string) {
+  if (!token) return;
+  sessions.delete(token);
+  dirty.sessions.delete(token);
+  dirty.droppedSessions.add(token);
+  // Сразу в БД, чтобы вторая реплика не воскресила токен запросом-гонкой.
+  void flushNow();
+  emitSession({ action: 'drop', token });
+}
+
+export function addHistory(user: User, entry: HistoryEntry) {
+  if (!user.history) user.history = [];
+  user.history.unshift(entry);
+  if (user.history.length > 60) user.history.length = 60;
+  dirty.users.add(user.id);
+}
+
+export function createInvoice(userId: string, amount: number, provider: string): Invoice {
+  const invoice: Invoice = {
+    id: randomUUID(),
+    userId,
+    amount,
+    status: 'pending',
+    provider,
+    createdAt: new Date().toISOString(),
+  };
+  invoices.set(invoice.id, invoice);
+  dirty.invoices.add(invoice.id);
+  flush();
+  return invoice;
+}
+
+export function invoiceById(id: string): Invoice | null {
+  return invoices.get(id) ?? null;
+}
+
+export function invoiceFor(userId: string, id: string): Invoice | null {
+  const invoice = invoices.get(id);
+  return invoice && invoice.userId === userId ? invoice : null;
+}
+
+export function saveInvoice(invoice: Invoice) {
+  invoices.set(invoice.id, invoice);
+  dirty.invoices.add(invoice.id);
+  flush();
+}
+
+export function allInvoices(): Invoice[] {
+  return [...invoices.values()];
+}
+
+export function userBySteamId(steamId: string): User | null {
+  for (const user of users.values()) {
+    if (user.steamId === steamId) return user;
+  }
+  return null;
+}
+
+export function userById(id: string): User | null {
+  return users.get(id) ?? null;
+}
+
+export function createDeposit(input: { userId: string; items: SkinDeposit['items']; totalValue: number }): SkinDeposit {
+  const at = new Date().toISOString();
+  const deposit: SkinDeposit = {
+    id: randomUUID(),
+    userId: input.userId,
+    items: input.items,
+    totalValue: input.totalValue,
+    status: 'pending',
+    createdAt: at,
+    updatedAt: at,
+  };
+  deposits.set(deposit.id, deposit);
+  dirty.deposits.add(deposit.id);
+  flush();
+  return deposit;
+}
+
+export function depositById(id: string): SkinDeposit | null {
+  return deposits.get(id) ?? null;
+}
+
+export function saveDeposit(deposit: SkinDeposit) {
+  deposits.set(deposit.id, deposit);
+  dirty.deposits.add(deposit.id);
+  flush();
+}
+
+export function depositsFor(userId: string): SkinDeposit[] {
+  return [...deposits.values()].filter((deposit) => deposit.userId === userId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function allDeposits(): SkinDeposit[] {
+  return [...deposits.values()].slice(-500);
+}
+
+/** Уведомление в колокольчик: копится до 50 последних. */
+export function notify(user: User, input: Omit<NotificationItem, 'id' | 'at' | 'read'>): NotificationItem {
+  const item: NotificationItem = {
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    read: false,
+    ...input,
+  };
+  if (!user.notifications) user.notifications = [];
+  user.notifications.unshift(item);
+  if (user.notifications.length > 50) user.notifications.length = 50;
+  dirty.users.add(user.id);
+  updateUser(user);
+  return item;
+}
+
+export function userByRefCode(code: string): User | null {
+  const clean = code.trim().toLowerCase();
+  if (!clean) return null;
+  for (const user of users.values()) {
+    if (user.refCode.toLowerCase() === clean) return user;
+  }
+  return null;
+}
+
+export function createTicket(input: { userId: string; subject: string; text: string }): Ticket {
+  const at = new Date().toISOString();
+  const ticket: Ticket = {
+    id: randomUUID(),
+    userId: input.userId,
+    subject: input.subject.slice(0, 120),
+    status: 'open',
+    createdAt: at,
+    updatedAt: at,
+    messages: [{ id: randomUUID(), at, author: 'user', text: input.text.slice(0, 2000) }],
+  };
+  tickets.set(ticket.id, ticket);
+  dirty.tickets.add(ticket.id);
+  flush();
+  return ticket;
+}
+
+export function ticketById(id: string): Ticket | null {
+  return tickets.get(id) ?? null;
+}
+
+export function ticketsFor(userId: string): Ticket[] {
+  return [...tickets.values()].filter((ticket) => ticket.userId === userId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function allTickets(): Ticket[] {
+  return [...tickets.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function saveTicket(ticket: Ticket) {
+  ticket.updatedAt = new Date().toISOString();
+  tickets.set(ticket.id, ticket);
+  dirty.tickets.add(ticket.id);
+  flush();
+}
+
+export function allUsers(): User[] {
+  return [...users.values()];
+}
+
+export function sessionCount(): number {
+  const now = Date.now();
+  let alive = 0;
+  for (const session of sessions.values()) {
+    if (new Date(session.expiresAt).getTime() > now) alive += 1;
+  }
+  return alive;
+}
+
+export function addAudit(entry: AuditEntry) {
+  audit.unshift(entry);
+  if (audit.length > 300) audit.length = 300;
+  dirty.audit.add(entry.id);
+  flush();
+}
+
+export function auditSnapshot(limit = 40): AuditEntry[] {
+  return audit.slice(0, limit);
+}
+
+export function updateUser(user: User) {
+  users.set(user.id, user);
+  dirty.users.add(user.id);
+  flush();
+}
+
+export function pushFeed(event: DropEvent, persist = true) {
+  feed.unshift(event);
+  if (feed.length > 40) feed.length = 40;
+  if (persist) {
+    dirty.feed.add(event.id);
+    flush();
+  }
+}
+
+export function feedSnapshot(limit = 18): DropEvent[] {
+  return feed.slice(0, limit);
+}
+
+export function createBattle(battle: Battle): Battle {
+  battles.set(battle.id, battle);
+  dirty.battles.add(battle.id);
+  flush();
+  return battle;
+}
+
+export function battleById(id: string): Battle | null {
+  return battles.get(id) ?? null;
+}
+
+export function allBattles(): Battle[] {
+  return [...battles.values()];
+}
+
+/* ─────────────────────────── промокоды ─────────────────────────── */
+
+export function allPromos(): PromoCode[] {
+  return [...promos.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function promoByCode(raw: string): PromoCode | null {
+  const code = normalizePromoCode(raw);
+  for (const promo of promos.values()) {
+    if (promo.code === code) return promo;
+  }
+  return null;
+}
+
+export function createPromo(input: {
+  code: string;
+  amount: number;
+  maxUses: number;
+  expiresAt: string | null;
+  createdBy: string;
+}): PromoCode {
+  const promo: PromoCode = {
+    id: randomUUID(),
+    code: normalizePromoCode(input.code),
+    amount: Math.round(input.amount),
+    maxUses: Math.max(1, Math.round(input.maxUses)),
+    uses: 0,
+    createdAt: new Date().toISOString(),
+    createdBy: input.createdBy,
+    expiresAt: input.expiresAt,
+    active: true,
+  };
+  promos.set(promo.id, promo);
+  dirty.promos.add(promo.id);
+  flush();
+  return promo;
+}
+
+export function savePromo(promo: PromoCode) {
+  promos.set(promo.id, promo);
+  dirty.promos.add(promo.id);
+  flush();
+}
+
+export function saveBattle(battle: Battle) {
+  battles.set(battle.id, battle);
+  dirty.battles.add(battle.id);
+  flush();
+}
+
+/** Публичная страница дропа: ищем предмет в инвентарях по uid. */
+export function inventoryItemByUid(uid: string): { user: User; item: InventoryItem } | null {
+  for (const user of users.values()) {
+    const found = user.inventory.find((entry) => entry.uid === uid);
+    if (found) return { user, item: found };
+  }
+  return null;
+}
+
+export function sellItem(user: User, uid: string): InventoryItem | null {
+  const index = user.inventory.findIndex((i) => i.uid === uid);
+  if (index < 0) return null;
+  const [item] = user.inventory.splice(index, 1);
+  applyBalance(user, Math.round(item.item.price * 0.9), 'sale', `продажа: ${item.item.name}`);
+  updateUser(user);
+  return item;
+}
+
+/** Единая точка изменения баланса: каждая операция попадает в леджер. */
+export function applyBalance(
+  user: User,
+  delta: number,
+  kind: LedgerKind,
+  note?: string,
+  ref?: string,
+): LedgerEntry {
+  user.balance += delta;
+  const entry: LedgerEntry = {
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    kind,
+    amount: delta,
+    balanceAfter: user.balance,
+    ref,
+    note,
+  };
+  if (!user.ledger) user.ledger = [];
+  user.ledger.unshift(entry);
+  if (user.ledger.length > 200) user.ledger.length = 200;
+  dirty.users.add(user.id);
+  pendingLedger.push({
+    id: entry.id,
+    userId: user.id,
+    kind: entry.kind,
+    amount: entry.amount,
+    balanceAfter: entry.balanceAfter,
+    ref: entry.ref,
+    note: entry.note,
+    at: entry.at,
+  });
+  flush();
+  return entry;
+}
+
+export interface LedgerMismatch {
+  userId: string;
+  name: string;
+  balance: number;
+  ledger: number;
+  diff: number;
+}
+
+/**
+ * Сверка: сумма операций append-only леджера должна совпадать с балансом пользователя.
+ * Вызывать из админки; проверяет только пользователей, у которых в леджере есть строки —
+ * для старых профилей сначала нужен `backfillLedger`.
+ */
+export async function reconcileLedger(): Promise<{
+  ok: boolean;
+  checkedAt: string;
+  users: number;
+  ledgerUsers: number;
+  mismatchCount: number;
+  mismatches: LedgerMismatch[];
+}> {
+  await flushNow();
+  const totals = await backend.ledgerTotals();
+  const mismatches: LedgerMismatch[] = [];
+  let ledgerUsers = 0;
+  for (const user of users.values()) {
+    if (!(user.id in totals)) continue;
+    ledgerUsers += 1;
+    const ledger = Math.round(totals[user.id] ?? 0);
+    const balance = Math.round(user.balance);
+    if (ledger !== balance) {
+      mismatches.push({ userId: user.id, name: user.name, balance, ledger, diff: balance - ledger });
+    }
+  }
+  return {
+    ok: mismatches.length === 0,
+    checkedAt: new Date().toISOString(),
+    users: users.size,
+    ledgerUsers,
+    mismatchCount: mismatches.length,
+    mismatches: mismatches.slice(0, 50),
+  };
+}
+
+/**
+ * Вступительные остатки: у профилей, созданных до включения леджера, операций нет.
+ * Пишем одну строку на текущий баланс — идемпотентно, повторный вызов ничего не добавляет.
+ */
+export async function backfillLedger(): Promise<{ created: number; coveredUsers: number }> {
+  await flushNow();
+  const totals = await backend.ledgerTotals();
+  let created = 0;
+  for (const user of users.values()) {
+    if (user.id in totals) continue;
+    const amount = Math.round(user.balance);
+    if (amount === 0) continue;
+    const at = new Date().toISOString();
+    const entry: LedgerEntry = {
+      id: randomUUID(),
+      at,
+      kind: 'adjust',
+      amount,
+      balanceAfter: amount,
+      note: 'вступительный остаток',
+      ref: 'backfill',
+    };
+    if (!user.ledger) user.ledger = [];
+    user.ledger.unshift(entry);
+    if (user.ledger.length > 200) user.ledger.length = 200;
+    dirty.users.add(user.id);
+    pendingLedger.push({
+      id: entry.id,
+      userId: user.id,
+      kind: entry.kind,
+      amount: entry.amount,
+      balanceAfter: entry.balanceAfter,
+      ref: entry.ref,
+      note: entry.note,
+      at,
+    });
+    created += 1;
+  }
+  flush();
+  await flushNow();
+  return { created, coveredUsers: Object.keys(totals).length + created };
+}

@@ -1,0 +1,342 @@
+export {};
+
+/**
+ * Сквозная проверка API после деплоя: вход, открытие, продажа, раскладка,
+ * апгрейд, бонус, промокод, тикет, баттл и выход.
+ *
+ * Запуск (сервер уже работает, DEV_LOGIN=on):
+ *   SMOKE_URL=http://127.0.0.1:3100 SMOKE_ADMIN_TOKEN=... npm run smoke
+ *
+ * Без `SMOKE_ADMIN_TOKEN` шаги админки пропускаются. Скрипт создаёт реальные
+ * профили и крутит баланс — запускайте на staging, а не на боевой базе.
+ */
+
+const BASE = (process.env.SMOKE_URL ?? 'http://127.0.0.1:3100').replace(/\/+$/, '');
+const ADMIN_TOKEN = process.env.SMOKE_ADMIN_TOKEN ?? '';
+const BATTLE_TIMEOUT_MS = Number(process.env.SMOKE_BATTLE_TIMEOUT_MS ?? 25_000);
+
+interface Reply<T = Record<string, unknown>> {
+  status: number;
+  data: T;
+}
+
+class Client {
+  private readonly cookies = new Map<string, string>();
+
+  async request<T = Record<string, unknown>>(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<Reply<T>> {
+    const response = await fetch(`${BASE}${path}`, {
+      method,
+      headers: {
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(this.cookies.size
+          ? { cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; ') }
+          : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    for (const raw of response.headers.getSetCookie?.() ?? []) {
+      const [pair] = raw.split(';');
+      const index = pair.indexOf('=');
+      if (index > 0) this.cookies.set(pair.slice(0, index), pair.slice(index + 1));
+    }
+    const text = await response.text();
+    let data: unknown = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = { raw: text.slice(0, 200) };
+    }
+    return { status: response.status, data: data as T };
+  }
+
+  get<T = Record<string, unknown>>(path: string, headers?: Record<string, string>) {
+    return this.request<T>('GET', path, undefined, headers);
+  }
+
+  post<T = Record<string, unknown>>(path: string, body?: unknown, headers?: Record<string, string>) {
+    return this.request<T>('POST', path, body, headers);
+  }
+}
+
+interface CaseSummary {
+  id: string;
+  name: string;
+  price: number;
+}
+interface InventoryItem {
+  uid: string;
+  item: { name: string; price: number };
+}
+interface UserPayload {
+  user: {
+    id: string;
+    name: string;
+    balance: number;
+    inventory: InventoryItem[];
+    history: { kind: string; title: string }[];
+  };
+}
+interface BattleView {
+  id: string;
+  caseName?: string;
+  status: 'waiting' | 'finished' | 'cancelled';
+  winnerId: string | null;
+  winnerName: string | null;
+  seed: string | null;
+  players: { userId: string; name: string; item?: { name: string } | null }[];
+}
+
+const results: { name: string; ok: boolean; detail: string }[] = [];
+
+function check(name: string, ok: boolean, detail = '') {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`);
+}
+
+function skip(name: string, why: string) {
+  results.push({ name, ok: true, detail: `пропущено: ${why}` });
+  console.log(`• ${name} — пропущено (${why})`);
+}
+
+async function login(name: string): Promise<{ client: Client; user: UserPayload['user'] }> {
+  const client = new Client();
+  const reply = await client.post<UserPayload>('/api/auth/dev', { name });
+  if (reply.status !== 200) throw new Error(`dev-вход ${reply.status}: ${JSON.stringify(reply.data)}`);
+  const age = await client.post('/api/me/age', { adult: true });
+  if (age.status !== 200) throw new Error(`подтверждение 18+ ${age.status}`);
+  return { client, user: reply.data.user };
+}
+
+async function me(client: Client): Promise<UserPayload['user']> {
+  const reply = await client.get<UserPayload>('/api/me');
+  if (reply.status !== 200) throw new Error(`/api/me ${reply.status}`);
+  return reply.data.user;
+}
+
+async function waitBattle(client: Client, id: string): Promise<BattleView> {
+  const deadline = Date.now() + BATTLE_TIMEOUT_MS;
+  for (;;) {
+    const reply = await client.get<{ battle: BattleView }>(`/api/battles/${id}`);
+    if (reply.status !== 200) throw new Error(`баттл ${reply.status}`);
+    if (reply.data.battle.status !== 'waiting') return reply.data.battle;
+    if (Date.now() > deadline) throw new Error('баттл не завершился за отведённое время');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+}
+
+async function main() {
+  console.log(`Смоук ${BASE}\n`);
+
+  const health = await new Client().get<{ ok: boolean; pubsub: string; store: string }>('/api/health');
+  check('health', health.status === 200 && health.data.ok === true, `store=${health.data.store} sse=${health.data.pubsub}`);
+
+  const catalog = await new Client().get<{ cases: CaseSummary[] }>('/api/cases');
+  const cases = catalog.data.cases ?? [];
+  check('каталог', catalog.status === 200 && cases.length >= 40, `${cases.length} кейсов`);
+  const cheapest = [...cases].sort((a, b) => a.price - b.price)[0];
+  if (!cheapest) throw new Error('каталог пуст');
+
+  const { client: alice, user: aliceStart } = await login('Смоук Алиса');
+  check('вход и 18+', aliceStart.balance === 5000, `баланс ${aliceStart.balance}`);
+
+  // Открытие и продажа
+  const open = await alice.post<{ item: InventoryItem; balance: number }>(`/api/cases/${cheapest.id}/open`, {});
+  const afterOpen = await me(alice);
+  check(
+    'открытие кейса',
+    open.status === 200 &&
+      Boolean(open.data.item?.item?.name) &&
+      afterOpen.balance === 5000 - cheapest.price &&
+      afterOpen.inventory.length === 1,
+    `${open.data.item?.item?.name ?? '—'} · баланс ${afterOpen.balance}`,
+  );
+  const drop = open.data.item;
+  const sell = await alice.post<{ balance: number }>(`/api/inventory/${drop.uid}/sell`);
+  const afterSell = await me(alice);
+  check(
+    'продажа предмета',
+    sell.status === 200 && afterSell.inventory.length === 0 && afterSell.balance > afterOpen.balance,
+    `+${afterSell.balance - afterOpen.balance} капель`,
+  );
+
+  // Три открытия → раскладка
+  const uids: string[] = [];
+  for (let index = 0; index < 3; index += 1) {
+    const opened = await alice.post<{ item: InventoryItem }>(`/api/cases/${cheapest.id}/open`, {});
+    if (opened.status !== 200) throw new Error(`открытие для раскладки ${opened.status}`);
+    uids.push(opened.data.item.uid);
+  }
+  const contract = await alice.post<{ item: InventoryItem; stakeValue: number }>('/api/contract', { stakeUids: uids });
+  const afterContract = await me(alice);
+  check(
+    'раскладка 3 → 1',
+    contract.status === 200 && afterContract.inventory.length === 1 && afterContract.inventory[0].uid === contract.data.item.uid,
+    `${contract.data.item?.item?.name ?? '—'}`,
+  );
+
+  // Апгрейд: ставим предмет раскладки на цель дороже
+  const stake = afterContract.inventory[0];
+  const targetReply = await alice.get<{ item: { id: string; name: string; price: number } }>(
+    `/api/items/nearest?price=${Math.round(stake.item.price * 1.4)}`,
+  );
+  if (targetReply.status === 200) {
+    const upgrade = await alice.post<{ won: boolean; item?: InventoryItem }>('/api/upgrade', {
+      stakeUids: [stake.uid],
+      targetId: targetReply.data.item.id,
+    });
+    check(
+      'апгрейд',
+      upgrade.status === 200 && typeof upgrade.data.won === 'boolean',
+      upgrade.data.won ? `выигрыш ${upgrade.data.item?.item?.name}` : 'не прошёл (ожидаемо)',
+    );
+  } else {
+    skip('апгрейд', 'нет цели дороже');
+  }
+
+  // Бонус дня
+  const bonus = await alice.post<{ amount: number }>('/api/bonus/daily');
+  const afterBonus = await me(alice);
+  check('капля дня', bonus.status === 200 && afterBonus.balance > 0, `+${bonus.data.amount ?? '?'}`);
+
+  // Промокод через админку
+  if (ADMIN_TOKEN) {
+    const code = `SMOKE${Date.now().toString(36).toUpperCase().slice(-6)}`;
+    const created = await new Client().post(
+      '/api/admin/promos',
+      { code, amount: 300, maxUses: 2 },
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    const redeemed = await alice.post<{ amount: number; balance: number }>('/api/bonus/promo', { code });
+    const again = await alice.post<{ code?: string }>('/api/bonus/promo', { code });
+    check(
+      'промокод',
+      created.status === 200 && redeemed.status === 200 && redeemed.data.amount === 300 && again.status === 409,
+      `${code} · +${redeemed.data.amount ?? '?'} · повтор ${again.status}`,
+    );
+  } else {
+    skip('промокод', 'нет SMOKE_ADMIN_TOKEN');
+  }
+
+  // Тикет поддержки
+  const ticket = await alice.post<{ ticket: { id: string; status: string } }>('/api/support/tickets', {
+    subject: 'Смоук-обращение',
+    text: 'Проверка поддержки после деплоя, ответьте пожалуйста.',
+  });
+  const reply = ticket.data.ticket
+    ? await alice.post(`/api/support/tickets/${ticket.data.ticket.id}/reply`, { text: 'Дополняю обращение.' })
+    : { status: 0 };
+  const tickets = await alice.get<{ tickets: unknown[] }>('/api/support/tickets');
+  check(
+    'тикет',
+    ticket.status === 200 && reply.status === 200 && (tickets.data.tickets?.length ?? 0) >= 1,
+    `id ${ticket.data.ticket?.id?.slice(0, 8) ?? '—'}`,
+  );
+
+  // Баттл на двоих
+  const battleCreated = await alice.post<{ battle: BattleView }>('/api/battles', { caseId: cheapest.id, seats: 2 });
+  if (battleCreated.status !== 200) throw new Error(`создание баттла ${battleCreated.status}`);
+  const battleId = battleCreated.data.battle.id;
+  const { client: bob } = await login('Смоук Боря');
+  const joined = await bob.post<{ battle: BattleView }>(`/api/battles/${battleId}/join`);
+  const bobAfterJoin = await me(bob);
+  const finished = await waitBattle(alice, battleId);
+  const aliceEnd = await me(alice);
+  const bobEnd = await me(bob);
+  const totalItems = aliceEnd.inventory.length + bobEnd.inventory.length;
+  check(
+    'баттл 2 игрока',
+    joined.status === 200 &&
+      finished.status === 'finished' &&
+      Boolean(finished.winnerName) &&
+      Boolean(finished.seed) &&
+      totalItems >= 2 &&
+      bobAfterJoin.balance < 5000,
+    `${finished.winnerName} · банк ${totalItems} скина`,
+  );
+
+  // Страницы сайта: SSR-шелл, заголовок и отсутствие «сборка не найдена»
+  const pages = [
+    '/',
+    `/case/${cheapest.id}`,
+    '/upgrade',
+    '/contract',
+    '/bonus',
+    '/inventory',
+    '/deposit',
+    '/fair',
+    '/how',
+    '/legal',
+    '/terms',
+    '/privacy',
+    '/refunds',
+    '/top',
+    '/battles',
+    '/admin',
+  ];
+  const brokenPages: string[] = [];
+  for (const path of pages) {
+    const page = await fetch(`${BASE}${path}`);
+    const html = await page.text();
+    const ok = page.status === 200 && /<title>[^<]+<\/title>/.test(html) && !html.includes('Сборка не найдена');
+    if (!ok) brokenPages.push(`${path} (${page.status})`);
+  }
+  check('страницы сайта', brokenPages.length === 0, brokenPages.length ? brokenPages.join(', ') : `${pages.length} страниц`);
+
+  const homeHtml = await (await fetch(`${BASE}/`)).text();
+  const mainAsset = homeHtml.match(/\/assets\/index-[A-Za-z0-9_-]+\.js/)?.[0];
+  const assetReply = mainAsset
+    ? await fetch(`${BASE}${mainAsset}`, { headers: { 'accept-encoding': 'gzip' } })
+    : null;
+  check(
+    'бандл отдаётся',
+    Boolean(mainAsset) && assetReply?.status === 200 && (assetReply?.headers.get('content-encoding') ?? '') === 'gzip',
+    mainAsset ?? 'нет ссылки на JS',
+  );
+
+  // Публичная страница баттла с OG-мета
+  const battlePage = await fetch(`${BASE}/battle/${battleId}`);
+  const battleHtml = await battlePage.text();
+  check(
+    'страница баттла',
+    battlePage.status === 200 &&
+      battleHtml.includes('og:title') &&
+      battleHtml.includes(finished.winnerName ?? '—') &&
+      battleHtml.includes('og:image'),
+    `HTTP ${battlePage.status}`,
+  );
+
+  // Выход на всех устройствах
+  const logout = await alice.post('/api/me/logout-all');
+  const afterLogout = await alice.get('/api/me');
+  check('выход везде', logout.status === 200 && afterLogout.status === 401, `код ${afterLogout.status}`);
+
+  // Админка
+  if (ADMIN_TOKEN) {
+    const overview = await new Client().get<{ totals?: { users?: number } }>('/api/admin/overview', {
+      'x-admin-token': ADMIN_TOKEN,
+    });
+    check('админка: сводка', overview.status === 200, `пользователей ${overview.data.totals?.users ?? '?'}`);
+    const audit = await new Client().get<{ audit: unknown[] }>('/api/admin/audit', { 'x-admin-token': ADMIN_TOKEN });
+    check('админка: аудит', audit.status === 200 && (audit.data.audit?.length ?? 0) > 0, `${audit.data.audit?.length ?? 0} записей`);
+  } else {
+    skip('админка', 'нет SMOKE_ADMIN_TOKEN');
+  }
+
+  const failed = results.filter((entry) => !entry.ok);
+  console.log(`\nИтого: ${results.length - failed.length}/${results.length} проверок пройдено`);
+  if (failed.length > 0) {
+    console.error(`Провалено: ${failed.map((entry) => entry.name).join(', ')}`);
+    process.exit(1);
+  }
+}
+
+await main().catch((error) => {
+  console.error(`\nСмоук упал: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+});

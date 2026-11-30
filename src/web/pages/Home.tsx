@@ -1,0 +1,335 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Search, X } from 'lucide-react';
+import type { CaseSummary } from '../../shared/types.ts';
+import { api } from '../lib/api.ts';
+import { money } from '../lib/format.ts';
+import { Link } from '../lib/router.tsx';
+import { DropGlyph } from '../components/Coins.tsx';
+
+type Sort = 'popular' | 'cheap' | 'rich' | 'new';
+
+const SORTS: { key: Sort; label: string }[] = [
+  { key: 'popular', label: 'Все' },
+  { key: 'cheap', label: 'Дешевле' },
+  { key: 'rich', label: 'Дороже' },
+  { key: 'new', label: 'Новые' },
+];
+
+function CaseCard({ item, wide }: { item: CaseSummary; wide: boolean }) {
+  return (
+    <Link
+      to={`/case/${item.id}`}
+      className={`caseCard${wide ? ' caseCardWide' : ''}`}
+      style={{ ['--accent' as string]: item.accent }}
+      aria-label={`${item.name}: открыть за ${money(item.price)} капель`}
+    >
+      <span className="caseArt">
+        <img src={item.image} alt={item.name} loading={wide ? 'eager' : 'lazy'} referrerPolicy="no-referrer" />
+      </span>
+      <span className="caseName">{item.name}</span>
+      <span className="casePricePill">
+        <DropGlyph size={11} />
+        {money(item.price)}
+      </span>
+    </Link>
+  );
+}
+
+function stateFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const sort = params.get('sort');
+  return {
+    query: params.get('q') ?? '',
+    sort: (SORTS.some((item) => item.key === sort) ? sort : 'popular') as Sort,
+    minPrice: params.get('min') ?? '',
+    maxPrice: params.get('max') ?? '',
+  };
+}
+
+export function Home() {
+  const [cases, setCases] = useState<CaseSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filters, setFilters] = useState(stateFromUrl);
+  const { query, sort, minPrice, maxPrice } = filters;
+  const setQuery = (value: string) => setFilters((prev) => ({ ...prev, query: value }));
+  const setSort = (value: Sort) => setFilters((prev) => ({ ...prev, sort: value }));
+  const setMinPrice = (value: string) => setFilters((prev) => ({ ...prev, minPrice: value }));
+  const setMaxPrice = (value: string) => setFilters((prev) => ({ ...prev, maxPrice: value }));
+
+  // Фильтры живут в адресе: ссылку на подборку можно отправить другу, назад/вперёд работают.
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set('q', query.trim());
+    if (sort !== 'popular') params.set('sort', sort);
+    if (minPrice) params.set('min', minPrice);
+    if (maxPrice) params.set('max', maxPrice);
+    const search = params.toString();
+    if (window.location.pathname !== '/') return;
+    if (window.location.search !== (search ? `?${search}` : '')) {
+      window.history.replaceState({}, '', `/${search ? `?${search}` : ''}`);
+    }
+  }, [query, sort, minPrice, maxPrice]);
+
+  useEffect(() => {
+    const onPop = () => setFilters(stateFromUrl());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void api
+      .get<{ cases: CaseSummary[] }>('/api/cases')
+      .then((data) => {
+        if (alive) setCases(data.cases);
+      })
+      .catch(() => undefined)
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const ceiling = useMemo(() => Math.max(500, ...cases.map((item) => item.price)), [cases]);
+
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const from = Number(minPrice) || 0;
+    const to = Number(maxPrice) || Number.POSITIVE_INFINITY;
+    let list = cases.filter((item) => item.price >= from && item.price <= to);
+    if (needle) list = list.filter((item) => item.name.toLowerCase().includes(needle));
+    if (sort === 'cheap') list = [...list].sort((a, b) => a.price - b.price);
+    if (sort === 'rich') list = [...list].sort((a, b) => b.topItem.price - a.topItem.price);
+    if (sort === 'new') list = [...list].sort((a, b) => b.released.localeCompare(a.released));
+    return list;
+  }, [cases, query, sort, minPrice, maxPrice]);
+
+  const totalItems = cases.reduce((sum, item) => sum + item.items, 0);
+  const reset = () => setFilters({ query: '', sort: 'popular', minPrice: '', maxPrice: '' });
+
+  return (
+    <div className="container page home">
+      <section className="banner" aria-labelledby="catalog-title">
+        <div className="bannerCopy">
+          <span className="bannerTag">Counter-Strike 2</span>
+          <h1 id="catalog-title">
+            Кейсы <em>CS2</em>
+          </h1>
+          <p>
+            Официальные шансы Valve, проверяемый дроп и мгновенная продажа. Цена и содержимое видны до открытия,
+            результат считается на сервере.
+          </p>
+          <div className="bannerActions">
+            <a className="btn btnPrimary" href="#catalog">
+              Открыть кейс
+            </a>
+            <Link className="btn" to="/fair">
+              Как проверяем дроп
+            </Link>
+          </div>
+          <div className="bannerStats">
+            <span>
+              <b>{cases.length || '—'}</b> кейсов
+            </span>
+            <span>
+              <b>{totalItems ? totalItems.toLocaleString('ru-RU') : '—'}</b> предметов
+            </span>
+            <span>
+              <b>0,26%</b> на ★
+            </span>
+          </div>
+        </div>
+        <div className="bannerArt" aria-hidden="true">
+          <img src="/art/mascot.png" alt="" fetchPriority="high" />
+          <span className="bannerSticker">проверяемый дроп</span>
+        </div>
+      </section>
+
+      <section className="modeRail" aria-label="Режимы">
+        <Link className="modeCard modeCardMain" to="/upgrade">
+          <span className="modeKicker">апгрейд</span>
+          <b>Обменять несколько скинов на один дорогой</b>
+          <p>До четырёх предметов, шанс и множитель видны до запуска, ролл считает сервер.</p>
+          <span className="modeCta">Собрать набор</span>
+        </Link>
+        <Link className="modeCard" to="/bonus">
+          <span className="modeKicker">бонусы</span>
+          <b>Капля дня</b>
+          <p>Ежедневные капли и промокоды без условий по депозиту.</p>
+          <span className="modeCta">Забрать</span>
+        </Link>
+      </section>
+
+      <section id="catalog" aria-label="Каталог кейсов">
+        <div className="catalogBar">
+          <label className="searchField">
+            <Search size={16} aria-hidden="true" />
+            <span className="visually-hidden">Поиск кейса по названию</span>
+            <input
+              type="search"
+              placeholder="Поиск по названию"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {query && (
+              <button className="searchClear" onClick={() => setQuery('')} aria-label="Очистить поиск">
+                <X size={14} />
+              </button>
+            )}
+          </label>
+
+          <div className="priceInputs">
+            <label>
+              <span className="visually-hidden">Цена от</span>
+              <input
+                type="number"
+                min={0}
+                placeholder="от"
+                value={minPrice}
+                onChange={(event) => setMinPrice(event.target.value)}
+              />
+            </label>
+            <span aria-hidden="true">—</span>
+            <label>
+              <span className="visually-hidden">Цена до</span>
+              <input
+                type="number"
+                min={0}
+                placeholder="до"
+                value={maxPrice}
+                onChange={(event) => setMaxPrice(event.target.value)}
+              />
+            </label>
+          </div>
+
+          <label className="rangeField">
+            <span className="visually-hidden">Максимальная цена</span>
+            <input
+              type="range"
+              min={0}
+              max={Math.ceil(ceiling / 100) * 100}
+              step={100}
+              value={Number(maxPrice) || Math.ceil(ceiling / 100) * 100}
+              onChange={(event) => setMaxPrice(event.target.value)}
+            />
+            <small>до {money(Number(maxPrice) || Math.ceil(ceiling / 100) * 100)}</small>
+          </label>
+
+          <div className="segmented" role="group" aria-label="Сортировка кейсов">
+            {SORTS.map((item) => (
+              <button key={item.key} aria-pressed={sort === item.key} onClick={() => setSort(item.key)}>
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <button className="btn btnSm catalogReset" onClick={reset}>
+            Сбросить
+          </button>
+        </div>
+
+        <div className="catalogMeta">
+          <span>
+            {loading ? 'Загружаем каталог…' : `${visible.length} ${visible.length === 1 ? 'кейс' : 'кейсов'}`}
+          </span>
+          <span className="catalogHint">цена фиксированная · шансы внутри кейса</span>
+        </div>
+
+        <div className="caseGrid">
+          {loading
+            ? Array.from({ length: 10 }).map((_, index) => <div className="skeletonRow" key={index} />)
+            : visible.map((item, index) => <CaseCard key={item.id} item={item} wide={index === 2 && !query} />)}
+        </div>
+
+        {!loading && visible.length === 0 && (
+          <div className="empty">
+            <h2>Ничего не нашлось</h2>
+            <p>Попробуйте другое название или расширьте диапазон цены.</p>
+            <button className="btn btnSm" onClick={reset}>
+              Сбросить фильтры
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className="section" aria-labelledby="how-title">
+        <div className="sectionHead">
+          <div>
+            <span className="eyebrow">Механика</span>
+            <h2 className="sectionTitle" id="how-title">
+              От кейса до инвентаря
+            </h2>
+          </div>
+          <p className="sectionNote">
+            Между нажатием и дропом — шесть секунд рулетки. Результат известен серверу до начала анимации.
+          </p>
+        </div>
+        <div className="steps">
+          <article className="step">
+            <span className="stepNum">01</span>
+            <h3>Смотрите содержимое</h3>
+            <p>
+              В кейсе — реальные предметы с шансами по редкости и ценой Steam. Ожидаемая стоимость и маржа открыты.
+            </p>
+          </article>
+          <article className="step">
+            <span className="stepNum">02</span>
+            <h3>Открываете кейс</h3>
+            <p>
+              Сервер бросает кубик по вашему клиентскому сиду и хешу серверного. Рулетка показывает уже посчитанный
+              результат.
+            </p>
+          </article>
+          <article className="step">
+            <span className="stepNum">03</span>
+            <h3>Забираете или продаёте</h3>
+            <p>
+              Скин остаётся в инвентаре или уходит на баланс за 90% цены. Вывод в Steam подключим вместе с
+              трейд-ботом.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section className="section" aria-labelledby="fair-title">
+        <div className="honesty">
+          <div>
+            <span className="eyebrow">Честность</span>
+            <h2 className="sectionTitle" id="fair-title">
+              Дроп можно проверить
+            </h2>
+            <p>
+              До открытия вы видите хеш серверного сида. После ротации сервер раскрывает его целиком — и любой может
+              пересчитать HMAC-SHA256 и убедиться, что предмет выпал именно из этого ролла.
+            </p>
+            <Link className="btn btnSm" to="/fair">
+              Открыть проверку сидов
+            </Link>
+          </div>
+          <dl className="oddsTable">
+            <div>
+              <dt>Армейское</dt>
+              <dd>79,92%</dd>
+            </div>
+            <div>
+              <dt>Запрещённое</dt>
+              <dd>15,98%</dd>
+            </div>
+            <div>
+              <dt>Засекреченное</dt>
+              <dd>3,20%</dd>
+            </div>
+            <div>
+              <dt>Тайное</dt>
+              <dd>0,64%</dd>
+            </div>
+            <div>
+              <dt>★ редкое</dt>
+              <dd>0,26%</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+    </div>
+  );
+}

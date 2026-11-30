@@ -1,0 +1,30 @@
+# Вариант «Caddy на хосте» — проксирует на локальный Node.
+(common) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+}
+
+{$SITE_DOMAIN} {
+	import common
+	reverse_proxy 127.0.0.1:3000 {
+		header_up X-Forwarded-Proto {scheme}
+		flush_interval -1
+	}
+	log {
+		output file /var/log/caddy/bubs-drop.log {
+			roll_size 20mb
+			roll_keep 5
+		}
+	}
+}
+
+www.{$SITE_DOMAIN} {
+	import common
+	redir https://{$SITE_DOMAIN}{uri} permanent
+}

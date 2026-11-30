@@ -1,0 +1,30 @@
+# systemd-юнит для варианта «без Docker» (см. docs/DEPLOY.md).
+[Unit]
+Description=BUBS DROP — CS2 case site
+Documentation=https://github.com/ttklon/Bukashka
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bubs
+Group=bubs
+WorkingDirectory=/opt/bubs-drop
+EnvironmentFile=/opt/bubs-drop/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node --experimental-strip-types src/server/index.ts
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+# базовая изоляция
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/bubs-drop/var
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

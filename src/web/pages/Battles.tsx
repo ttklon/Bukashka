@@ -1,0 +1,607 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Crown, LogIn, Swords, Users, X } from 'lucide-react';
+import type { CaseSummary, Item } from '../../shared/types.ts';
+import { api, ApiError } from '../lib/api.ts';
+import { money, RARITY_TINT, shortName } from '../lib/format.ts';
+import { Link } from '../lib/router.tsx';
+import { useApp } from '../state.tsx';
+import { DropGlyph } from '../components/Coins.tsx';
+import { battleReveal } from '../../shared/battle.ts';
+
+interface BattlePlayerView {
+  userId: string;
+  name: string;
+  avatar: string;
+  item: Item | null;
+  value: number;
+  roll: string | null;
+}
+
+export interface BattleView {
+  id: string;
+  caseId: string;
+  caseName: string;
+  caseImage: string;
+  price: number;
+  seats: number;
+  status: 'waiting' | 'finished' | 'cancelled';
+  createdAt: string;
+  finishedAt: string | null;
+  winnerId: string | null;
+  winnerName: string | null;
+  totalValue: number;
+  seedHash: string;
+  seed: string | null;
+  startsAt: string | null;
+  stepMs?: number;
+  visibility: 'public' | 'private';
+  code: string | null;
+  mine: boolean;
+  players: BattlePlayerView[];
+}
+
+interface BattlesPayload {
+  open: BattleView[];
+  recent: BattleView[];
+  mine: BattleView[];
+  seats: number[];
+}
+
+function initial(name: string) {
+  return (name.trim()[0] ?? 'B').toUpperCase();
+}
+
+function Avatar({ player, size = 34 }: { player: { name: string; avatar: string }; size?: number }) {
+  return (
+    <span className={`battleAvatar${player.avatar ? ' battleAvatarImage' : ''}`} style={{ width: size, height: size }}>
+      {player.avatar ? <img src={player.avatar} alt="" referrerPolicy="no-referrer" /> : initial(player.name)}
+    </span>
+  );
+}
+
+function seatsWord(count: number) {
+  if (count === 2) return 'дуэль';
+  if (count === 3) return 'тройка';
+  return 'четвёрка';
+}
+
+function BattleResult({ battle, onClose }: { battle: BattleView; onClose: () => void }) {
+  const stepMs = battle.stepMs ?? 1600;
+  const [now, setNow] = useState(() => Date.now());
+  const state = battleReveal(battle.finishedAt, battle.players.length, stepMs, now);
+
+  // Пока идёт вскрытие — тикаем; после финала таймер не нужен.
+  useEffect(() => {
+    if (state.done) return;
+    const timer = setInterval(() => setNow(Date.now()), 160);
+    return () => clearInterval(timer);
+  }, [state.done]);
+
+  const revealedPlayers = battle.players.filter((_, index) => index < state.revealed);
+  const shownValue = revealedPlayers.reduce((sum, player) => sum + (player.value ?? 0), 0);
+  const rows = state.done
+    ? [...battle.players].sort((a, b) => b.value - a.value)
+    : battle.players;
+
+  return (
+    <div className="overlay" onClick={(event) => event.target === event.currentTarget && onClose()}>
+      <div className="modalCard modalWide battleModal" role="dialog" aria-modal="true" aria-label="Результат баттла">
+        <div className="modalHead">
+          <div>
+            <h2>
+              {battle.status === 'cancelled'
+                ? 'Баттл отменён'
+                : state.done
+                  ? `Победитель: ${battle.winnerName}`
+                  : 'Вскрываем кейсы…'}
+            </h2>
+            <p className="modalSub">
+              {battle.caseName} · {battle.players.length} участника · банк {money(battle.totalValue)} ₽
+              {!state.done && ` · на столе ${money(shownValue)} ₽`}
+            </p>
+          </div>
+          <button className="iconBtn" onClick={onClose} aria-label="Закрыть">
+            <X size={18} />
+          </button>
+        </div>
+
+        {!state.done && (
+          <div className="battleRevealProgress">
+            <div
+              className="battleRevealTrack"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={state.total}
+              aria-valuenow={state.revealed}
+              aria-label="Скины вскрыты"
+            >
+              <span style={{ width: `${state.total ? (state.revealed / state.total) * 100 : 0}%` }} />
+            </div>
+            <span className="battleRevealStep" aria-live="polite">
+              {state.revealed} из {state.total} · шаг {(stepMs / 1000).toFixed(1)} с
+            </span>
+          </div>
+        )}
+
+        <div className="battleReveal">
+          {rows.map((player, index) => {
+            const seat = battle.players.indexOf(player);
+            const shown = state.done || seat < state.revealed;
+            const active = !state.done && seat === state.current;
+            return (
+              <div
+                key={player.userId}
+                className={`battleRevealRow${shown && player.userId === battle.winnerId ? ' battleRevealWin' : ''}${
+                  shown ? ' battleRevealShown' : ''
+                }${active ? ' battleRevealActive' : ''}`}
+                style={{ animationDelay: `${Math.min(index, 4) * 90}ms` }}
+              >
+                <span className="battleRevealPlace">{shown ? index + 1 : seat + 1}</span>
+                <Avatar player={player} size={30} />
+                <span className="battleRevealName">
+                  {player.name}
+                  {shown && player.userId === battle.winnerId && <Crown size={14} className="battleCrown" />}
+                </span>
+                {shown ? (
+                  player.item ? (
+                    <span className="battleRevealItem">
+                      <img
+                        src={player.item.image}
+                        alt={player.item.name}
+                        style={{ boxShadow: `inset 0 -2px 0 ${RARITY_TINT[player.item.rarity]}` }}
+                      />
+                      <span>
+                        <b>{shortName(player.item.name)}</b>
+                        <em>{money(player.item.price)} ₽</em>
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="battleRevealItem">—</span>
+                  )
+                ) : (
+                  <span className="battleRevealItem battleRevealPendingItem">
+                    <span className="battleRevealSkeleton" aria-hidden="true" />
+                    <span>
+                      <b>{active ? 'вскрывает…' : 'ждёт очереди'}</b>
+                      <em>скин скрыт</em>
+                    </span>
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {state.done && battle.winnerId !== null && (
+          <p className="modalNote">
+            Все {battle.players.length} скина уже в инвентаре победителя. Проверка честности: seed{' '}
+            <code>{battle.seed ?? 'скрыт'}</code>, хеш <code>{battle.seedHash.slice(0, 16)}…</code> —{' '}
+            <Link to="/fair">как пересчитать</Link>.
+          </p>
+        )}
+
+        <div className="modalActions">
+          {battle.mine && <Link className="btn btnSm" to="/inventory">В инвентарь</Link>}
+          <Link className="btn btnSm" to={`/battle/${battle.id}`}>
+            Страница баттла
+          </Link>
+          <button className="btn btnGreen btnSm" onClick={onClose}>
+            {state.done ? 'Понятно' : 'Смотреть вскрытие'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function Battles() {
+  const { user, toast, setAuthOpen, refresh } = useApp();
+  const [payload, setPayload] = useState<BattlesPayload | null>(null);
+  const [cases, setCases] = useState<CaseSummary[]>([]);
+  const [caseId, setCaseId] = useState('');
+  const [seats, setSeats] = useState(2);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<BattleView | null>(null);
+  const [mode, setMode] = useState<'public' | 'private'>('public');
+  const [lobbyPassword, setLobbyPassword] = useState('');
+  const [joinCode, setJoinCode] = useState(() => new URLSearchParams(window.location.search).get('code')?.toUpperCase() ?? '');
+  const [joinPassword, setJoinPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [tick, setTick] = useState(() => Date.now());
+
+  const load = useCallback(async () => {
+    try {
+      setPayload(await api.get<BattlesPayload>('/api/battles'));
+    } catch {
+      setPayload({ open: [], recent: [], mine: [], seats: [2, 3, 4] });
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    void api
+      .get<{ cases: CaseSummary[] }>('/api/cases')
+      .then((data) => {
+        setCases(data.cases);
+        setCaseId((current) => current || data.cases[0]?.id || '');
+      })
+      .catch(() => undefined);
+  }, [load]);
+
+  useEffect(() => {
+    const source = new EventSource('/api/feed/stream');
+    source.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data) as { type?: string; battle?: BattleView };
+        if (data.type !== 'battle' || !data.battle) return;
+        void load();
+        if (data.battle.mine && data.battle.status !== 'waiting') setResult(data.battle);
+      } catch {
+        // поток может прислать ping или дроп — не наша забота
+      }
+    };
+    return () => source.close();
+  }, [load]);
+
+  const countdownActive = Boolean(payload?.open.some((battle) => battle.startsAt));
+  useEffect(() => {
+    if (!countdownActive) return;
+    const timer = setInterval(() => setTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [countdownActive]);
+
+  const secondsLeft = (battle: BattleView) =>
+    battle.startsAt ? Math.max(0, Math.ceil((new Date(battle.startsAt).getTime() - tick) / 1000)) : 0;
+
+  const chosen = useMemo(() => cases.find((entry) => entry.id === caseId) ?? null, [cases, caseId]);
+
+  const act = async (key: string, path: string, body?: unknown) => {
+    setBusy(key);
+    try {
+      const response = await api.post<{ battle: BattleView }>(path, body);
+      await Promise.all([load(), refresh()]);
+      if (response.battle.status === 'finished') setResult(response.battle);
+      return response.battle;
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не получилось', 'error');
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const create = async () => {
+    if (!user) return setAuthOpen(true);
+    if (!chosen) return;
+    const created = await act('create', '/api/battles', {
+      caseId: chosen.id,
+      seats,
+      visibility: mode,
+      password: mode === 'private' ? lobbyPassword : '',
+    });
+    if (!created) return;
+    if (created.visibility === 'private') {
+      setInviteCode(created.code);
+      setJoinCode(created.code ?? '');
+      setLobbyPassword('');
+      toast('Приватное лобби создано — отправьте другу код', 'ok');
+    } else {
+      toast(`Лобби на ${seats} создано — зовите соперников`, 'ok');
+    }
+  };
+
+  const join = async (battle: BattleView) => {
+    if (!user) return setAuthOpen(true);
+    const joined = await act(battle.id, `/api/battles/${battle.id}/join`, battle.visibility === 'private' ? { password: joinPassword } : undefined);
+    if (joined) toast('Ставка принята', 'ok');
+  };
+
+  const leave = async (battle: BattleView) => {
+    const left = await act(battle.id, `/api/battles/${battle.id}/leave`);
+    if (left) toast('Ставка возвращена на баланс', 'ok');
+  };
+
+  const joinByCode = async () => {
+    if (!user) return setAuthOpen(true);
+    if (!joinCode.trim()) return toast('Введите код лобби', 'error');
+    const joined = await act('joinCode', '/api/battles/join', { code: joinCode.trim().toUpperCase(), password: joinPassword });
+    if (joined) {
+      setJoinCode('');
+      setJoinPassword('');
+      setInviteCode(null);
+      toast('Вы в лобби — ждём остальных', 'ok');
+    }
+  };
+
+  const copyInvite = async () => {
+    if (!inviteCode) return;
+    const link = `${window.location.origin}/battles?code=${inviteCode}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast(`Код лобби: ${inviteCode}`, 'ok');
+    }
+  };
+
+  const openBattles = payload?.open ?? [];
+  const recent = payload?.recent ?? [];
+  const mine = (payload?.mine ?? []).filter((battle) => battle.status === 'waiting');
+
+  return (
+    <div className="container page battlesPage">
+      <section className="battleHero">
+        <div>
+          <span className="eyebrow">
+            <Swords size={14} /> Баттлы
+          </span>
+          <h1>Стенка на стенку</h1>
+          <p>
+            Два, три или четыре игрока открывают один и тот же кейс. Победитель — тот, чей скин дороже, — забирает
+            <b> все </b>
+            скины баттла в инвентарь. Ставка равна цене кейса, комиссии нет.
+          </p>
+        </div>
+        <div className="battleHeroStats">
+          <div>
+            <span>Открытых лобби</span>
+            <b>{openBattles.length}</b>
+          </div>
+          <div>
+            <span>Сыграно</span>
+            <b>{recent.length}</b>
+          </div>
+          <div>
+            <span>Максимум игроков</span>
+            <b>4</b>
+          </div>
+        </div>
+      </section>
+
+      <section className="battleCreate" aria-label="Создать баттл">
+        <label className="battleField">
+          <span>Кейс</span>
+          <select value={caseId} onChange={(event) => setCaseId(event.target.value)}>
+            {cases.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.name} · {money(entry.price)} ₽
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="battleField">
+          <span>Формат</span>
+          <div className="battleSeatsPicker" role="group" aria-label="Количество игроков">
+            {[2, 3, 4].map((count) => (
+              <button
+                key={count}
+                className={`battleSeatBtn${seats === count ? ' battleSeatBtnOn' : ''}`}
+                onClick={() => setSeats(count)}
+                aria-pressed={seats === count}
+              >
+                <Users size={13} /> {count}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="battleField">
+          <span>Доступ</span>
+          <div className="battleSeatsPicker" role="group" aria-label="Кто может войти">
+            <button
+              className={`battleSeatBtn${mode === 'public' ? ' battleSeatBtnOn' : ''}`}
+              onClick={() => setMode('public')}
+              aria-pressed={mode === 'public'}
+            >
+              Все
+            </button>
+            <button
+              className={`battleSeatBtn${mode === 'private' ? ' battleSeatBtnOn' : ''}`}
+              onClick={() => setMode('private')}
+              aria-pressed={mode === 'private'}
+            >
+              По коду
+            </button>
+          </div>
+          {mode === 'private' && (
+            <input
+              className="battlePasswordInput"
+              type="password"
+              autoComplete="off"
+              maxLength={32}
+              placeholder="пароль, необязательно"
+              value={lobbyPassword}
+              onChange={(event) => setLobbyPassword(event.target.value)}
+            />
+          )}
+        </div>
+
+        <div className="battleField battleCostField">
+          <span>Ставка</span>
+          <b className="battleCost">
+            <DropGlyph size={14} /> {chosen ? money(chosen.price) : '—'}
+          </b>
+          <em>{seatsWord(seats)}</em>
+        </div>
+
+        <button className="btn btnGreen battleCreateBtn" onClick={create} disabled={!chosen || busy !== null}>
+          {user ? (busy === 'create' ? 'Создаём…' : 'Создать лобби') : (<><LogIn size={15} /> Войти</>)}
+        </button>
+      </section>
+
+      {inviteCode && (
+        <section className="battleInvite" aria-label="Код приватного лобби">
+          <div>
+            <span>Код вашего лобби</span>
+            <b>{inviteCode}</b>
+          </div>
+          <button className="btn btnSm" onClick={copyInvite}>
+            {copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}
+          </button>
+          <button className="iconBtn" onClick={() => setInviteCode(null)} aria-label="Скрыть код">
+            <X size={16} />
+          </button>
+        </section>
+      )}
+
+      <section className="battleJoinCode" aria-label="Войти по коду">
+        <label className="battleField">
+          <span>Код лобби</span>
+          <input
+            value={joinCode}
+            onChange={(event) => setJoinCode(event.target.value.toUpperCase())}
+            placeholder="ABC123"
+            maxLength={12}
+            autoComplete="off"
+          />
+        </label>
+        <label className="battleField">
+          <span>Пароль</span>
+          <input
+            type="password"
+            value={joinPassword}
+            onChange={(event) => setJoinPassword(event.target.value)}
+            placeholder="если задан"
+            maxLength={32}
+            autoComplete="off"
+          />
+        </label>
+        <button className="btn" onClick={joinByCode} disabled={busy !== null}>
+          {busy === 'joinCode' ? 'Входим…' : 'Войти по коду'}
+        </button>
+      </section>
+
+      <section className="battleSection">
+        <div className="battleSectionHead">
+          <h2>Открытые лобби</h2>
+          <span className="battleHint">Обновляется в реальном времени</span>
+        </div>
+        {openBattles.length === 0 ? (
+          <div className="battleEmpty">
+            <Swords size={26} />
+            <p>Пока пусто. Создайте лобби — соперник подтянется, как только зайдёт.</p>
+          </div>
+        ) : (
+          <div className="battleGrid">
+            {openBattles.map((battle) => {
+              const host = battle.players[0];
+              const creator = host?.userId === user?.id;
+              const joined = battle.players.some((player) => player.userId === user?.id);
+              return (
+                <article key={battle.id} className={`battleCard${battle.mine ? ' battleCardMine' : ''}`}>
+                  <header>
+                    <img src={battle.caseImage} alt="" loading="lazy" />
+                    <div>
+                      <b>
+                        {battle.caseName}
+                        {battle.visibility === 'private' && <span className="battlePrivateChip">по коду</span>}
+                      </b>
+                      <span>
+                        {money(battle.price)} ₽ · {battle.seats} игрока
+                        {battle.code ? ` · ${battle.code}` : ''}
+                      </span>
+                    </div>
+                  </header>
+                  <div className="battleCardSeats">
+                    {Array.from({ length: battle.seats }).map((_, index) => {
+                      const player = battle.players[index];
+                      return (
+                        <div key={index} className={`battleSeat${player ? ' battleSeatFilled' : ''}`}>
+                          {player ? (
+                            <>
+                              <Avatar player={player} size={30} />
+                              <span title={player.name}>{player.name}</span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="battleSeatEmpty">?</span>
+                              <span>свободно</span>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <footer>
+                    <span className="battleCardMeta">
+                      {host ? `хост ${host.name}` : 'нет игроков'} · банк {money(battle.price * battle.players.length)} ₽
+                    </span>
+                    {battle.startsAt && battle.status === 'waiting' && (
+                      <span className="battleStartBadge">старт через {secondsLeft(battle)} с</span>
+                    )}
+                    {joined ? (
+                      <button className="btn btnSm" onClick={() => leave(battle)} disabled={busy !== null}>
+                        {creator ? 'Отменить' : 'Выйти'}
+                      </button>
+                    ) : (
+                      <button className="btn btnGreen btnSm" onClick={() => join(battle)} disabled={busy !== null}>
+                        {busy === battle.id ? 'Идёт…' : `Играть · ${money(battle.price)} ₽`}
+                      </button>
+                    )}
+                  </footer>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {mine.length > 0 && (
+        <p className="battleNote">
+          У вас {mine.length} открытых лобби. Пока соперник не зашёл, лобби висит в списке; отмена возвращает ставку
+          полностью.
+        </p>
+      )}
+
+      <section className="battleSection">
+        <div className="battleSectionHead">
+          <h2>Последние баттлы</h2>
+          <Link className="battleHint" to="/fair">
+            как проверяется честность
+          </Link>
+        </div>
+        {recent.length === 0 ? (
+          <div className="battleEmpty">
+            <p>Ещё никто не играл. Первый баттл появится здесь с сидом и результатом.</p>
+          </div>
+        ) : (
+          <div className="battleRecent">
+            {recent.map((battle) => (
+              <button
+                key={battle.id}
+                className="battleRecentRow"
+                onClick={() => setResult(battle)}
+                title="Показать скины и проверку честности"
+              >
+                <span className="battleRecentCase">
+                  <img src={battle.caseImage} alt="" loading="lazy" />
+                  {battle.caseName}
+                </span>
+                <span className="battleRecentPlayers">
+                  {battle.players.map((player) => (
+                    <Avatar key={player.userId} player={player} size={24} />
+                  ))}
+                </span>
+                <span className="battleRecentWinner">
+                  <Crown size={13} /> {battle.winnerName}
+                </span>
+                <span className="battleRecentValue">{money(battle.totalValue)} ₽</span>
+                <span className="battleRecentTime">
+                  {new Date(battle.finishedAt ?? battle.createdAt).toLocaleTimeString('ru-RU', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {result && <BattleResult battle={result} onClose={() => setResult(null)} />}
+    </div>
+  );
+}

@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Приёмка видео — BUBS DROP</title>
+<style>
+  :root{
+    color-scheme: dark;
+    --bg:#0c0711; --surface:#171020; --surface-2:#1e1429; --line:#2c203a;
+    --ink:#f7eefb; --muted:#9a86aa; --pink:#ff2e93; --mint:#5ff2e0; --gold:#ffc24b; --danger:#ff5d5d;
+    --font-display:'Unbounded',system-ui,sans-serif; --font-text:'Manrope',system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(70ch 40ch at 90% -10%,rgb(255 46 147/.12),transparent 60%),var(--bg);color:var(--ink);font:15px/1.55 var(--font-text),system-ui;min-height:100vh}
+  a{color:var(--mint)}
+  h1,h2,h3{font-family:var(--font-display);letter-spacing:-.03em;line-height:1.1;margin:0}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  .wrap{max-width:1000px;margin:0 auto;padding:28px 20px 80px}
+  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:22px}
+  .logo{display:flex;align-items:center;gap:10px;font-family:var(--font-display);font-weight:800;font-size:18px;letter-spacing:-.04em}
+  .logo .bolt{display:grid;place-items:center;width:32px;height:32px;border-radius:9px 9px 9px 3px;background:var(--pink);color:#1b0410;font-size:16px;rotate:-6deg}
+  .logo em{font-style:normal;color:var(--pink)}
+  .badge{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:3px 7px}
+  .status-line{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--mint);box-shadow:0 0 8px var(--mint)}
+  .dot.off{background:var(--danger);box-shadow:0 0 8px var(--danger)}
+  .grid{display:grid;grid-template-columns:1.15fr .85fr;gap:16px;align-items:start}
+  @media(max-width:860px){.grid{grid-template-columns:1fr}}
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px}
+  .panel h2{font-size:16px;margin-bottom:6px}
+  .panel p{color:var(--muted);font-size:13px;margin:0 0 10px}
+  .drop{border:1.5px dashed #3a2a4a;border-radius:12px;padding:26px 16px;text-align:center;transition:.2s;cursor:pointer;background:rgb(255 255 255/.015)}
+  .drop:hover,.drop.over{border-color:var(--pink);background:rgb(255 46 147/.06)}
+  .drop strong{display:block;font-size:15px;margin-bottom:4px}
+  .drop span{font-size:12.5px;color:var(--muted)}
+  .files{display:grid;gap:10px;margin-top:14px}
+  .file{border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--surface-2)}
+  .file-top{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .file-name{font-weight:700;font-size:13.5px;word-break:break-all}
+  .file-size{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .file-state{margin-left:auto;font-size:11px;color:var(--mint);font-variant-numeric:tabular-nums}
+  .file-state.err{color:var(--danger)}
+  .bar{height:6px;border-radius:4px;background:#241832;overflow:hidden;margin-top:9px}
+  .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--pink),#ff8ac2);transition:width .2s}
+  .file-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+  .btn{border:1px solid var(--line);border-radius:7px;padding:7px 11px;font-size:12.5px;font-weight:700;background:var(--surface);transition:.15s}
+  .btn:hover{border-color:#4a3558;background:rgb(255 255 255/.04)}
+  .btn.primary{background:var(--pink);color:#21020f;border-color:transparent}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  video{width:100%;border-radius:10px;border:1px solid var(--line);background:#000;display:block}
+  .frames{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:6px;margin-top:10px}
+  .frames img{width:100%;border-radius:5px;border:1px solid var(--line);display:block}
+  pre{white-space:pre-wrap;word-break:break-word;background:#0a0611;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:11.5px;line-height:1.5;max-height:280px;overflow:auto;color:#c9b8d8;margin:8px 0 0}
+  ol{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13px}
+  ol li{margin-bottom:5px}
+  ol b{color:var(--ink)}
+  .hint{font-size:12px;color:var(--muted);margin-top:10px}
+  .hint code{color:var(--mint);font-size:11.5px}
+  .session{border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:10px;background:var(--surface-2)}
+  .session h3{font-size:13px;margin-bottom:2px;word-break:break-all}
+  .session .meta{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .toast{position:fixed;right:16px;bottom:16px;display:grid;gap:8px;z-index:10}
+  .toast div{background:#1d1328;border:1px solid #3d2a4d;border-left:2px solid var(--pink);border-radius:7px;padding:9px 12px;font-size:12.5px;max-width:340px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo"><span class="bolt">⚡</span><span>BUBS<em>DROP</em></span></div>
+    <span class="badge">приёмка видео</span>
+    <div class="status-line"><span class="dot" id="health"></span><span id="healthText">проверяю сервер…</span></div>
+  </header>
+
+  <div class="grid">
+    <div>
+      <div class="panel">
+        <h2>Загрузить видео референса</h2>
+        <p>Файл уходит кусками по 4 МБ: можно закрыть вкладку и продолжить с того же места. До 2 ГБ.</p>
+        <label class="drop" id="drop">
+          <strong>Перетащите видео сюда или нажмите</strong>
+          <span>mp4, webm, mov — до 2 ГБ</span>
+          <input type="file" id="picker" accept="video/*" multiple hidden />
+        </label>
+        <div class="files" id="files"></div>
+        <p class="hint">После загрузки снимите сториборд: браузер вытащит кадры из видео и отправит их на сервер — по ним я разберу интерфейс. Расшифровка речи идёт тут же в браузере, аудио никуда не уходит.</p>
+      </div>
+
+      <div class="panel" style="margin-top:16px">
+        <h2>Уже загружено</h2>
+        <div id="sessions"><p>Загружаю список…</p></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Как это работает</h2>
+      <ol>
+        <li><b>Загрузка чанками.</b> Сервер собирает файл и считает SHA-256 — видно, что дошло без искажений.</li>
+        <li><b>Сториборд.</b> 24 кадра по всей длине, 900 px: экраны, меню, анимации.</li>
+        <li><b>Расшифровка.</b> Whisper в браузере: речь превращается в текст с таймкодами, файл остаётся у вас.</li>
+        <li><b>Разбор.</b> В следующем сообщении я читаю кадры и текст, сопоставляю и собираю требования.</li>
+      </ol>
+      <p class="hint">Файлы лежат в <code>.ingest/&lt;id&gt;/</code> внутри репозитория: видео, кадры, meta.json и transcript.md.</p>
+      <p class="hint">Если браузер не тянет Whisper — можно загрузить видео и просто написать главное текстом, разбор от этого не развалится.</p>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script type="module">
+const CHUNK = 4 * 1024 * 1024;
+const $ = (sel) => document.querySelector(sel);
+const toast = (text) => {
+  const node = document.createElement('div');
+  node.textContent = text;
+  $('#toast').append(node);
+  setTimeout(() => node.remove(), 5200);
+};
+const human = (bytes) => {
+  if (bytes < 1024) return bytes + ' Б';
+  if (bytes < 1024 ** 2) return (bytes / 1024).toFixed(0) + ' КБ';
+  if (bytes < 1024 ** 3) return (bytes / 1024 ** 2).toFixed(1) + ' МБ';
+  return (bytes / 1024 ** 3).toFixed(2) + ' ГБ';
+};
+const state = new Map();
+
+async function health() {
+  try {
+    const res = await fetch('/api/sessions');
+    const ok = res.ok;
+    $('#health').classList.toggle('off', !ok);
+    $('#healthText').textContent = ok ? 'сервер принимает видео' : 'сервер не отвечает';
+  } catch {
+    $('#health').classList.add('off');
+    $('#healthText').textContent = 'сервер не отвечает';
+  }
+}
+health();
+
+/* ─────────── загрузка ─────────── */
+
+async function upload(file) {
+  const fingerprint = `${file.name}:${file.size}:${file.lastModified}`;
+  const card = document.createElement('div');
+  card.className = 'file';
+  card.innerHTML = `
+    <div class="file-top">
+      <span class="file-name"></span>
+      <span class="file-size">${human(file.size)}</span>
+      <span class="file-state">готовлю…</span>
+    </div>
+    <div class="bar"><i></i></div>
+    <div class="file-actions"></div>`;
+  card.querySelector('.file-name').textContent = file.name;
+  $('#files').prepend(card);
+  const bar = card.querySelector('.bar i');
+  const stateEl = card.querySelector('.file-state');
+  const actions = card.querySelector('.file-actions');
+
+  const init = await fetch('/api/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: file.name, size: file.size, type: file.type, fingerprint }),
+  }).then((r) => r.json());
+
+  if (!init.session) {
+    stateEl.textContent = init.error || 'не удалось начать';
+    stateEl.classList.add('err');
+    return;
+  }
+
+  const session = init.session;
+  state.set(session.id, { file, session });
+  const total = init.session.chunks;
+  let done = init.session.received.length;
+  const started = performance.now();
+  const baseDone = done;
+
+  const paint = () => {
+    const ratio = done / total;
+    bar.style.width = (ratio * 100).toFixed(1) + '%';
+    const elapsed = (performance.now() - started) / 1000;
+    const speed = elapsed > 0.4 ? ((done - baseDone) * CHUNK) / elapsed : 0;
+    const eta = speed > 0 ? Math.max(0, ((total - done) * CHUNK) / speed) : 0;
+    stateEl.textContent = `${Math.round(ratio * 100)}% · ${done}/${total}${speed ? ` · ${human(speed)}/с · ${Math.ceil(eta)} с` : ''}`;
+    stateEl.classList.remove('err');
+  };
+  paint();
+
+  for (let index = 0; index < total; index += 1) {
+    if (init.session.received.includes(index)) continue;
+    const slice = file.slice(index * CHUNK, Math.min(file.size, (index + 1) * CHUNK));
+    let attempt = 0;
+    for (;;) {
+      try {
+        const res = await fetch(`/api/sessions/${session.id}/chunks/${index}`, { method: 'PUT', body: slice });
+        if (!res.ok) throw new Error('http ' + res.status);
+        break;
+      } catch (error) {
+        attempt += 1;
+        if (attempt >= 4) {
+          stateEl.textContent = 'сбой на чанке ' + index + ' — обновите страницу, докачается';
+          stateEl.classList.add('err');
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 500 * attempt));
+      }
+    }
+    done += 1;
+    paint();
+  }
+
+  stateEl.textContent = 'собираю файл…';
+  const finished = await fetch(`/api/sessions/${session.id}/complete`, { method: 'POST' }).then((r) => r.json());
+  if (!finished.session) {
+    stateEl.textContent = finished.error || 'сборка не удалась';
+    stateEl.classList.add('err');
+    return;
+  }
+  state.set(session.id, { file, session: finished.session });
+  stateEl.textContent = `готово · sha256 ${finished.session.sha256.slice(0, 12)}…`;
+  renderActions(card, state.get(session.id));
+  loadSessions();
+  toast('Видео принято: ' + file.name);
+}
+
+function renderActions(card, entry) {
+  const actions = card.querySelector('.file-actions');
+  const holder = document.createElement('div');
+  holder.style.marginTop = '10px';
+  const video = document.createElement('video');
+  video.controls = true;
+  video.preload = 'metadata';
+  video.src = `/video/${entry.session.id}`;
+  holder.append(video);
+
+  const row = document.createElement('div');
+  row.className = 'file-actions';
+  const framesBtn = document.createElement('button');
+  framesBtn.className = 'btn primary';
+  framesBtn.textContent = 'Сториборд 24 кадра';
+  framesBtn.onclick = () => extractFrames(entry, video, holder, row, framesBtn);
+
+  const transcriptBtn = document.createElement('button');
+  transcriptBtn.className = 'btn';
+  transcriptBtn.textContent = 'Расшифровать речь';
+  transcriptBtn.onclick = () => transcribe(entry, row, transcriptBtn);
+
+  const reportBtn = document.createElement('button');
+  reportBtn.className = 'btn';
+  reportBtn.textContent = 'Отчёт';
+  reportBtn.onclick = () => report(entry, holder);
+
+  row.append(framesBtn, transcriptBtn, reportBtn);
+  holder.append(row);
+  actions.append(holder);
+}
+
+const picker = $('#picker');
+$('#drop').addEventListener('click', (event) => {
+  if (event.target.tagName !== 'INPUT') picker.click();
+});
+picker.addEventListener('change', () => {
+  for (const file of picker.files) upload(file).catch((error) => toast('Ошибка: ' + error.message));
+  picker.value = '';
+});
+['dragenter', 'dragover'].forEach((name) =>
+  $('#drop').addEventListener(name, (event) => {
+    event.preventDefault();
+    $('#drop').classList.add('over');
+  }),
+);
+['dragleave', 'drop'].forEach((name) =>
+  $('#drop').addEventListener(name, (event) => {
+    event.preventDefault();
+    $('#drop').classList.remove('over');
+  }),
+);
+$('#drop').addEventListener('drop', (event) => {
+  for (const file of event.dataTransfer.files) {
+    if (file.type.startsWith('video/')) upload(file).catch((error) => toast('Ошибка: ' + error.message));
+  }
+});
+
+const timecode = (seconds) => {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+};
+
+const seek = (video, time) =>
+  new Promise((resolve) => {
+    const onSeeked = () => {
+      video.removeEventListener('seeked', onSeeked);
+      resolve();
+    };
+    video.addEventListener('seeked', onSeeked);
+    video.currentTime = Math.min(Math.max(0, time), Math.max(0, video.duration - 0.05));
+  });
+
+async function extractFrames(entry, video, holder, row, btn) {
+  btn.disabled = true;
+  try {
+    if (!Number.isFinite(video.duration) || video.readyState < 1) {
+      await new Promise((resolve) => video.addEventListener('loadedmetadata', resolve, { once: true }));
+    }
+    const count = 24;
+    const duration = video.duration;
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 900 / (video.videoWidth || 1280));
+    canvas.width = Math.round((video.videoWidth || 1280) * scale);
+    canvas.height = Math.round((video.videoHeight || 720) * scale);
+    const context = canvas.getContext('2d');
+    const grid = document.createElement('div');
+    grid.className = 'frames';
+    holder.append(grid);
+
+    for (let index = 0; index < count; index += 1) {
+      const at = (duration * (index + 0.5)) / count;
+      await seek(video, at);
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      context.fillStyle = 'rgba(6,3,9,.72)';
+      context.fillRect(0, canvas.height - 34, 132, 34);
+      context.fillStyle = '#5ff2e0';
+      context.font = '600 19px system-ui';
+      context.fillText(timecode(at), 12, canvas.height - 11);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.74));
+      await fetch(`/api/sessions/${entry.session.id}/frames/${index}`, { method: 'POST', body: blob });
+      const image = new Image();
+      image.src = URL.createObjectURL(blob);
+      image.alt = 'кадр ' + timecode(at);
+      grid.append(image);
+      btn.textContent = `кадр ${index + 1}/${count}`;
+    }
+    btn.textContent = `сториборд готов: ${count} кадров`;
+    toast('Кадры отправлены на сервер');
+    loadSessions();
+  } catch (error) {
+    btn.disabled = false;
+    btn.textContent = 'Повторить сториборд';
+    toast('Кадры не получились: ' + error.message);
+  }
+}
+
+async function transcribe(entry, row, btn) {
+  btn.disabled = true;
+  const status = document.createElement('span');
+  status.className = 'file-state';
+  row.append(status);
+  try {
+    status.textContent = 'загружаю whisper…';
+    const module = await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2');
+    module.env.allowLocalModels = false;
+    const asr = await module.pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny');
+    status.textContent = 'читаю звук…';
+    const buffer = await (await fetch(`/video/${entry.session.id}`)).arrayBuffer();
+    const audioContext = new AudioContext({ sampleRate: 16000 });
+    const audio = await audioContext.decodeAudioData(buffer);
+    const samples = audio.getChannelData(0);
+    status.textContent = 'распознаю речь…';
+    const output = await asr(samples, { chunk_length_s: 30, stride_length_s: 5, return_timestamps: true });
+    const chunks = output.chunks ?? [];
+    const text = chunks.length
+      ? chunks.map((part) => `[${timecode(part.timestamp[0] ?? 0)}] ${part.text.trim()}`).join('\n')
+      : output.text;
+    await fetch(`/api/sessions/${entry.session.id}/transcript`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, source: 'whisper-tiny в браузере' }),
+    });
+    const pre = document.createElement('pre');
+    pre.textContent = text;
+    row.parentElement.append(pre);
+    status.textContent = 'расшифровка сохранена';
+    btn.disabled = false;
+    btn.textContent = 'Повторить расшифровку';
+    toast('Текст сохранён рядом с видео');
+    loadSessions();
+  } catch (error) {
+    status.textContent = 'не вышло: ' + error.message;
+    btn.disabled = false;
+    toast('Whisper не запустился. Видео всё равно у меня — напишите главное текстом.');
+  }
+}
+
+async function report(entry, holder) {
+  const { frames } = await fetch(`/api/sessions/${entry.session.id}/frames`).then((r) => r.json());
+  const video = holder.querySelector('video');
+  const lines = [
+    `файл: ${entry.session.name}`,
+    `session: ${entry.session.id}`,
+    `размер: ${human(entry.session.size)}`,
+    `sha256: ${entry.session.sha256}`,
+    `длительность: ${Number.isFinite(video?.duration) ? timecode(video.duration) : '—'}`,
+    `кадров: ${frames.length}`,
+    `расшифровка: ${entry.session.transcript ? 'есть' : 'нет'}`,
+    `ссылка: /video/${entry.session.id}`,
+  ].join('\n');
+  const existing = holder.querySelector('pre');
+  if (existing) existing.remove();
+  const pre = document.createElement('pre');
+  pre.textContent = lines;
+  holder.append(pre);
+  try {
+    await navigator.clipboard.writeText(lines);
+    toast('Отчёт скопирован');
+  } catch {
+    toast('Отчёт готов');
+  }
+}
+
+async function loadSessions() {
+  const box = $('#sessions');
+  try {
+    const { sessions } = await fetch('/api/sessions').then((r) => r.json());
+    if (!sessions.length) {
+      box.innerHTML = '<p>Пока ничего не загружено.</p>';
+      return;
+    }
+    box.innerHTML = '';
+    for (const session of sessions) {
+      const card = document.createElement('div');
+      card.className = 'session';
+      const title = document.createElement('h3');
+      title.textContent = session.name;
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const parts = [
+        session.status === 'ready' ? 'готово' : session.status,
+        human(session.size),
+        session.status === 'ready' ? `${session.received.length}/${session.chunks} чанков` : `${session.received.length}/${session.chunks} чанков`,
+        session.frames ? `${session.frames} кадров` : null,
+        session.transcript ? 'есть текст' : null,
+        new Date(session.createdAt).toLocaleString('ru-RU'),
+      ].filter(Boolean);
+      meta.textContent = parts.join(' · ');
+      card.append(title, meta);
+
+      if (session.status === 'ready') {
+        const video = document.createElement('video');
+        video.controls = true;
+        video.preload = 'metadata';
+        video.src = `/video/${session.id}`;
+        video.style.marginTop = '8px';
+        card.append(video);
+        const row = document.createElement('div');
+        row.className = 'file-actions';
+        const framesBtn = document.createElement('button');
+        framesBtn.className = 'btn';
+        framesBtn.textContent = 'Догнать сториборд';
+        framesBtn.onclick = () => extractFrames({ session }, video, card, row, framesBtn);
+        const textBtn = document.createElement('button');
+        textBtn.className = 'btn';
+        textBtn.textContent = 'Расшифровать';
+        textBtn.onclick = () => transcribe({ session }, row, textBtn);
+        const reportBtn = document.createElement('button');
+        reportBtn.className = 'btn';
+        reportBtn.textContent = 'Отчёт';
+        reportBtn.onclick = () => report({ session }, card);
+        row.append(framesBtn, textBtn, reportBtn);
+        card.append(row);
+
+        if (session.frames) {
+          const grid = document.createElement('div');
+          grid.className = 'frames';
+          for (let index = 0; index < session.frames; index += 1) {
+            const image = new Image();
+            image.loading = 'lazy';
+            image.src = `/frames/${session.id}/${String(index).padStart(3, '0')}.jpg`;
+            grid.append(image);
+          }
+          card.append(grid);
+        }
+        if (session.transcript) {
+          const text = await fetch(`/api/sessions/${session.id}/transcript`).then((r) => r.json()).catch(() => null);
+          if (text?.text) {
+            const pre = document.createElement('pre');
+            pre.textContent = text.text;
+            card.append(pre);
+          }
+        }
+      }
+
+      box.append(card);
+    }
+  } catch (error) {
+    box.innerHTML = '<p>Список не загрузился: ' + error.message + '</p>';
+  }
+}
+
+loadSessions();
+</script>
+</body>
+</html>

@@ -1,0 +1,353 @@
+/** Общие типы контракта API. Импортируются и сервером, и клиентом. */
+
+export type Rarity =
+  | 'Consumer Grade'
+  | 'Industrial Grade'
+  | 'Mil-Spec Grade'
+  | 'Restricted'
+  | 'Classified'
+  | 'Covert'
+  | 'Extraordinary'
+  | 'Contraband';
+
+export type Wear =
+  | 'Factory New'
+  | 'Minimal Wear'
+  | 'Field-Tested'
+  | 'Well-Worn'
+  | 'Battle-Scarred';
+
+export interface Skin {
+  id: string;
+  name: string;
+  image: string;
+  rarity: Rarity;
+  category: string;
+}
+
+export interface Item {
+  id: string;
+  name: string;
+  image: string;
+  rarity: Rarity;
+  wear: Wear;
+  float: number;
+  price: number;
+  category: string;
+}
+
+export interface CaseItem {
+  skin: Skin;
+  price: number;
+  chance: number;
+  tier: Rarity;
+}
+
+export interface CaseSummary {
+  id: string;
+  name: string;
+  image: string;
+  price: number;
+  items: number;
+  released: string;
+  accent: string;
+  topItem: { name: string; image: string; price: number };
+}
+
+export interface CaseDetails extends CaseSummary {
+  contents: CaseItem[];
+  odds: { tier: Rarity; chance: number; color: string }[];
+  ev: number;
+  houseEdge: number;
+}
+
+export interface InventoryItem {
+  uid: string;
+  item: Item;
+  caseId: string;
+  caseName: string;
+  obtainedAt: string;
+}
+
+export type WithdrawalStatus = 'pending' | 'sent' | 'done' | 'cancelled' | 'failed';
+
+export type LedgerKind =
+  | 'deposit'
+  | 'purchase'
+  | 'sale'
+  | 'bonus'
+  | 'adjust'
+  | 'upgrade'
+  | 'referral'
+  | 'battle';
+
+export interface LedgerEntry {
+  id: string;
+  at: string;
+  kind: LedgerKind;
+  amount: number;
+  balanceAfter: number;
+  ref?: string;
+  note?: string;
+}
+
+export type InvoiceStatus = 'pending' | 'paid' | 'cancelled';
+
+export interface Invoice {
+  id: string;
+  userId: string;
+  amount: number;
+  status: InvoiceStatus;
+  provider: string;
+  providerId?: string;
+  confirmationUrl?: string;
+  createdAt: string;
+  paidAt?: string;
+  cancelledAt?: string;
+}
+
+/** Промокод создаётся в админке; начисления идут через леджер, как любая другая операция. */
+export interface PromoCode {
+  id: string;
+  code: string;
+  amount: number;
+  maxUses: number;
+  uses: number;
+  createdAt: string;
+  createdBy: string;
+  expiresAt: string | null;
+  active: boolean;
+}
+
+export interface WithdrawalRequest {
+  id: string;
+  item: InventoryItem;
+  status: WithdrawalStatus;
+  createdAt: string;
+  updatedAt: string;
+  tradeUrl: string;
+  note?: string;
+  offerId?: string;
+  offerUrl?: string;
+}
+
+export interface HistoryEntry {
+  id: string;
+  kind: 'open' | 'upgrade' | 'contract' | 'sale' | 'bonus' | 'withdraw' | 'deposit' | 'battle';
+  title: string;
+  item?: Item;
+  value: number;
+  at: string;
+  detail?: string;
+}
+
+export type KycStatus = 'none' | 'pending' | 'verified' | 'rejected';
+
+export interface KycState {
+  status: KycStatus;
+  requestedAt?: string;
+  reviewedAt?: string;
+  note?: string;
+}
+
+export interface User {
+  id: string;
+  createdAt: string | null;
+  name: string;
+  avatar: string;
+  steamId: string | null;
+  tradeUrl: string;
+  balance: number;
+  inventory: InventoryItem[];
+  history: HistoryEntry[];
+  stats: { opened: number; spent: number; won: number; best: number; upgrades: number; contracts: number };
+  clientSeed: string;
+  serverSeedHash: string;
+  nonce: number;
+  dailyClaimedAt: string | null;
+  promos: string[];
+  blocked: boolean;
+  withdrawals: WithdrawalRequest[];
+  depositedTotal: number;
+  ledger: LedgerEntry[];
+  limits: { dailySpend: number; dailyLoss: number; selfExclusionUntil: string | null };
+  notifications: NotificationItem[];
+  refCode: string;
+  referredBy: string | null;
+  referralEarned: number;
+  referralCredited: boolean;
+  depositBonusUsed: boolean;
+  regIp: string | null;
+  lastIp: string | null;
+  kyc: KycState;
+  /** Подтверждение 18+ при первом действии с деньгами; null — ещё не подтверждено. */
+  ageConfirmedAt: string | null;
+}
+
+export interface NotificationItem {
+  id: string;
+  at: string;
+  kind: 'deposit' | 'withdraw' | 'ticket' | 'referral' | 'bonus';
+  title: string;
+  body?: string;
+  read: boolean;
+}
+
+export type TicketStatus = 'open' | 'answered' | 'closed';
+
+export interface TicketMessage {
+  id: string;
+  at: string;
+  author: 'user' | 'support';
+  text: string;
+}
+
+export interface Ticket {
+  id: string;
+  userId: string;
+  subject: string;
+  status: TicketStatus;
+  createdAt: string;
+  updatedAt: string;
+  messages: TicketMessage[];
+}
+
+export interface AuditEntry {
+  id: string;
+  at: string;
+  actor: string;
+  action: string;
+  target?: string;
+  detail?: string;
+}
+
+export type BattleStatus = 'waiting' | 'finished' | 'cancelled';
+
+export interface BattlePlayer {
+  userId: string;
+  name: string;
+  avatar: string;
+  value: number;
+  item?: Item;
+  roll?: string;
+}
+
+export interface Battle {
+  id: string;
+  caseId: string;
+  caseName: string;
+  caseImage: string;
+  price: number;
+  seats: number;
+  status: BattleStatus;
+  players: BattlePlayer[];
+  createdAt: string;
+  finishedAt?: string;
+  winnerId?: string;
+  winnerName?: string;
+  totalValue: number;
+  /** Если лобби заполнено, здесь время старта: даём участникам шанс передумать. */
+  startsAt?: string;
+  /** Публичное лобби видно всем, приватное — только по коду и участникам. */
+  visibility?: 'public' | 'private';
+  /** Короткий код для приглашения (только у приватных лобби). */
+  code?: string;
+  /** sha256(id:пароль); сам пароль не хранится и не отдаётся клиенту. */
+  passwordHash?: string;
+  /** sha256(seed) публикуется сразу — до результата. */
+  seedHash: string;
+  /** Сам сид не уходит клиенту, пока баттл не завершён. */
+  seed?: string;
+}
+
+export interface DropEvent {
+  id: string;
+  userName: string;
+  avatar: string;
+  item: Item;
+  caseName: string;
+  at: string;
+}
+
+export interface UpgradeResult {
+  won: boolean;
+  chance: number;
+  roll: string;
+  nonce: number;
+  serverSeedHash: string;
+  balance: number;
+  removed: string[];
+  item?: InventoryItem;
+  target: Item;
+}
+
+export interface OpenBatchResult {
+  items: OpenResult[];
+  balance: number;
+  spent: number;
+  nonce: number;
+}
+
+export interface ContractResult {
+  item: InventoryItem;
+  stakeValue: number;
+  factor: number;
+  roll: string;
+  nonce: number;
+  serverSeedHash: string;
+}
+
+export type DepositStatus = 'pending' | 'accepted' | 'rejected';
+
+export interface SteamAsset {
+  assetId: string;
+  name: string;
+  marketHashName: string;
+  image: string;
+  tradable: boolean;
+  marketable: boolean;
+}
+
+export interface DepositItem {
+  assetId: string;
+  name: string;
+  marketHashName: string;
+  image: string;
+  wear: Wear | null;
+  skinId: string | null;
+  price: number;
+}
+
+export interface SkinDeposit {
+  id: string;
+  userId: string;
+  items: DepositItem[];
+  totalValue: number;
+  status: DepositStatus;
+  createdAt: string;
+  updatedAt: string;
+  note?: string;
+}
+
+export interface BonusState {
+  dailyAvailable: boolean;
+  nextDailyAt: string;
+  dailyAmount: number;
+  promos: string[];
+}
+
+export interface OpenResult {
+  item: InventoryItem;
+  reel: Item[];
+  winIndex: number;
+  balance: number;
+  nonce: number;
+  clientSeed: string;
+  serverSeedHash: string;
+  roll: string;
+}
+
+export interface ApiError {
+  error: string;
+  code: string;
+}

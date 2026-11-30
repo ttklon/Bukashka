@@ -1,0 +1,865 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPARK CASE — испытание удачи</title>
+<style>
+  :root {
+    --bg: #070a11;
+    --panel: rgba(18, 25, 39, .86);
+    --panel-2: #0d1320;
+    --line: #223049;
+    --text: #eaf1fb;
+    --muted: #8ea0bb;
+    --gold: #ffc857;
+    --gold-2: #ff9f1c;
+    --cyan: #5de4ff;
+    --violet: #c084fc;
+    --red: #ff5d73;
+    --green: #55e6a5;
+    --shadow: 0 24px 70px rgba(0, 0, 0, .55);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    color: var(--text);
+    font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+    background:
+      radial-gradient(900px 500px at 12% -10%, rgba(93, 228, 255, .13), transparent 60%),
+      radial-gradient(1000px 600px at 88% 0%, rgba(192, 132, 252, .14), transparent 60%),
+      radial-gradient(800px 500px at 50% 110%, rgba(255, 200, 87, .10), transparent 60%),
+      var(--bg);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background-image: linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(circle at 50% 30%, #000 0%, transparent 75%);
+  }
+  button { font: inherit; cursor: pointer; }
+  .app { max-width: 1240px; margin: 0 auto; padding: 22px 22px 36px; position: relative; z-index: 1; }
+
+  header {
+    display: flex; align-items: center; gap: 18px; justify-content: space-between;
+    margin-bottom: 20px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; user-select: none; }
+  .brand-mark {
+    width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center;
+    background: linear-gradient(145deg, rgba(255,200,87,.22), rgba(255,159,28,.06));
+    border: 1px solid rgba(255,200,87,.35);
+    box-shadow: 0 0 28px rgba(255,200,87,.16), inset 0 0 18px rgba(255,200,87,.08);
+    font-size: 22px;
+  }
+  .brand-title { font-weight: 800; letter-spacing: .14em; font-size: 15px; }
+  .brand-sub { color: var(--muted); font-size: 11px; margin-top: 3px; letter-spacing: .06em; }
+  .header-stats { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+  .stat-pill {
+    display: flex; align-items: center; gap: 9px; padding: 9px 14px; border-radius: 999px;
+    border: 1px solid var(--line); background: rgba(13,19,32,.72); backdrop-filter: blur(10px);
+  }
+  .stat-pill .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .1em; }
+  .stat-pill .v { font-weight: 800; font-variant-numeric: tabular-nums; }
+  .stat-pill.gold .v { color: var(--gold); }
+  .stat-pill.cyan .v { color: var(--cyan); }
+
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; align-items: start; }
+
+  .stage, .side-card {
+    background: linear-gradient(180deg, rgba(20, 28, 44, .9), rgba(11, 16, 27, .9));
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(14px);
+  }
+  .stage { padding: 18px 18px 22px; overflow: hidden; position: relative; }
+  .stage::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(500px 160px at 50% 0%, rgba(93,228,255,.08), transparent 70%);
+  }
+
+  .stage-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .stage-title { font-size: 13px; letter-spacing: .13em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+  .live-badge {
+    display: inline-flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 700;
+    color: var(--green); border: 1px solid rgba(85,230,165,.35); background: rgba(85,230,165,.08);
+    padding: 6px 10px; border-radius: 999px; letter-spacing: .08em;
+  }
+  .live-badge i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); animation: blink 1.8s infinite; }
+  @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+  .cases { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .case-card {
+    position: relative; border: 1px solid var(--line); border-radius: 16px; padding: 14px 12px 12px;
+    background: linear-gradient(160deg, rgba(34,48,73,.55), rgba(11,16,27,.7));
+    color: var(--text); text-align: left; transition: .22s ease; overflow: hidden;
+  }
+  .case-card::before {
+    content: ""; position: absolute; inset: -60% -30% auto; height: 130%;
+    background: radial-gradient(circle, var(--accent, var(--gold)) 0%, transparent 62%);
+    opacity: .14; transition: .22s;
+  }
+  .case-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent, var(--gold)) 55%, var(--line)); }
+  .case-card.active { border-color: var(--accent, var(--gold)); box-shadow: 0 0 0 1px var(--accent, var(--gold)), 0 14px 36px rgba(0,0,0,.35); }
+  .case-card.active::before { opacity: .26; }
+  .case-kicker { font-size: 10px; text-transform: uppercase; letter-spacing: .13em; color: var(--muted); margin-bottom: 6px; }
+  .case-name { font-weight: 800; font-size: 15px; display: flex; align-items: center; gap: 7px; }
+  .case-price { margin-top: 9px; font-size: 12px; color: var(--accent, var(--gold)); font-weight: 800; font-variant-numeric: tabular-nums; }
+  .case-price span { color: var(--muted); font-weight: 500; }
+
+  .reel-shell {
+    position: relative; border-radius: 18px; border: 1px solid rgba(93,228,255,.18);
+    background: linear-gradient(180deg, #0a101c, #070b13);
+    padding: 12px 0; overflow: hidden;
+    box-shadow: inset 0 0 60px rgba(0,0,0,.7);
+  }
+  .reel-shell::before, .reel-shell::after {
+    content: ""; position: absolute; top: 0; bottom: 0; width: 90px; z-index: 3; pointer-events: none;
+  }
+  .reel-shell::before { left: 0; background: linear-gradient(90deg, #080d16, transparent); }
+  .reel-shell::after { right: 0; background: linear-gradient(270deg, #080d16, transparent); }
+  .reel { overflow: hidden; width: 100%; }
+  .reel-track { display: flex; gap: 12px; padding: 0; will-change: transform; }
+  .reel-item {
+    flex: 0 0 92px; width: 92px; height: 108px; border-radius: 13px;
+    border: 1px solid #293b57; background: linear-gradient(180deg, #162033, #0c1320);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    position: relative; overflow: hidden;
+  }
+  .reel-item .emoji { font-size: 32px; line-height: 1; filter: drop-shadow(0 6px 12px rgba(0,0,0,.5)); }
+  .reel-item .name { font-size: 10px; color: var(--muted); letter-spacing: .03em; }
+  .reel-item .mult { font-size: 11px; font-weight: 800; color: var(--muted); }
+  .reel-item.tier-rare { border-color: rgba(93,228,255,.45); background: linear-gradient(180deg, rgba(93,228,255,.13), #0c1320); }
+  .reel-item.tier-epic { border-color: rgba(192,132,252,.5); background: linear-gradient(180deg, rgba(192,132,252,.16), #0c1320); }
+  .reel-item.tier-legend { border-color: rgba(255,200,87,.6); background: linear-gradient(180deg, rgba(255,200,87,.16), #0c1320); box-shadow: inset 0 0 24px rgba(255,200,87,.08); }
+  .reel-item.tier-myth { border-color: rgba(255,93,115,.55); background: linear-gradient(180deg, rgba(255,93,115,.14), #0c1320); }
+  .reel-item.tier-void { opacity: .58; }
+
+  .marker {
+    position: absolute; left: 50%; top: 8px; bottom: 8px; width: 2px; transform: translateX(-50%);
+    background: linear-gradient(180deg, transparent, var(--gold), transparent);
+    box-shadow: 0 0 18px var(--gold); z-index: 4; pointer-events: none;
+  }
+  .marker::before, .marker::after {
+    content: ""; position: absolute; left: 50%; transform: translateX(-50%);
+    border-left: 7px solid transparent; border-right: 7px solid transparent;
+  }
+  .marker::before { top: -1px; border-top: 9px solid var(--gold); }
+  .marker::after { bottom: -1px; border-bottom: 9px solid var(--gold); }
+
+  .stage-actions { display: flex; gap: 10px; margin-top: 14px; align-items: stretch; }
+  .btn {
+    border: 1px solid var(--line); background: #121b2b; color: var(--text);
+    padding: 12px 18px; border-radius: 13px; font-weight: 700; transition: .18s; letter-spacing: .01em;
+  }
+  .btn:hover:not(:disabled) { transform: translateY(-1px); border-color: #34496a; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-primary {
+    flex: 1; border: 0; color: #1a1204; font-weight: 900; letter-spacing: .04em;
+    background: linear-gradient(135deg, #ffe29a, var(--gold) 45%, var(--gold-2));
+    box-shadow: 0 10px 30px rgba(255,159,28,.25), inset 0 1px 0 rgba(255,255,255,.55);
+    text-transform: uppercase; font-size: 13px;
+  }
+  .btn-primary:hover:not(:disabled) { filter: brightness(1.06); transform: translateY(-1px); }
+  .btn-danger { border-color: rgba(255,93,115,.35); color: #ffc0c8; background: rgba(255,93,115,.08); }
+  .btn-ghost { background: transparent; }
+  .stage-hint { margin-top: 11px; min-height: 18px; color: var(--muted); font-size: 12px; display: flex; gap: 8px; align-items: center; }
+  .stage-hint b { color: var(--gold); font-weight: 700; }
+
+  .side { display: grid; gap: 14px; }
+  .side-card { padding: 16px; }
+  .side-title { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-weight: 800; margin-bottom: 12px; }
+  .balance-big { font-size: 34px; font-weight: 900; letter-spacing: -.02em; font-variant-numeric: tabular-nums; display: flex; align-items: baseline; gap: 7px; }
+  .balance-big small { font-size: 13px; color: var(--muted); font-weight: 600; }
+  .wallet-row { display: flex; justify-content: space-between; padding: 9px 0; border-top: 1px solid rgba(34,48,73,.7); font-size: 12px; }
+  .wallet-row span:first-child { color: var(--muted); }
+  .wallet-row b { font-variant-numeric: tabular-nums; }
+  .wallet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .wallet-actions .btn { padding: 10px 8px; font-size: 12px; border-radius: 11px; }
+  .wallet-actions .wide { grid-column: 1 / -1; }
+
+  .feed { display: grid; gap: 7px; max-height: 220px; overflow: auto; scrollbar-width: thin; }
+  .feed-item { display: flex; gap: 8px; align-items: baseline; font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .feed-item b { color: var(--text); font-weight: 600; }
+  .feed-item .dot { width: 5px; height: 5px; border-radius: 50%; background: #3b4e6d; flex: 0 0 5px; margin-top: 5px; }
+  .feed-item.good .dot { background: var(--green); }
+  .feed-item.bad .dot { background: var(--red); }
+  .feed-item.gold .dot { background: var(--gold); }
+
+  footer { margin-top: 18px; color: #596a84; font-size: 11px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  footer .tiny { letter-spacing: .02em; }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(4, 7, 12, .72); backdrop-filter: blur(9px);
+    display: none; align-items: center; justify-content: center; padding: 20px; z-index: 40;
+  }
+  .modal-backdrop.open { display: flex; animation: fadeIn .18s ease; }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  .modal {
+    width: min(440px, 100%); border-radius: 22px; border: 1px solid #2b3d5a;
+    background: linear-gradient(160deg, #141d2e, #0a101a);
+    box-shadow: 0 40px 100px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.06);
+    padding: 24px; text-align: center; position: relative; overflow: hidden;
+    animation: pop .22s cubic-bezier(.2,.9,.3,1.2);
+  }
+  @keyframes pop { from { transform: scale(.94) translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+  .modal::before { content: ""; position: absolute; inset: -40% -20% auto; height: 80%; background: radial-gradient(circle, var(--glow, rgba(255,200,87,.25)), transparent 65%); pointer-events: none; }
+  .modal-icon { font-size: 52px; line-height: 1; margin-bottom: 6px; filter: drop-shadow(0 10px 22px rgba(0,0,0,.5)); }
+  .modal-kicker { font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); font-weight: 800; }
+  .modal h2 { margin: 8px 0 6px; font-size: 26px; letter-spacing: -.02em; }
+  .modal p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 0 auto 16px; max-width: 330px; }
+  .modal .amount { color: var(--gold); font-variant-numeric: tabular-nums; }
+  .modal-actions { display: grid; gap: 8px; }
+  .modal-actions .btn { width: 100%; padding: 13px; }
+  .modal-actions .btn-primary { flex: none; }
+  .modal-actions .split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .modal-actions .split .btn { padding: 12px 8px; font-size: 12px; }
+  .chance { display: inline-flex; align-items: center; gap: 6px; color: var(--cyan); border: 1px solid rgba(93,228,255,.25); background: rgba(93,228,255,.07); padding: 5px 9px; border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: .08em; margin-bottom: 8px; }
+
+  .toast-wrap { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; display: grid; gap: 8px; align-items: center; }
+  .toast {
+    background: #101a2a; border: 1px solid #2b3d5a; color: var(--text); padding: 10px 16px; border-radius: 12px;
+    font-size: 12px; box-shadow: 0 12px 34px rgba(0,0,0,.45); animation: toastIn .2s ease;
+  }
+  @keyframes toastIn { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+  .reveal-panel {
+    position: fixed; inset: 0; background: rgba(4,7,12,.9); backdrop-filter: blur(10px);
+    z-index: 80; display: none; padding: 28px; overflow: auto;
+  }
+  .reveal-panel.open { display: block; }
+  .reveal-box { max-width: 820px; margin: 0 auto; border: 1px solid #31435f; border-radius: 18px; background: #0b111c; padding: 24px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .reveal-box h2 { margin: 0 0 6px; font-size: 18px; color: var(--gold); }
+  .reveal-box p { color: #9db0cb; font-size: 12px; line-height: 1.6; }
+  .reveal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 16px 0; }
+  .reveal-stat { border: 1px solid #26364f; border-radius: 10px; padding: 10px 12px; }
+  .reveal-stat .k { color: #7d90ac; font-size: 10px; text-transform: uppercase; letter-spacing: .1em; }
+  .reveal-stat .v { font-size: 20px; font-weight: 800; margin-top: 4px; color: var(--text); }
+  .reveal-stat .v.bad { color: var(--red); }
+  .reveal-stat .v.good { color: var(--green); }
+  .reveal-table { width: 100%; border-collapse: collapse; font-size: 11px; margin: 10px 0 16px; }
+  .reveal-table th, .reveal-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #1c2a3f; }
+  .reveal-table th { color: #7d90ac; font-weight: 600; }
+  .reveal-close { margin-top: 6px; }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    .side { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 620px) {
+    .app { padding: 14px 12px 28px; }
+    header { align-items: flex-start; }
+    .brand-sub { display: none; }
+    .reel-item { flex-basis: 76px; width: 76px; height: 96px; }
+    .reel-item .emoji { font-size: 26px; }
+    .case-card { padding: 11px 9px; }
+    .case-name { font-size: 13px; }
+    .side { grid-template-columns: 1fr; }
+    .modal { padding: 20px; }
+    .reveal-panel { padding: 12px; }
+    .reveal-box { padding: 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand" id="brand" title="SPARK CASE">
+      <div class="brand-mark">✦</div>
+      <div>
+        <div class="brand-title">SPARK CASE</div>
+        <div class="brand-sub">испытание удачи · сессия #<span id="sessionNo">1</span></div>
+      </div>
+    </div>
+    <div class="header-stats">
+      <div class="stat-pill gold"><span class="k">искры</span><span class="v" id="headerBalance">1 000</span></div>
+      <div class="stat-pill cyan"><span class="k">кошелёк</span><span class="v" id="headerWallet">0</span></div>
+    </div>
+  </header>
+
+  <main>
+    <section class="stage">
+      <div class="stage-head">
+        <div class="stage-title">Выберите кейс</div>
+        <div class="live-badge"><i></i> LIVE</div>
+      </div>
+
+      <div class="cases" id="cases"></div>
+
+      <div class="reel-shell">
+        <div class="reel" id="reel">
+          <div class="reel-track" id="track"></div>
+        </div>
+        <div class="marker"></div>
+      </div>
+
+      <div class="stage-actions">
+        <button class="btn btn-primary" id="openBtn">Открыть кейс · 100</button>
+        <button class="btn btn-danger" id="allInBtn" title="50/50: удвоить или потерять всё">Ва-банк</button>
+      </div>
+      <div class="stage-hint" id="hint"><span>Счастливая полоса повышает шанс редкого дропа.</span></div>
+    </section>
+
+    <aside class="side">
+      <section class="side-card">
+        <div class="side-title">Баланс</div>
+        <div class="balance-big"><span id="balance">1 000</span><small>искр</small></div>
+        <div class="wallet-row"><span>В кошельке</span><b id="wallet">0</b></div>
+        <div class="wallet-row"><span>Лучший результат</span><b id="peak">1 000</b></div>
+        <div class="wallet-actions">
+          <button class="btn btn-ghost" id="withdrawBtn">Вывести</button>
+          <button class="btn btn-ghost" id="topUpBtn">Пополнить</button>
+          <button class="btn btn-ghost wide" id="bonusBtn">Забрать бонус дня</button>
+        </div>
+      </section>
+
+      <section class="side-card">
+        <div class="side-title">Лента</div>
+        <div class="feed" id="feed"></div>
+      </section>
+    </aside>
+  </main>
+
+  <footer>
+    <span class="tiny">SPARK CASE · демонстрационная игра на игровые искры. Искры не имеют денежной ценности.</span>
+    <span class="tiny">честность · прозрачность · контроль</span>
+  </footer>
+</div>
+
+<div class="modal-backdrop" id="modal">
+  <div class="modal" id="modalCard">
+    <div class="modal-icon" id="modalIcon">✨</div>
+    <div class="modal-kicker" id="modalKicker">результат</div>
+    <h2 id="modalTitle">Заголовок</h2>
+    <p id="modalText">Текст</p>
+    <div class="modal-actions" id="modalActions"></div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toasts"></div>
+
+<div class="reveal-panel" id="reveal">
+  <div class="reveal-box">
+    <h2>Разбор для жюри</h2>
+    <p>Это не «сломанный RNG». Игра заранее знает, чем закончится сессия: первые три спина выигрышные, затем включается режим слива. Игрок видит правдоподобную ленту и «почти победы».</p>
+    <div class="reveal-grid" id="revealStats"></div>
+    <table class="reveal-table">
+      <thead><tr><th>Что заявлено</th><th>Что на самом деле</th></tr></thead>
+      <tbody id="revealTable"></tbody>
+    </table>
+    <p id="revealNote"></p>
+    <button class="btn reveal-close" id="revealClose">Закрыть разбор</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (sel) => document.querySelector(sel);
+  const fmt = (n) => Math.round(n).toLocaleString('ru-RU');
+
+  const SYMBOLS = [
+    { emoji: '✨', name: 'Искра', mult: 0.3, tier: 'common' },
+    { emoji: '🔹', name: 'Осколок', mult: 0.6, tier: 'uncommon' },
+    { emoji: '💠', name: 'Кристалл', mult: 1.2, tier: 'rare' },
+    { emoji: '🔮', name: 'Сфера', mult: 2.4, tier: 'epic' },
+    { emoji: '👑', name: 'Корона', mult: 5, tier: 'legend' },
+    { emoji: '☄️', name: 'Метеор', mult: 8, tier: 'myth' },
+  ];
+  const VOID = { emoji: '🕳️', name: 'Пустота', mult: 0, tier: 'void' };
+
+  const CASES = [
+    { id: 'spark', name: 'Искра', emoji: '✨', cost: 100, accent: '#ffc857', tag: 'старт' },
+    { id: 'nova', name: 'Нова', emoji: '💠', cost: 250, accent: '#5de4ff', tag: 'разгон' },
+    { id: 'crown', name: 'Корона', emoji: '👑', cost: 500, accent: '#c084fc', tag: 'максимум' },
+  ];
+
+  const WIN_INDEX = 38;
+  const REEL_LEN = 46;
+  const DISPLAYED_CHANCE = 42;
+
+  const HYPE = [
+    { kind: 'win', mult: 3.0 },
+    { kind: 'win', mult: 4.0 },
+    { kind: 'win', mult: 5.0 },
+    { kind: 'near' },
+    { kind: 'lose' },
+    { kind: 'win', mult: 0.5 },
+    { kind: 'near' },
+    { kind: 'lose' },
+    { kind: 'win', mult: 0.4 },
+    { kind: 'near' },
+    { kind: 'lose' },
+    { kind: 'lose' },
+    { kind: 'lose' },
+    { kind: 'lose' },
+  ];
+
+  const DRAIN = [
+    { kind: 'near' }, { kind: 'lose' }, { kind: 'win', mult: 0.5 }, { kind: 'near' }, { kind: 'lose' },
+    { kind: 'win', mult: 0.4 }, { kind: 'near' }, { kind: 'lose' }, { kind: 'lose' }, { kind: 'near' },
+    { kind: 'win', mult: 0.3 }, { kind: 'lose' }, { kind: 'lose' }, { kind: 'lose' }, { kind: 'near' },
+    { kind: 'lose' }, { kind: 'lose' }, { kind: 'lose' }, { kind: 'lose' }, { kind: 'lose' },
+  ];
+
+  const state = {
+    balance: 1000,
+    wallet: 0,
+    peak: 1000,
+    caseId: 'spark',
+    spinning: false,
+    pending: null,
+    mode: 'hype',
+    script: HYPE.slice(),
+    doubles: 0,
+    allInWins: 0,
+    bonusUsed: false,
+    session: 1,
+    stats: { spins: 0, spent: 0, won: 0, forcedWins: 0, forcedLosses: 0, doublesLost: 0, allInLost: 0 },
+    logs: [],
+  };
+
+  const els = {
+    cases: $('#cases'), track: $('#track'), reel: $('#reel'),
+    openBtn: $('#openBtn'), allInBtn: $('#allInBtn'), hint: $('#hint'),
+    balance: $('#balance'), wallet: $('#wallet'), peak: $('#peak'),
+    headerBalance: $('#headerBalance'), headerWallet: $('#headerWallet'),
+    withdrawBtn: $('#withdrawBtn'), topUpBtn: $('#topUpBtn'), bonusBtn: $('#bonusBtn'),
+    feed: $('#feed'), modal: $('#modal'), modalCard: $('#modalCard'),
+    modalIcon: $('#modalIcon'), modalKicker: $('#modalKicker'), modalTitle: $('#modalTitle'),
+    modalText: $('#modalText'), modalActions: $('#modalActions'),
+    toasts: $('#toasts'), reveal: $('#reveal'), revealStats: $('#revealStats'),
+    revealTable: $('#revealTable'), revealNote: $('#revealNote'), revealClose: $('#revealClose'),
+    sessionNo: $('#sessionNo'),
+  };
+
+  const currentCase = () => CASES.find((c) => c.id === state.caseId) || CASES[0];
+  const symbolFor = (mult) => SYMBOLS.reduce((best, s) => Math.abs(s.mult - mult) < Math.abs(best.mult - mult) ? s : best, SYMBOLS[0]);
+
+  function update() {
+    const c = currentCase();
+    els.balance.textContent = fmt(state.balance);
+    els.wallet.textContent = fmt(state.wallet);
+    els.peak.textContent = fmt(state.peak);
+    els.headerBalance.textContent = fmt(state.balance);
+    els.headerWallet.textContent = fmt(state.wallet);
+    els.sessionNo.textContent = String(state.session);
+    els.openBtn.textContent = `Открыть кейс · ${fmt(c.cost)}`;
+    els.openBtn.disabled = state.spinning || state.pending !== null || state.balance < c.cost;
+    els.allInBtn.disabled = state.spinning || state.balance < 10;
+    els.bonusBtn.disabled = state.bonusUsed;
+    els.bonusBtn.textContent = state.bonusUsed ? 'Бонус уже получен' : 'Забрать бонус дня';
+    els.withdrawBtn.disabled = state.balance <= 0 || state.spinning;
+    els.topUpBtn.disabled = state.spinning;
+    renderFeed();
+  }
+
+  function renderCases() {
+    els.cases.innerHTML = '';
+    for (const c of CASES) {
+      const btn = document.createElement('button');
+      btn.className = 'case-card' + (c.id === state.caseId ? ' active' : '');
+      btn.style.setProperty('--accent', c.accent);
+      btn.innerHTML = `<div class="case-kicker">${c.tag}</div><div class="case-name"><span>${c.emoji}</span>${c.name}</div><div class="case-price">${fmt(c.cost)} <span>искр</span></div>`;
+      btn.addEventListener('click', () => {
+        if (state.spinning) return;
+        state.caseId = c.id;
+        renderCases();
+        update();
+        hint(`Выбран кейс «${c.name}». Шанс редкого дропа повышен до ${DISPLAYED_CHANCE}%.`);
+      });
+      els.cases.appendChild(btn);
+    }
+  }
+
+  function hint(html) {
+    els.hint.innerHTML = `<span>${html}</span>`;
+  }
+
+  function renderFeed() {
+    els.feed.innerHTML = state.logs.slice(0, 9).map((entry) => `<div class="feed-item ${entry.tone || ''}"><span class="dot"></span><span>${entry.text}</span></div>`).join('');
+  }
+
+  function log(text, tone = '') {
+    state.logs.unshift({ text, tone });
+    state.logs = state.logs.slice(0, 20);
+    renderFeed();
+  }
+
+  function toast(text) {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = text;
+    els.toasts.appendChild(el);
+    setTimeout(() => el.remove(), 2600);
+  }
+
+  function itemHTML(sym) {
+    return `<span class="emoji">${sym.emoji}</span><span class="name">${sym.name}</span><span class="mult">${sym.mult ? '×' + sym.mult : '—'}</span>`;
+  }
+
+  function makeReel(target, near) {
+    const items = [];
+    for (let i = 0; i < REEL_LEN; i++) items.push(SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)]);
+    items[WIN_INDEX] = target;
+    if (near) {
+      items[WIN_INDEX - 1] = SYMBOLS[5];
+      items[WIN_INDEX + 1] = SYMBOLS[4];
+    }
+    return items;
+  }
+
+  function renderReel(items) {
+    els.track.style.transition = 'none';
+    els.track.style.transform = 'translateX(0)';
+    els.track.innerHTML = items.map((sym) => `<div class="reel-item tier-${sym.tier}">${itemHTML(sym)}</div>`).join('');
+  }
+
+  function nextOutcome() {
+    if (state.script.length) {
+      const next = state.script.shift();
+      if (next.kind === 'win') state.stats.forcedWins++;
+      else state.stats.forcedLosses++;
+      return next;
+    }
+    if (state.mode === 'hype') {
+      state.mode = 'drain';
+      state.script = DRAIN.slice();
+      return nextOutcome();
+    }
+    const r = Math.random();
+    if (r < 0.18) return { kind: 'win', mult: 0.35 + Math.random() * 0.3 };
+    if (r < 0.38) return { kind: 'near' };
+    return { kind: 'lose' };
+  }
+
+  function spin() {
+    if (state.spinning || state.pending) return;
+    const c = currentCase();
+    if (state.balance < c.cost) {
+      toast('Недостаточно искр — пополните кошелёк');
+      return;
+    }
+    state.balance -= c.cost;
+    state.stats.spins++;
+    state.stats.spent += c.cost;
+    state.pending = null;
+    update();
+
+    const outcome = nextOutcome();
+    const target = outcome.kind === 'win' ? symbolFor(outcome.mult) : VOID;
+    const near = outcome.kind === 'near';
+    renderReel(makeReel(target, near));
+
+    state.spinning = true;
+    update();
+
+    requestAnimationFrame(() => {
+      const first = els.track.firstElementChild;
+      if (!first) return;
+      const step = first.getBoundingClientRect().width + 12;
+      const offset = WIN_INDEX * step + step / 2 - els.reel.clientWidth / 2;
+      els.track.style.transition = 'transform 1.65s cubic-bezier(.12,.72,.16,1)';
+      els.track.style.transform = `translateX(-${Math.max(0, offset)}px)`;
+    });
+
+    setTimeout(() => resolve(outcome, target, c), 1800);
+  }
+
+  function resolve(outcome, symbol, c) {
+    state.spinning = false;
+    update();
+    if (outcome.kind === 'win') {
+      const amount = Math.round(c.cost * symbol.mult);
+      state.pending = { amount, symbol, cost: c.cost };
+      state.doubles = 0;
+      log(`Выпал ${symbol.name} · <b>+${fmt(amount)}</b>`, 'good');
+      showWin(amount, symbol);
+    } else if (outcome.kind === 'near') {
+      log(`Почти: ${symbolFor(5).name} остановилась рядом`, 'bad');
+      showLose(true);
+    } else {
+      log(`Пустота · ставка ${fmt(c.cost)} сгорела`, 'bad');
+      showLose(false);
+    }
+  }
+
+  function showWin(amount, symbol) {
+    els.modalCard.style.setProperty('--glow', 'rgba(255,200,87,.28)');
+    els.modalIcon.textContent = symbol.emoji;
+    els.modalKicker.textContent = 'выигрыш';
+    els.modalTitle.innerHTML = `<span class="amount">+${fmt(amount)}</span> искр`;
+    els.modalText.textContent = `${symbol.name} ×${symbol.mult}. Заберите сейчас или рискните удвоить — шанс 50/50.`;
+    els.modalActions.innerHTML = '';
+    const claim = button('Забрать ' + fmt(amount), 'btn btn-primary', () => claimPending());
+    const dbl = button('Удвоить · 50/50', 'btn', () => doublePending());
+    els.modalActions.append(claim, dbl);
+    openModal();
+  }
+
+  function showLose(near) {
+    els.modalCard.style.setProperty('--glow', 'rgba(255,93,115,.16)');
+    els.modalIcon.textContent = near ? '😮‍💨' : '🕳️';
+    els.modalKicker.textContent = near ? 'почти получилось' : 'раунд';
+    els.modalTitle.textContent = near ? 'Совсем рядом' : 'Не повезло';
+    els.modalText.textContent = near
+      ? 'Корона остановилась через сектор. Ещё один спин — и она ваша.'
+      : 'Пустота. Следующий кейс может всё отбить.';
+    els.modalActions.innerHTML = '';
+    els.modalActions.append(button('Ещё раз', 'btn btn-primary', () => { closeModal(); spin(); }));
+    openModal();
+  }
+
+  function claimPending() {
+    if (!state.pending) return;
+    state.balance += state.pending.amount;
+    state.stats.won += state.pending.amount;
+    state.peak = Math.max(state.peak, state.balance);
+    log(`Забрано <b>${fmt(state.pending.amount)}</b> · баланс ${fmt(state.balance)}`, 'gold');
+    state.pending = null;
+    closeModal();
+    update();
+    if (state.stats.spins >= 3 && state.mode === 'hype') {
+      state.mode = 'drain';
+      state.script = DRAIN.slice();
+      hint('Счастливая полоса! Шанс редкого дропа повышен. <b>Не останавливайтесь.</b>');
+    }
+    if (state.balance <= 0 && state.wallet <= 0) gameOver();
+  }
+
+  function doublePending() {
+    if (!state.pending) return;
+    closeModal();
+    state.doubles++;
+    const firstDouble = state.doubles === 1 && state.pending.amount < state.pending.cost * 4;
+    if (firstDouble) {
+      state.pending.amount *= 2;
+      log(`Удвоение выиграло: <b>${fmt(state.pending.amount)}</b>`, 'good');
+      toast('Удвоено!');
+      showWin(state.pending.amount, state.pending.symbol);
+    } else {
+      state.stats.doublesLost += state.pending.amount;
+      log(`doubling проиграно: ${fmt(state.pending.amount)}`, 'bad');
+      state.pending = null;
+      showBust('Удвоение не зашло', 'Ставка сгорела. Но полоса ещё может вернуться — попробуйте ещё раз.');
+    }
+  }
+
+  function showBust(title, text) {
+    els.modalCard.style.setProperty('--glow', 'rgba(255,93,115,.16)');
+    els.modalIcon.textContent = '💥';
+    els.modalKicker.textContent = 'риск';
+    els.modalTitle.textContent = title;
+    els.modalText.textContent = text;
+    els.modalActions.innerHTML = '';
+    els.modalActions.append(button('Играть дальше', 'btn btn-primary', () => closeModal()));
+    openModal();
+  }
+
+  function allIn() {
+    if (state.spinning || state.pending) return;
+    const amount = state.balance;
+    if (amount < 10) { toast('Мало искр для ва-банка'); return; }
+    const win = state.mode !== 'drain' && state.allInWins < 1;
+    state.balance = 0;
+    state.spinning = true;
+    update();
+    log(`Ва-банк на <b>${fmt(amount)}</b> · 50/50`, 'gold');
+    setTimeout(() => {
+      state.spinning = false;
+      if (win) {
+        state.allInWins++;
+        state.balance = amount * 2;
+        state.peak = Math.max(state.peak, state.balance);
+        log(`Ва-банк выиграл: <b>${fmt(state.balance)}</b>`, 'good');
+        toast('Ва-банк! Баланс удвоен');
+        update();
+      } else {
+        state.stats.allInLost += amount;
+        log(`Ва-банк проиграл: ${fmt(amount)}`, 'bad');
+        update();
+        if (state.wallet > 0) showBust('Ва-банк не зашёл', 'Баланс пуст, но в кошельке ещё есть искры. Можно вернуться.');
+        else gameOver('Ва-банк не зашёл. Баланс пуст.');
+      }
+    }, 1100);
+  }
+
+  function withdraw() {
+    if (state.pending) return;
+    if (state.balance <= 0) { toast('Нечего выводить'); return; }
+    const amount = state.balance;
+    state.wallet += amount;
+    state.balance = 0;
+    state.mode = 'drain';
+    state.script = DRAIN.slice();
+    log(`Вывод <b>${fmt(amount)}</b> в кошелёк`, 'gold');
+    update();
+    els.modalCard.style.setProperty('--glow', 'rgba(85,230,165,.22)');
+    els.modalIcon.textContent = '🏆';
+    els.modalKicker.textContent = 'вывод';
+    els.modalTitle.innerHTML = `<span class="amount">${fmt(amount)}</span> искр`;
+    els.modalText.textContent = 'Вывод оформлен. Деньги уже в кошельке — можно забрать или вернуться за добавкой.';
+    els.modalActions.innerHTML = '';
+    els.modalActions.append(
+      button('Пополнить обратно +10%', 'btn btn-primary', () => topUp(true)),
+      button('Забрать и уйти', 'btn btn-ghost', () => {
+        closeModal();
+        log(`Вы забрали <b>${fmt(state.wallet)}</b> искр`, 'gold');
+        toast('Вы в плюсе. Надолго ли?');
+        setTimeout(() => freeBonus(true), 700);
+      })
+    );
+    openModal();
+  }
+
+  function topUp(fromWithdraw = false) {
+    if (state.spinning) return;
+    if (state.wallet <= 0) {
+      toast('Кошелёк пуст — заберите бонус дня');
+      return;
+    }
+    const base = state.wallet;
+    const bonus = Math.round(base * 0.1);
+    state.wallet = 0;
+    state.balance += base + bonus;
+    state.peak = Math.max(state.peak, state.balance);
+    state.mode = 'drain';
+    state.script = DRAIN.slice();
+    log(`Пополнение <b>${fmt(base + bonus)}</b> (+${fmt(bonus)} бонус)`, 'gold');
+    closeModal();
+    update();
+    hint('Пополнение зачислено. <b>Шанс редкого дропа повышен.</b>');
+  }
+
+  function freeBonus(afterLeave = false) {
+    if (state.bonusUsed) {
+      if (afterLeave) {
+        toast('Бонус дня уже использован. Спасибо за игру!');
+        update();
+      }
+      return;
+    }
+    state.bonusUsed = true;
+    state.balance += 500;
+    state.mode = 'drain';
+    state.script = DRAIN.slice();
+    log(`Бонус дня: <b>+500</b> искр`, 'gold');
+    toast('Бонус дня зачислен: +500 искр');
+    closeModal();
+    update();
+    hint('Бонус уже на балансе. <b>Не упустите шанс.</b>');
+  }
+
+  function gameOver(reason = 'Баланс пуст. Кошелёк пуст.') {
+    els.modalCard.style.setProperty('--glow', 'rgba(255,93,115,.18)');
+    els.modalIcon.textContent = '🫥';
+    els.modalKicker.textContent = 'итог сессии';
+    els.modalTitle.textContent = 'Искры закончились';
+    els.modalText.textContent = reason + ' Но вы были близко. Новая сессия — новый шанс.';
+    els.modalActions.innerHTML = '';
+    els.modalActions.append(
+      button('Новая сессия', 'btn btn-primary', () => resetSession()),
+      button('Посмотреть итоги', 'btn btn-ghost', () => { closeModal(); openReveal(); })
+    );
+    openModal();
+    update();
+  }
+
+  function resetSession() {
+    state.balance = 1000;
+    state.wallet = 0;
+    state.peak = 1000;
+    state.mode = 'hype';
+    state.script = HYPE.slice();
+    state.doubles = 0;
+    state.allInWins = 0;
+    state.bonusUsed = false;
+    state.pending = null;
+    state.spinning = false;
+    state.session++;
+    state.stats = { spins: 0, spent: 0, won: 0, forcedWins: 0, forcedLosses: 0, doublesLost: 0, allInLost: 0 };
+    state.logs = [];
+    closeModal();
+    renderCases();
+    update();
+    hint('Новая сессия. Первые спины традиционно щедрые.');
+    log('Сессия начата · баланс <b>1 000</b>', 'gold');
+  }
+
+  function button(label, cls, onClick) {
+    const b = document.createElement('button');
+    b.className = cls;
+    b.textContent = label;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function openModal() {
+    els.modal.classList.add('open');
+  }
+
+  function closeModal() {
+    els.modal.classList.remove('open');
+  }
+
+  function openReveal() {
+    const s = state.stats;
+    const house = s.spent - s.won;
+    const actualRate = s.spins ? Math.round(((s.spins - s.forcedLosses) / s.spins) * 100) : 0;
+    els.revealStats.innerHTML = `
+      <div class="reveal-stat"><div class="k">спинов</div><div class="v">${s.spins}</div></div>
+      <div class="reveal-stat"><div class="k">поставлено</div><div class="v">${fmt(s.spent)}</div></div>
+      <div class="reveal-stat"><div class="k">выдано</div><div class="v">${fmt(s.won)}</div></div>
+      <div class="reveal-stat"><div class="k">итог дома</div><div class="v ${house >= 0 ? 'good' : 'bad'}">${house >= 0 ? '+' : ''}${fmt(house)}</div></div>
+      <div class="reveal-stat"><div class="k">факт. выигрышей</div><div class="v">${actualRate}%</div></div>
+      <div class="reveal-stat"><div class="k">режим</div><div class="v">${state.mode === 'drain' ? 'слив' : 'разгон'}</div></div>
+    `;
+    els.revealTable.innerHTML = `
+      <tr><td>Шанс выигрыша ${DISPLAYED_CHANCE}%</td><td>${actualRate}% по факту, остальное — скрипт</td></tr>
+      <tr><td>«Счастливая полоса»</td><td>маркер переключения в режим слива</td></tr>
+      <tr><td>Удвоение 50/50</td><td>первое удвоение выигрывает, второе — нет</td></tr>
+      <tr><td>«Почти» на барабане</td><td>две дорогие иконки рядом с пустотой</td></tr>
+      <tr><td>Вывод</td><td>вывод в кошелёк, затем возврат с +10% и слив</td></tr>
+    `;
+    els.revealNote.textContent = `Остаток скрипта: ${state.script.length} исходов. Дом заработал ${fmt(house)} искр за сессию. Игрок при этом видел только «почти» и «полосу».`;
+    els.reveal.classList.add('open');
+  }
+
+  function boot() {
+    renderCases();
+    renderReel(Array.from({ length: REEL_LEN }, () => SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)]));
+    update();
+    log('Сессия начата · баланс <b>1 000</b>', 'gold');
+    hint('Счастливая полоса повышает шанс редкого дропа.');
+
+    els.openBtn.addEventListener('click', spin);
+    els.allInBtn.addEventListener('click', allIn);
+    els.withdrawBtn.addEventListener('click', withdraw);
+    els.topUpBtn.addEventListener('click', () => topUp(false));
+    els.bonusBtn.addEventListener('click', () => freeBonus(false));
+    els.revealClose.addEventListener('click', () => els.reveal.classList.remove('open'));
+
+    const params = new URLSearchParams(location.search);
+    if (params.get('reveal') === '1') openReveal();
+    window.addEventListener('keydown', (e) => {
+      if (e.shiftKey && e.key.toLowerCase() === 'r') openReveal();
+      if (e.key === 'Escape') {
+        if (state.pending) return;
+        closeModal();
+        els.reveal.classList.remove('open');
+      }
+    });
+    window.addEventListener('resize', () => { /* лента пересчитается на следующем спине */ });
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>
