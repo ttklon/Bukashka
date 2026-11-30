@@ -41,6 +41,7 @@ import {
   skinByMarketHashName,
 } from '../shared/catalog.ts';
 import { CURRENCY } from '../shared/currency.ts';
+import { contractFactor, UPGRADE_MAX_CHANCE, UPGRADE_MIN_CHANCE, upgradeChance } from '../shared/economy.ts';
 import {
   checkPromo,
   normalizePromoCode,
@@ -154,8 +155,6 @@ const SESSION_COOKIE = 'bubs_sid';
 const REF_COOKIE = 'bubs_ref';
 const TRADE_URL_RE = /^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/;
 const UPGRADE_EDGE = Math.min(0.3, Math.max(0, Number(process.env.UPGRADE_EDGE ?? 0.05)));
-const UPGRADE_MIN_CHANCE = 0.01;
-const UPGRADE_MAX_CHANCE = 0.9;
 const DEV = process.env.NODE_ENV !== 'production';
 
 const app = Fastify({
@@ -1613,7 +1612,7 @@ app.post('/api/contract', async (req, reply) => {
   const stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
   user.nonce += 1;
   const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `contract:${stakeValue}`);
-  const factor = CONTRACT_BAND_LOW + (CONTRACT_BAND_HIGH - CONTRACT_BAND_LOW) * hexToUnit(roll, 0);
+  const factor = contractFactor(hexToUnit(roll, 0), CONTRACT_BAND_LOW, CONTRACT_BAND_HIGH);
   const targetPrice = Math.max(1, Math.round(stakeValue * factor));
   const target = nearestTarget(targetPrice);
   if (!target) return reply.status(503).send({ error: 'Каталог пуст', code: 'empty' });
@@ -2337,10 +2336,8 @@ app.post('/api/upgrade', async (req, reply) => {
   if (!target) return reply.status(404).send({ error: 'Целевой предмет не найден', code: 'not_found' });
 
   const stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
-  const fairChance = stakeValue / target.price;
-  const rawChance = fairChance * (1 - UPGRADE_EDGE);
-  const chance = Math.min(UPGRADE_MAX_CHANCE, rawChance);
-  if (chance < UPGRADE_MIN_CHANCE) {
+  const chance = upgradeChance(stakeValue, target.price, UPGRADE_EDGE);
+  if (chance === null) {
     return reply.status(400).send({ error: 'Цель слишком дорогая для этого набора', code: 'chance_too_low' });
   }
   if (limited(user.id, 6, 3000)) {

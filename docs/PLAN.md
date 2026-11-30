@@ -87,7 +87,8 @@
       Стенд, результаты и список работ — `docs/MULTI-INSTANCE.md`.
 - [ ] (код) Леджер как источник истины: SERIALIZABLE-транзакции на операцию, Redis для сессий и лимитов.
 - [x] Синк цен Steam Market: `npm run sync-prices`, пауза, backoff, частичное сохранение и resume.
-- [x] Тесты (`node:test`): ролл, каталог, леджер, продажа, разбор цен; CI на GitHub Actions (`npm run verify`).
+- [x] Тесты (`node:test`): ролл, каталог, леджер, продажа, разбор цен, формулы апгрейда и раскладки
+      (`src/shared/economy.ts`); CI на GitHub Actions (`npm run verify`).
 - [x] Метрики `/metrics` (Prometheus), счётчики по играм, платежам, баттлам и очередям; токен `METRICS_TOKEN`.
 - [x] Аналитика в админке: воронка, ставки/выдача/маржа, график за 14 дней.
 - [x] Алерты и дашборд: Prometheus + Alertmanager + Grafana в профиле `monitoring` (`deploy/monitoring/`).
