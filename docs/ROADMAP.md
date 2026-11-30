@@ -56,7 +56,7 @@
 | SSE между репликами через Redis pub/sub с откатом в память | `src/server/{redis,pubsub}.ts` | готово |
 | Сессии между репликами: чтение из Postgres и инвалидация по pub/sub | `src/server/{store,index}.ts` | готово |
 | Сквозной смоук API в CI | `tools/smoke.ts`, `.github/workflows/ci.yml` | готово |
-| Код-сплиттинг страниц (React.lazy), бандл 87,6 КБ gzip | `src/web/App.tsx` | готово |
+| Код-сплиттинг страниц (React.lazy), бандл 92,3 КБ gzip | `src/web/App.tsx` | готово |
 | Экономика из админки: RTP, доля продажи, цены кейсов, бонусы | `/admin`, `/api/admin/economy` | готово |
 | Переживание рестарта: конфиг экономики в `settings`, аудит, сброс к дефолту | `src/server`, `migrations/006_settings.sql` | готово |
 | Витрина без хардкодов: доля продажи, вилка, комиссия из `/api/stats` | `src/web/lib/economy.ts` | готово |
