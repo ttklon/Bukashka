@@ -42,6 +42,7 @@ export function Deposit() {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [activeInvoice, setActiveInvoice] = useState<Invoice | null>(null);
   const [payConfigured, setPayConfigured] = useState<boolean | null>(null);
+  const [depositBonus, setDepositBonus] = useState<{ percent: number; max: number } | null>(null);
 
   const [assets, setAssets] = useState<PricedAsset[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -72,8 +73,11 @@ export function Deposit() {
 
   useEffect(() => {
     void api
-      .get<{ payments: { configured: boolean } }>('/api/stats')
-      .then((data) => setPayConfigured(data.payments.configured))
+      .get<{ payments: { configured: boolean }; depositBonus?: { percent: number; max: number } }>('/api/stats')
+      .then((data) => {
+        setPayConfigured(data.payments.configured);
+        setDepositBonus(data.depositBonus ?? null);
+      })
       .catch(() => setPayConfigured(false));
   }, []);
 
@@ -197,8 +201,9 @@ export function Deposit() {
           <span className="eyebrow">Баланс</span>
           <h1>Пополнение</h1>
           <p>
-            Рубль — одна капля. Пополнение идёт через ЮKassa: после оплаты провайдер подтверждает платёж, и только
-            тогда капли попадают на баланс. Или заведите скины из Steam — они станут предметами инвентаря.
+            {payConfigured === false
+              ? 'Рубль — одна капля. Касса на этом сервере ещё не подключена: без ключей провайдера мы не рисуем зачисления. Можно завести скины из Steam.'
+              : 'Рубль — одна капля. После оплаты провайдер подтверждает платёж, и только тогда капли попадают на баланс. Или заведите скины из Steam — они станут предметами инвентаря.'}
           </p>
         </div>
         <Link className="btn btnSm" to="/legal">
@@ -272,6 +277,13 @@ export function Deposit() {
                 <Coins value={amount} size={13} />
               </div>
 
+              {depositBonus && depositBonus.percent > 0 && (!user || user.depositedTotal === 0) && (
+                <div className="depositBonus">
+                  <b>+{depositBonus.percent}% к первому пополнению</b>
+                  <span>до {money(Math.min(depositBonus.max, Math.round((amount * depositBonus.percent) / 100)))} капель бонусом</span>
+                </div>
+              )}
+
               <button
                 className="btn btnGreen btnBlock depositCta"
                 onClick={() => void submit()}
@@ -297,7 +309,11 @@ export function Deposit() {
             <aside className="depositSide">
               <section className="panel">
                 <h2>Способы оплаты</h2>
-                <p className="depositSideNote">ЮKassa: карты РФ и СБП. Остальное — по мере подключения.</p>
+                <p className="depositSideNote">
+                  {payConfigured === false
+                    ? 'Провайдер ещё не подключён: карты и СБП станут доступны после ключей.'
+                    : 'ЮKassa: карты РФ и СБП. Остальное — по мере подключения.'}
+                </p>
                 <ul className="payMethods">
                   {METHODS.map((method) => (
                     <li className="payMethod" key={method.id}>
@@ -309,8 +325,12 @@ export function Deposit() {
                         <em>{method.note}</em>
                       </span>
                       <span className="payFee">{method.fee}</span>
-                      <span className={method.id === 'sbp' || method.id === 'card' ? 'paySoon payLive' : 'paySoon'}>
-                        {method.id === 'sbp' || method.id === 'card' ? 'ЮKassa' : 'позже'}
+                      <span className={payConfigured && (method.id === 'sbp' || method.id === 'card') ? 'paySoon payLive' : 'paySoon'}>
+                        {method.id === 'sbp' || method.id === 'card'
+                          ? payConfigured
+                            ? 'ЮKassa'
+                            : 'не подключена'
+                          : 'позже'}
                       </span>
                     </li>
                   ))}
