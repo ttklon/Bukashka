@@ -86,7 +86,8 @@ export function wheelSweep(segment: WheelSegment): number {
  * 0–3599 — первый сектор, 3600–5799 — второй и так далее. Детерминированно.
  */
 export function wheelIndex(rollHex: string, segments: WheelSegment[] = WHEEL_SEGMENTS): number {
-  const unit = parseInt(String(rollHex).slice(0, 8), 16) / 0x1_0000_0000;
+  const parsed = parseInt(String(rollHex).slice(0, 8), 16);
+  const unit = Number.isFinite(parsed) ? parsed / 0x1_0000_0000 : 0;
   const tick = Math.min(WHEEL_WEIGHT_TOTAL - 1, Math.max(0, Math.floor(unit * WHEEL_WEIGHT_TOTAL)));
   let cumulative = 0;
   for (let index = 0; index < segments.length; index += 1) {
