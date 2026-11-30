@@ -192,6 +192,8 @@ app.addHook('onRequest', async (req) => {
   if (!req.url.startsWith('/api/')) return;
   const token = req.cookies?.[SESSION_COOKIE];
   if (!token || userBySession(token)) return;
+  // Дешёвый тормоз: случайные cookie не должны превращаться в поток запросов к БД.
+  if (limited(`hydrate:${req.ip}`, 60, 60_000)) return;
   await hydrateSession(token);
 });
 /**

@@ -349,6 +349,9 @@ function emitSession(event: SessionEvent) {
 
 /** Гонки гидратации одного токена: два параллельных запроса не должны сходить в БД дважды. */
 const hydrating = new Map<string, Promise<User | null>>();
+/** Негативный кэш: чужой/протухший токен не должен бить в БД на каждый запрос. */
+const hydrationMisses = new Map<string, number>();
+const HYDRATION_MISS_MS = 15_000;
 
 /**
  * Поднимает сессию, созданную на другой реплике: смотрит в общий бэкенд
@@ -359,12 +362,18 @@ export async function hydrateSession(token?: string): Promise<User | null> {
   const cached = userBySession(token);
   if (cached) return cached;
   if (!backend.loadSession) return null;
+  const missAt = hydrationMisses.get(token);
+  if (missAt && Date.now() - missAt < HYDRATION_MISS_MS) return null;
   const running = hydrating.get(token);
   if (running) return running;
   const task = (async () => {
     try {
       const found = await backend.loadSession!(token);
-      if (!found) return null;
+      if (!found) {
+        hydrationMisses.set(token, Date.now());
+        if (hydrationMisses.size > 5000) hydrationMisses.clear();
+        return null;
+      }
       if (!users.has(found.session.userId)) users.set(found.user.id, normalizeUser(found.user));
       sessions.set(token, { ...found.session, lastSeenAt: new Date().toISOString() });
       return users.get(found.session.userId) ?? null;
