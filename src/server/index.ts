@@ -1616,6 +1616,48 @@ app.post('/api/inventory/:uid/sell', async (req, reply) => {
   return { balance: user.balance, sold };
 });
 
+/** Пакетная продажа: до 50 предметов за раз, 90% цены, каждая операция — в леджере. */
+app.post('/api/inventory/sell-batch', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  if (limited(`sell-batch:${user.id}`, 12, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const body = (req.body ?? {}) as { uids?: unknown };
+  const requested = Array.isArray(body.uids) ? [...new Set(body.uids.map(String))].slice(0, 50) : [];
+  if (requested.length === 0) {
+    return reply.status(400).send({ error: 'Выберите хотя бы один предмет', code: 'empty_selection' });
+  }
+
+  const soldUids: string[] = [];
+  let amount = 0;
+  const names: string[] = [];
+  for (const uid of requested) {
+    const index = user.inventory.findIndex((entry) => entry.uid === uid);
+    if (index < 0) continue;
+    const [entry] = user.inventory.splice(index, 1);
+    const gain = Math.round(entry.item.price * 0.9);
+    applyBalance(user, gain, 'sale', `продажа: ${entry.item.name}`);
+    soldUids.push(entry.uid);
+    names.push(entry.item.name);
+    amount += gain;
+  }
+  if (soldUids.length === 0) {
+    return reply.status(404).send({ error: 'Предметы не найдены в инвентаре', code: 'not_found' });
+  }
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'sale',
+    title: `Продажа предметов: ${soldUids.length}`,
+    value: amount,
+    at: new Date().toISOString(),
+    detail: names.slice(0, 3).join(', ') + (names.length > 3 ? ` и ещё ${names.length - 3}` : ''),
+  });
+  updateUser(user);
+  return { balance: user.balance, sold: soldUids.length, amount, uids: soldUids };
+});
+
 /* ─────────────────────────── вывод предметов ─────────────────────────── */
 
 const WITHDRAW_MIN = Number(process.env.WITHDRAW_MIN ?? 100);

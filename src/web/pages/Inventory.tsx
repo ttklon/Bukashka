@@ -106,6 +106,9 @@ export function Inventory() {
   const [withdrawItem, setWithdrawItem] = useState<InventoryItem | null>(null);
   const [withdrawTradeUrl, setWithdrawTradeUrl] = useState('');
   const [withdrawBusy, setWithdrawBusy] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const totals = useMemo(() => {
     const items = user?.inventory ?? [];
@@ -115,6 +118,46 @@ export function Inventory() {
       best: items.reduce((best, entry) => Math.max(best, entry.item.price), 0),
     };
   }, [user]);
+
+  const pickedEntries = useMemo(
+    () => (user?.inventory ?? []).filter((entry) => picked.has(entry.uid)),
+    [user, picked],
+  );
+  const pickedAmount = pickedEntries.reduce((sum, entry) => sum + Math.floor(entry.item.price * 0.9), 0);
+
+  const togglePick = (uid: string) => {
+    setPicked((current) => {
+      const next = new Set(current);
+      if (next.has(uid)) next.delete(uid);
+      else next.add(uid);
+      return next;
+    });
+  };
+
+  const sellPicked = async () => {
+    if (!user || picked.size === 0) return;
+    setBulkBusy(true);
+    try {
+      const payload = await api.post<{ balance: number; sold: number; amount: number; uids: string[] }>(
+        '/api/inventory/sell-batch',
+        { uids: [...picked] },
+      );
+      setUser({
+        ...user,
+        balance: payload.balance,
+        inventory: user.inventory.filter((entry) => !payload.uids.includes(entry.uid)),
+      });
+      setPicked(new Set());
+      setSelectMode(false);
+      toast(`Продано ${payload.sold} шт. · +${money(payload.amount)} капель`, 'ok');
+      void refresh();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не удалось продать предметы', 'error');
+      void refresh();
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const history = useMemo(() => {
     const entries = user?.history ?? [];
@@ -555,9 +598,22 @@ export function Inventory() {
             {totals.count} шт. · лучший {money(totals.best)} капель · продажа на баланс за 90% цены рынка
           </p>
         </div>
-        <span className="invCount">
-          <Coins value={totals.value} size={12} />
-        </span>
+        <div className="invHeadActions">
+          <span className="invCount">
+            <Coins value={totals.value} size={12} />
+          </span>
+          {totals.count > 1 && (
+            <button
+              className="btn btnSm"
+              onClick={() => {
+                setSelectMode((current) => !current);
+                setPicked(new Set());
+              }}
+            >
+              {selectMode ? 'Отменить выбор' : 'Выбрать несколько'}
+            </button>
+          )}
+        </div>
       </div>
 
       {totals.count === 0 ? (
@@ -573,10 +629,29 @@ export function Inventory() {
         <div className="invGrid">
           {user.inventory.map((entry) => (
             <article
-              className="invCard"
+              className={`invCard${selectMode ? ' invCardSelectable' : ''}${picked.has(entry.uid) ? ' invCardPicked' : ''}`}
               key={entry.uid}
               style={{ ['--tier' as string]: RARITY_TINT[entry.item.rarity] }}
+              role={selectMode ? 'checkbox' : undefined}
+              aria-checked={selectMode ? picked.has(entry.uid) : undefined}
+              tabIndex={selectMode ? 0 : undefined}
+              onClick={selectMode ? () => togglePick(entry.uid) : undefined}
+              onKeyDown={
+                selectMode
+                  ? (event) => {
+                      if (event.key === ' ' || event.key === 'Enter') {
+                        event.preventDefault();
+                        togglePick(entry.uid);
+                      }
+                    }
+                  : undefined
+              }
             >
+              {selectMode && (
+                <span className="invPickMark" aria-hidden="true">
+                  {picked.has(entry.uid) ? <Check size={14} /> : null}
+                </span>
+              )}
               <div className="invArt">
                 <img src={entry.item.image} alt={entry.item.name} loading="lazy" referrerPolicy="no-referrer" />
               </div>
@@ -585,22 +660,54 @@ export function Inventory() {
               <span className="invWear">
                 {RARITY_RU[entry.item.rarity]} · {WEAR_RU[entry.item.wear] ?? entry.item.wear} · {floatText(entry.item.float)}
               </span>
-              <div className="invFoot">
-                <Coins className="invPrice" value={entry.item.price} size={11} />
-                <button
-                  className="btn btnSm btnGreen"
-                  title={`Продать за ${money(Math.floor(entry.item.price * 0.9))} капель`}
-                  onClick={() => void sell(entry.uid, entry.item.price)}
-                  disabled={busy === entry.uid}
-                >
-                  {busy === entry.uid ? '…' : `Продать +${money(Math.floor(entry.item.price * 0.9))}`}
-                </button>
-              </div>
-              <button className="btn btnSm invWithdrawBtn" onClick={() => openWithdraw(entry)}>
-                <Send size={13} /> Вывести в Steam
-              </button>
+              {!selectMode && (
+                <>
+                  <div className="invFoot">
+                    <Coins className="invPrice" value={entry.item.price} size={11} />
+                    <button
+                      className="btn btnSm btnGreen"
+                      title={`Продать за ${money(Math.floor(entry.item.price * 0.9))} капель`}
+                      onClick={() => void sell(entry.uid, entry.item.price)}
+                      disabled={busy === entry.uid}
+                    >
+                      {busy === entry.uid ? '…' : `Продать +${money(Math.floor(entry.item.price * 0.9))}`}
+                    </button>
+                  </div>
+                  <button className="btn btnSm invWithdrawBtn" onClick={() => openWithdraw(entry)}>
+                    <Send size={13} /> Вывести в Steam
+                  </button>
+                </>
+              )}
             </article>
           ))}
+        </div>
+      )}
+
+      {selectMode && (
+        <div className="invBulkBar" role="region" aria-label="Пакетная продажа">
+          <span className="invBulkSummary">
+            {picked.size > 0
+              ? `${picked.size} шт. · +${money(pickedAmount)} капель`
+              : 'Отметьте предметы — продадим за 90% цены рынка'}
+          </span>
+          <div className="invBulkActions">
+            <button
+              className="btn btnSm"
+              onClick={() => setPicked(new Set((user.inventory ?? []).map((entry) => entry.uid)))}
+            >
+              Все
+            </button>
+            <button className="btn btnSm" onClick={() => setPicked(new Set())} disabled={picked.size === 0}>
+              Снять
+            </button>
+            <button
+              className="btn btnSm btnGreen"
+              onClick={() => void sellPicked()}
+              disabled={picked.size === 0 || bulkBusy}
+            >
+              {bulkBusy ? 'Продаём…' : `Продать${picked.size ? ` (${picked.size})` : ''}`}
+            </button>
+          </div>
         </div>
       )}
 

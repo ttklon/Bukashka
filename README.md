@@ -117,7 +117,7 @@ API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/ap
 `/api/admin/overview`, `/api/admin/users`, `/api/admin/users/:id/{adjust,block}`, `/api/admin/audit`,
 `/api/admin/deposits`, `/api/admin/deposits/:id/{accept,reject}`, `/api/admin/invoices`,
 `/api/admin/tickets`, `/api/admin/session` (2FA),
-`/api/inventory/:uid/sell`, `/api/battles/join` (по коду приватного лобби), `/api/admin/ledger/{reconcile,backfill}`, `/api/admin/promos`, `/api/feed`, `/api/feed/stream` (SSE), `/api/stats`.
+`/api/inventory/:uid/sell`, `/api/inventory/sell-batch`, `/api/battles/join` (по коду приватного лобби), `/api/admin/ledger/{reconcile,backfill}`, `/api/admin/promos`, `/api/feed`, `/api/feed/stream` (SSE), `/api/stats`.
 
 ## Структура
 
