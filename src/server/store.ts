@@ -364,6 +364,16 @@ export function userBySession(token?: string): User | null {
   return users.get(session.userId) ?? null;
 }
 
+/** Сколько живых сессий у профиля (для админки и антифрода). */
+export function userSessionsCount(userId: string): number {
+  const now = Date.now();
+  let count = 0;
+  for (const session of sessions.values()) {
+    if (session.userId === userId && new Date(session.expiresAt).getTime() > now) count += 1;
+  }
+  return count;
+}
+
 /** Выйти на всех устройствах: `keepToken` оставляет текущую сессию, если нужно. */
 export function dropUserSessions(userId: string, keepToken?: string): number {
   let dropped = 0;

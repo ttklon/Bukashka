@@ -27,6 +27,7 @@ interface AdminUser {
   inventoryValue: number;
   stats: { opened: number; spent: number; won: number; best: number; upgrades: number };
   promos: string[];
+  sessions: number;
   nonce: number;
   depositedTotal: number;
   withdrawals: number;
@@ -147,6 +148,7 @@ export function Admin() {
   const [promoUses, setPromoUses] = useState('10');
   const [promoExpires, setPromoExpires] = useState('');
   const [promoBusy, setPromoBusy] = useState(false);
+  const [sessionsBusy, setSessionsBusy] = useState(false);
 
   const fail = useCallback(
     (error: unknown) => {
@@ -262,6 +264,25 @@ export function Admin() {
       setPromos((list) => list.map((entry) => (entry.id === promo.id ? data.promo : entry)));
     } catch (error) {
       fail(error);
+    }
+  };
+
+  const revokeSessions = async () => {
+    if (!selected || !token) return;
+    setSessionsBusy(true);
+    try {
+      const data = await api.post<{ dropped: number; sessions: number }>(
+        `/api/admin/users/${selected.id}/sessions/revoke`,
+        {},
+        adminHeaders(token),
+      );
+      setSelected({ ...selected, sessions: data.sessions });
+      toast(`Закрыто сессий: ${data.dropped}`, 'ok');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setSessionsBusy(false);
     }
   };
 
@@ -841,6 +862,10 @@ export function Admin() {
                       <dd>{selected.promos.length ? selected.promos.join(', ') : '—'}</dd>
                     </div>
                     <div>
+                      <dt>Сессии</dt>
+                      <dd>{selected.sessions}</dd>
+                    </div>
+                    <div>
                       <dt>nonce</dt>
                       <dd>{selected.nonce}</dd>
                     </div>
@@ -885,6 +910,17 @@ export function Admin() {
                       </div>
                     </div>
                   )}
+
+                  <div className="adminActions">
+                    <button
+                      className="btn btnSm"
+                      onClick={() => void revokeSessions()}
+                      disabled={sessionsBusy || selected.sessions === 0}
+                      title="Закрыть все сессии профиля: пользователю придётся войти заново"
+                    >
+                      {sessionsBusy ? 'Закрываем…' : `Закрыть сессии (${selected.sessions})`}
+                    </button>
+                  </div>
 
                   {selected.flags.length > 0 && (
                     <div className="adminFlags">

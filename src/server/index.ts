@@ -99,6 +99,7 @@ import {
   userById,
   userBySession,
   userBySteamId,
+  userSessionsCount,
 } from './store.ts';
 import { createProviderPayment, fetchProviderPayment, paymentsConfigured } from './payments.ts';
 import { checkWebhookSource, parseAllowlist } from './webhook.ts';
@@ -2676,6 +2677,7 @@ function adminView(user: User, everyone: User[] = allUsers()) {
     inventoryValue: user.inventory.reduce((sum, entry) => sum + entry.item.price, 0),
     stats: user.stats,
     promos: user.promos,
+    sessions: userSessionsCount(user.id),
     nonce: user.nonce,
     depositedTotal: user.depositedTotal,
     withdrawals: user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length,
@@ -3215,6 +3217,23 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_tickets_open', 'Открытых обращений', 'gauge', [['', allTickets().filter((ticket) => ticket.status !== 'closed').length]]);
   reply.type('text/plain; version=0.0.4; charset=utf-8');
   return `${lines.join('\n')}\n`;
+});
+
+app.post('/api/admin/users/:id/sessions/revoke', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const user = userById(id);
+  if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'not_found' });
+  const dropped = dropUserSessions(id);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'admin_sessions_revoked',
+    target: `${user.name} (${id.slice(0, 8)})`,
+    detail: `закрыто сессий: ${dropped}`,
+  });
+  return { ok: true, dropped, sessions: userSessionsCount(id) };
 });
 
 /* ─────────────────────────── промокоды (админка) ─────────────────────────── */
