@@ -84,6 +84,7 @@ interface UserPayload {
 }
 interface BattleView {
   id: string;
+  caseName?: string;
   status: 'waiting' | 'finished' | 'cancelled';
   winnerId: string | null;
   winnerName: string | null;
@@ -257,6 +258,18 @@ async function main() {
       totalItems >= 2 &&
       bobAfterJoin.balance < 5000,
     `${finished.winnerName} · банк ${totalItems} скина`,
+  );
+
+  // Публичная страница баттла с OG-мета
+  const battlePage = await fetch(`${BASE}/battle/${battleId}`);
+  const battleHtml = await battlePage.text();
+  check(
+    'страница баттла',
+    battlePage.status === 200 &&
+      battleHtml.includes('og:title') &&
+      battleHtml.includes(finished.winnerName ?? '—') &&
+      battleHtml.includes('og:image'),
+    `HTTP ${battlePage.status}`,
   );
 
   // Выход на всех устройствах

@@ -3485,6 +3485,20 @@ app.setNotFoundHandler(async (req, reply) => {
         if (html) return reply.type('text/html; charset=utf-8').send(html);
       }
     }
+    if (path.startsWith('/battle/')) {
+      const battle = battleById(path.slice('/battle/'.length));
+      if (battle && (battle.visibility !== 'private' || battle.status === 'finished')) {
+        const finished = battle.status === 'finished';
+        const title = finished
+          ? `Баттл «${battle.caseName}»: победил ${battle.winnerName ?? '—'} | BUBS DROP`
+          : `Баттл «${battle.caseName}» — BUBS DROP`;
+        const description = finished
+          ? `${battle.players.length} игрока, банк ${battle.totalValue} капель. Проверяемый сид, победитель забирает все скины.`
+          : `Лобби на ${battle.seats} игрока, ставка ${battle.price} капель. Присоединяйтесь к баттлу на BUBS DROP.`;
+        const html = renderShell(req, { title, description, image: battle.caseImage, path });
+        if (html) return reply.type('text/html; charset=utf-8').send(html);
+      }
+    }
     if (path.startsWith('/case/')) {
       const details = getCase(path.slice('/case/'.length));
       if (details) {

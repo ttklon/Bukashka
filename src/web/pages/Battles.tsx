@@ -17,7 +17,7 @@ interface BattlePlayerView {
   roll: string | null;
 }
 
-interface BattleView {
+export interface BattleView {
   id: string;
   caseId: string;
   caseName: string;
@@ -182,6 +182,9 @@ function BattleResult({ battle, onClose }: { battle: BattleView; onClose: () => 
 
         <div className="modalActions">
           {battle.mine && <Link className="btn btnSm" to="/inventory">В инвентарь</Link>}
+          <Link className="btn btnSm" to={`/battle/${battle.id}`}>
+            Страница баттла
+          </Link>
           <button className="btn btnGreen btnSm" onClick={onClose}>
             {state.done ? 'Понятно' : 'Смотреть вскрытие'}
           </button>

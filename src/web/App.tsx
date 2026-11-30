@@ -24,6 +24,7 @@ import { Policy } from './pages/Policies.tsx';
 import { Contract } from './pages/Contract.tsx';
 import { Battles } from './pages/Battles.tsx';
 import { Drop } from './pages/Drop.tsx';
+import { Battle } from './pages/Battle.tsx';
 import { Top } from './pages/Top.tsx';
 
 function initials(name: string) {
@@ -900,9 +901,11 @@ function Routes() {
   const path = usePath();
   const caseMatch = path.match(/^\/case\/([^/]+)$/);
   const dropMatch = path.match(/^\/drop\/([^/]+)$/);
+  const battleMatch = path.match(/^\/battle\/([^/]+)$/);
 
   if (caseMatch) return <CasePage id={decodeURIComponent(caseMatch[1])} />;
   if (dropMatch) return <Drop id={decodeURIComponent(dropMatch[1])} />;
+  if (battleMatch) return <Battle id={decodeURIComponent(battleMatch[1])} />;
   if (path === '/upgrade') return <Upgrade />;
   if (path === '/contract') return <Contract />;
   if (path === '/battles') return <Battles />;
