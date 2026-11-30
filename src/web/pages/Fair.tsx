@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import type { CaseDetails, CaseItem } from '../../shared/types.ts';
 import { pickCaseItem, unitFromHex, wearFromFloat } from '../../shared/provable.ts';
+import { CONTRACT_BAND_HIGH, CONTRACT_BAND_LOW, contractFactor } from '../../shared/economy.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
@@ -206,6 +207,140 @@ function RollVerifier() {
             </div>
           </div>
         )}
+      </div>
+    </section>
+  );
+}
+
+/** Раскладка: один ролл задаёт множитель, цену цели и, значит, ближайший предмет. */
+function ContractVerifier() {
+  const [serverSeed, setServerSeed] = useState('');
+  const [clientSeed, setClientSeed] = useState('');
+  const [nonce, setNonce] = useState('1');
+  const [stakeValue, setStakeValue] = useState('');
+  const [expectedHash, setExpectedHash] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<{
+    roll: string;
+    factor: number;
+    targetPrice: number;
+    hashOk: boolean | null;
+  } | null>(null);
+
+  const verify = async () => {
+    setError('');
+    setResult(null);
+    const seed = serverSeed.trim();
+    const client = clientSeed.trim();
+    const index = Math.round(Number(nonce));
+    const stake = Math.round(Number(stakeValue));
+    if (!seed || !client) return setError('Нужны оба сида: раскрытый серверный и клиентский');
+    if (!Number.isInteger(index) || index < 0) return setError('Nonce — целое число от 0');
+    if (!Number.isFinite(stake) || stake <= 0) return setError('Сумма набора — положительное число капель');
+    setBusy(true);
+    try {
+      // contract: provableRoll(secret, clientSeed, nonce, `contract:${stakeValue}`)
+      const roll = await hmacHex(seed, `${client}:${index}:contract:${stake}`);
+      const factor = contractFactor(unitFromHex(roll, 0), CONTRACT_BAND_LOW, CONTRACT_BAND_HIGH);
+      const targetPrice = Math.max(1, Math.round(stake * factor));
+      let hashOk: boolean | null = null;
+      if (expectedHash.trim()) hashOk = (await sha256Hex(seed)) === expectedHash.trim().toLowerCase();
+      setResult({ roll, factor, targetPrice, hashOk });
+    } catch {
+      setError('Не получилось пересчитать');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="section verifySection" id="contract-verify" aria-labelledby="contract-verify-title">
+      <div className="sectionHead">
+        <div>
+          <span className="eyebrow">Раскладки</span>
+          <h2 className="sectionTitle" id="contract-verify-title">
+            Проверьте множитель раскладки
+          </h2>
+        </div>
+        <p className="sectionHint">
+          Сумма набора и nonce из истории профиля дают множитель. Предмет — ближайший по цене к получившейся сумме.
+        </p>
+      </div>
+
+      <div className="verifyCard">
+        <div className="verifyForm">
+          <label className="field">
+            <span>Раскрытый серверный сид</span>
+            <input
+              value={serverSeed}
+              onChange={(event) => setServerSeed(event.target.value)}
+              placeholder="64 hex-символа"
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </label>
+          <label className="field">
+            <span>Клиентский сид</span>
+            <input
+              value={clientSeed}
+              onChange={(event) => setClientSeed(event.target.value)}
+              placeholder="из профиля или старый"
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </label>
+          <label className="field verifyNonce">
+            <span>Nonce</span>
+            <input inputMode="numeric" value={nonce} onChange={(event) => setNonce(event.target.value)} />
+          </label>
+          <label className="field">
+            <span>Сумма набора, ₽</span>
+            <input inputMode="numeric" value={stakeValue} onChange={(event) => setStakeValue(event.target.value)} />
+          </label>
+          <label className="field">
+            <span>sha256(сида) · необязательно</span>
+            <input
+              value={expectedHash}
+              onChange={(event) => setExpectedHash(event.target.value)}
+              placeholder="проверим, что сид ваш"
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </label>
+          <button className="btn btnGreen verifyButton" onClick={() => void verify()} disabled={busy}>
+            <Search size={15} /> {busy ? 'Считаем…' : 'Пересчитать'}
+          </button>
+        </div>
+
+        {error && <p className="verifyError">{error}</p>}
+
+        {result && (
+          <div className="verifyResult">
+            <div>
+              <span className="verifyLabel">HMAC-ролл</span>
+              <code className="verifyRoll">{result.roll}</code>
+              {result.hashOk !== null && (
+                <span className={`verifyHash${result.hashOk ? ' verifyHashOk' : ' verifyHashBad'}`}>
+                  {result.hashOk ? <Check size={14} /> : null}
+                  {result.hashOk ? 'хеш сида совпал' : 'хеш сида не совпал'}
+                </span>
+              )}
+            </div>
+            <div className="verifyItem">
+              <div>
+                <b>множитель ×{result.factor.toFixed(3)}</b>
+                <span>вилка {Math.round(CONTRACT_BAND_LOW * 100)}–{Math.round(CONTRACT_BAND_HIGH * 100)}%</span>
+                <em>цель ≈ {money(result.targetPrice)} ₽</em>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <p className="verifyNote">
+          Формула: <code>HMAC_SHA256(seed, clientSeed + ":" + nonce + ":contract:" + сумма)</code>, затем{' '}
+          <code>u = int(roll[0..8], 16) / 2^32</code> и <code>factor = 0.6 + 0.6 · u</code>.
+        </p>
       </div>
     </section>
   );
@@ -523,6 +658,8 @@ export function Fair() {
       <RollVerifier />
 
       <BattleVerifier />
+
+      <ContractVerifier />
 
       <section className="section" aria-labelledby="contract-fair">
         <div className="sectionHead">

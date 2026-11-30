@@ -41,7 +41,14 @@ import {
   skinByMarketHashName,
 } from '../shared/catalog.ts';
 import { CURRENCY } from '../shared/currency.ts';
-import { contractFactor, UPGRADE_MAX_CHANCE, UPGRADE_MIN_CHANCE, upgradeChance } from '../shared/economy.ts';
+import {
+  CONTRACT_BAND_HIGH,
+  CONTRACT_BAND_LOW,
+  contractFactor,
+  UPGRADE_MAX_CHANCE,
+  UPGRADE_MIN_CHANCE,
+  upgradeChance,
+} from '../shared/economy.ts';
 import {
   checkPromo,
   normalizePromoCode,
@@ -1573,8 +1580,6 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
 
 const CONTRACT_MIN_ITEMS = 3;
 const CONTRACT_MAX_ITEMS = 10;
-const CONTRACT_BAND_LOW = 0.6;
-const CONTRACT_BAND_HIGH = 1.2;
 
 app.post('/api/contract', async (req, reply) => {
   const user = requireUser(req, reply);

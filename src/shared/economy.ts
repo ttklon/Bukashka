@@ -18,6 +18,10 @@ export function upgradeChance(stakeValue: number, targetPrice: number, edge: num
   return chance < UPGRADE_MIN_CHANCE ? null : chance;
 }
 
+/** Вилка раскладки: в среднем 90%, но не ниже 60% и не выше 120% от суммы набора. */
+export const CONTRACT_BAND_LOW = 0.6;
+export const CONTRACT_BAND_HIGH = 1.2;
+
 /** Множитель раскладки: от `low` до `high` в зависимости от ролла (0…1). */
 export function contractFactor(unit: number, low: number, high: number): number {
   const safe = Number.isFinite(unit) ? Math.min(1, Math.max(0, unit)) : 0;
