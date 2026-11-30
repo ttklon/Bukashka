@@ -273,7 +273,7 @@ function OpeningOverlay({
                   key={entry.item.uid}
                   style={{ ['--tier' as string]: RARITY_TINT[entry.item.item.rarity] }}
                 >
-                  <img src={entry.item.item.image} alt={entry.item.item.name} referrerPolicy="no-referrer" />
+                  <img loading="lazy" decoding="async" src={entry.item.item.image} alt={entry.item.item.name} referrerPolicy="no-referrer" />
                   <span>{shortName(entry.item.item.name)}</span>
                   <Coins value={entry.item.item.price} size={10} />
                 </div>
@@ -309,7 +309,7 @@ function OpeningOverlay({
               style={{ ['--tier' as string]: RARITY_TINT[result.item.item.rarity] }}
             >
               <div className="resultArt">
-                <img src={result.item.item.image} alt={result.item.item.name} referrerPolicy="no-referrer" />
+                <img loading="lazy" decoding="async" src={result.item.item.image} alt={result.item.item.name} referrerPolicy="no-referrer" />
               </div>
               <div>
                 <span className="resultKicker">
@@ -489,7 +489,7 @@ export function CasePage({ id }: { id: string }) {
           </div>
         ))}
         <div className="arcCase">
-          <img src={data.image} alt={data.name} referrerPolicy="no-referrer" />
+          <img loading="eager" decoding="async" fetchPriority="high" src={data.image} alt={data.name} referrerPolicy="no-referrer" />
         </div>
         {arcItems.slice(3).map((entry) => (
           <div className="arcItem" key={entry.skin.id} style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}>

@@ -10,6 +10,7 @@ import type { CaseSummary, Item, NotificationItem } from '../shared/types.ts';
 import { useCountUp } from './lib/useCountUp.ts';
 import { getVolume, setVolume } from './lib/sound.ts';
 import { Sidebar } from './components/Sidebar.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { Home } from './pages/Home.tsx';
 
 /**
@@ -32,6 +33,7 @@ const Battles = lazy(() => import('./pages/Battles.tsx').then((module) => ({ def
 const Drop = lazy(() => import('./pages/Drop.tsx').then((module) => ({ default: module.Drop })));
 const Battle = lazy(() => import('./pages/Battle.tsx').then((module) => ({ default: module.Battle })));
 const Top = lazy(() => import('./pages/Top.tsx').then((module) => ({ default: module.Top })));
+const Race = lazy(() => import('./pages/Race.tsx').then((module) => ({ default: module.Race })));
 
 function initials(name: string) {
   return name
@@ -96,6 +98,9 @@ function Header() {
           <Link className="navLink" to="/top" aria-current={isActive('/top') ? 'page' : undefined}>
             Топ
           </Link>
+          <Link className="navLink" to="/race" aria-current={isActive('/race') ? 'page' : undefined}>
+            Гонка
+          </Link>
           <Link className="navLink" to="/bonus" aria-current={isActive('/bonus') ? 'page' : undefined}>
             Бонусы
           </Link>
@@ -128,7 +133,7 @@ function Header() {
               <Link to="/inventory" className="iconBtn" aria-label={`Профиль ${user.name}`} title={user.name}>
                 <span className={`avatarDot${user.avatar ? ' avatarDotImage' : ''}`} aria-hidden="true">
                   {user.avatar ? (
-                    <img src={user.avatar} alt="" referrerPolicy="no-referrer" />
+                    <img loading="lazy" decoding="async" src={user.avatar} alt="" referrerPolicy="no-referrer" />
                   ) : (
                     initials(user.name) || 'B'
                   )}
@@ -919,6 +924,7 @@ function Routes() {
   if (path === '/contract') return <Contract />;
   if (path === '/battles') return <Battles />;
   if (path === '/top') return <Top />;
+  if (path === '/race') return <Race />;
   if (path === '/bonus') return <Bonus />;
   if (path === '/rewards') return <Rewards />;
   if (path === '/admin') return <Admin />;
@@ -1031,7 +1037,9 @@ export function App() {
               </div>
             }
           >
-            <Routes />
+            <ErrorBoundary>
+              <Routes />
+            </ErrorBoundary>
           </Suspense>
         </main>
         <Footer />

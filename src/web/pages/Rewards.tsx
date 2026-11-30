@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Gift, LogIn, Sparkles, Trophy, Users } from 'lucide-react';
+import { ArrowRight, Check, Copy, Gift, LogIn, Sparkles, Trophy, Users } from 'lucide-react';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
+import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { Coins } from '../components/Coins.tsx';
 
@@ -175,6 +176,19 @@ export function Rewards() {
         Уровень растёт от оборота, а не от случайных кликов. Рейкбек — процент от ставок недели, квесты — три
         задания в день. Никаких скрытых условий: формулы ниже и в правилах.
       </p>
+
+      <Link className="raceTeaser" to="/race">
+        <span className="raceTeaserIcon" aria-hidden="true">
+          <Trophy size={18} />
+        </span>
+        <div>
+          <b>Гонка недели</b>
+          <span>Фонд из маржи недели делится между топ-3 по обороту. Понедельник — автоматическая выплата.</span>
+        </div>
+        <span className="raceTeaserCta">
+          Таблица <ArrowRight size={14} aria-hidden="true" />
+        </span>
+      </Link>
 
       {!data ? (
         <div className="empty" aria-busy="true">

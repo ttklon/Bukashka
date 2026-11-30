@@ -210,7 +210,7 @@ function RollVerifier() {
               )}
             </div>
             <div className="verifyItem">
-              <img src={result.item.skin.image} alt="" />
+              <img loading="lazy" decoding="async" src={result.item.skin.image} alt="" />
               <div>
                 <b>{result.item.skin.name}</b>
                 <span>
@@ -500,7 +500,7 @@ function BattleVerifier() {
               )}
             </div>
             <div className="verifyItem">
-              <img src={result.item.skin.image} alt="" referrerPolicy="no-referrer" />
+              <img loading="lazy" decoding="async" src={result.item.skin.image} alt="" referrerPolicy="no-referrer" />
               <div>
                 <b>{result.item.skin.name}</b>
                 <span>

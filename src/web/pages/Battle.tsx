@@ -16,7 +16,7 @@ function initial(name: string) {
 function Avatar({ player, size = 32 }: { player: { name: string; avatar: string }; size?: number }) {
   return (
     <span className={`battleAvatar${player.avatar ? ' battleAvatarImage' : ''}`} style={{ width: size, height: size }}>
-      {player.avatar ? <img src={player.avatar} alt="" referrerPolicy="no-referrer" /> : initial(player.name)}
+      {player.avatar ? <img loading="lazy" decoding="async" src={player.avatar} alt="" referrerPolicy="no-referrer" /> : initial(player.name)}
     </span>
   );
 }
@@ -134,7 +134,7 @@ export function Battle({ id }: { id: string }) {
 
       <section className="battlePageCard">
         <div className="battlePageHead">
-          <img src={battle.caseImage} alt="" />
+          <img loading="lazy" decoding="async" src={battle.caseImage} alt="" />
           <div>
             <span className="battlePageStatus" data-status={battle.status}>
               <Swords size={13} /> {statusLabel(battle)}

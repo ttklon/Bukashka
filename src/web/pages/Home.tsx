@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Gift, Search, Sparkles, X } from 'lucide-react';
+import { Check, Gift, Heart, Search, Sparkles, X } from 'lucide-react';
 import type { CaseSummary } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
@@ -17,24 +17,56 @@ const SORTS: { key: Sort; label: string }[] = [
   { key: 'new', label: 'Новые' },
 ];
 
-function CaseCard({ item, wide }: { item: CaseSummary; wide: boolean }) {
+function CaseCard({
+  item,
+  wide,
+  favorite,
+  onToggleFavorite,
+}: {
+  item: CaseSummary;
+  wide: boolean;
+  favorite: boolean;
+  onToggleFavorite: (id: string) => void;
+}) {
   return (
-    <Link
-      to={`/case/${item.id}`}
-      className={`caseCard${wide ? ' caseCardWide' : ''}`}
-      style={{ ['--accent' as string]: item.accent }}
-      aria-label={`${item.name}: открыть за ${money(item.price)} капель`}
-    >
-      <span className="caseArt">
-        <img src={item.image} alt={item.name} loading={wide ? 'eager' : 'lazy'} referrerPolicy="no-referrer" />
-      </span>
-      <span className="caseName">{item.name}</span>
-      <span className="casePricePill">
-        <DropGlyph size={11} />
-        {money(item.price)}
-      </span>
-    </Link>
+    <div className="caseCardWrap">
+      <Link
+        to={`/case/${item.id}`}
+        className={`caseCard${wide ? ' caseCardWide' : ''}`}
+        style={{ ['--accent' as string]: item.accent }}
+        aria-label={`${item.name}: открыть за ${money(item.price)} капель`}
+      >
+        <span className="caseArt">
+          <img src={item.image} alt={item.name} loading={wide ? 'eager' : 'lazy'} decoding="async" referrerPolicy="no-referrer" />
+        </span>
+        <span className="caseName">{item.name}</span>
+        <span className="casePricePill">
+          <DropGlyph size={11} />
+          {money(item.price)}
+        </span>
+      </Link>
+      <button
+        className={`caseFav${favorite ? ' isOn' : ''}`}
+        onClick={() => onToggleFavorite(item.id)}
+        aria-label={favorite ? `Убрать ${item.name} из избранного` : `Добавить ${item.name} в избранное`}
+        aria-pressed={favorite}
+        title={favorite ? 'В избранном' : 'В избранное'}
+      >
+        <Heart size={14} fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" />
+      </button>
+    </div>
   );
+}
+
+const FAV_KEY = 'bubs:favorites';
+
+function readFavorites(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FAV_KEY) ?? '[]');
+    return Array.isArray(raw) ? raw.filter((value) => typeof value === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 function stateFromUrl() {
@@ -108,12 +140,22 @@ export function Home() {
   const economy = useEconomy();
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [favorites, setFavorites] = useState<string[]>(readFavorites);
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [filters, setFilters] = useState(stateFromUrl);
   const { query, sort, minPrice, maxPrice } = filters;
   const setQuery = (value: string) => setFilters((prev) => ({ ...prev, query: value }));
   const setSort = (value: Sort) => setFilters((prev) => ({ ...prev, sort: value }));
   const setMinPrice = (value: string) => setFilters((prev) => ({ ...prev, minPrice: value }));
   const setMaxPrice = (value: string) => setFilters((prev) => ({ ...prev, maxPrice: value }));
+
+  const toggleFavorite = (id: string) => {
+    setFavorites((current) => {
+      const next = current.includes(id) ? current.filter((value) => value !== id) : [...current, id];
+      localStorage.setItem(FAV_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
 
   // Фильтры живут в адресе: ссылку на подборку можно отправить другу, назад/вперёд работают.
   useEffect(() => {
@@ -156,15 +198,19 @@ export function Home() {
     const from = Number(minPrice) || 0;
     const to = Number(maxPrice) || Number.POSITIVE_INFINITY;
     let list = cases.filter((item) => item.price >= from && item.price <= to);
+    if (onlyFavorites) list = list.filter((item) => favorites.includes(item.id));
     if (needle) list = list.filter((item) => item.name.toLowerCase().includes(needle));
     if (sort === 'cheap') list = [...list].sort((a, b) => a.price - b.price);
     if (sort === 'rich') list = [...list].sort((a, b) => b.topItem.price - a.topItem.price);
     if (sort === 'new') list = [...list].sort((a, b) => b.released.localeCompare(a.released));
     return list;
-  }, [cases, query, sort, minPrice, maxPrice]);
+  }, [cases, query, sort, minPrice, maxPrice, onlyFavorites, favorites]);
 
   const totalItems = cases.reduce((sum, item) => sum + item.items, 0);
-  const reset = () => setFilters({ query: '', sort: 'popular', minPrice: '', maxPrice: '' });
+  const reset = () => {
+    setFilters({ query: '', sort: 'popular', minPrice: '', maxPrice: '' });
+    setOnlyFavorites(false);
+  };
 
   return (
     <div className="container page home">
@@ -217,6 +263,12 @@ export function Home() {
           <b>Капля дня</b>
           <p>Ежедневные капли и промокоды без условий по депозиту.</p>
           <span className="modeCta">Забрать</span>
+        </Link>
+        <Link className="modeCard modeCardRace" to="/race">
+          <span className="modeKicker">гонка недели</span>
+          <b>Фонд за оборот</b>
+          <p>Доля маржи недели — первым трём игрокам. Фонд растёт в реальном времени.</p>
+          <span className="modeCta">Смотреть таблицу</span>
         </Link>
       </section>
 
@@ -283,6 +335,15 @@ export function Home() {
             ))}
           </div>
 
+          <button
+            className={`btn btnSm catalogFav${onlyFavorites ? ' isOn' : ''}`}
+            aria-pressed={onlyFavorites}
+            onClick={() => setOnlyFavorites((value) => !value)}
+          >
+            <Heart size={13} fill={onlyFavorites ? 'currentColor' : 'none'} aria-hidden="true" />
+            Избранное{favorites.length > 0 ? ` · ${favorites.length}` : ''}
+          </button>
+
           <button className="btn btnSm catalogReset" onClick={reset}>
             Сбросить
           </button>
@@ -298,13 +359,25 @@ export function Home() {
         <div className="caseGrid">
           {loading
             ? Array.from({ length: 10 }).map((_, index) => <div className="skeletonRow" key={index} />)
-            : visible.map((item, index) => <CaseCard key={item.id} item={item} wide={index === 2 && !query} />)}
+            : visible.map((item, index) => (
+                <CaseCard
+                  key={item.id}
+                  item={item}
+                  wide={index === 2 && !query && !onlyFavorites}
+                  favorite={favorites.includes(item.id)}
+                  onToggleFavorite={toggleFavorite}
+                />
+              ))}
         </div>
 
         {!loading && visible.length === 0 && (
           <div className="empty">
-            <h2>Ничего не нашлось</h2>
-            <p>Попробуйте другое название или расширьте диапазон цены.</p>
+            <h2>{onlyFavorites ? 'В избранном пусто' : 'Ничего не нашлось'}</h2>
+            <p>
+              {onlyFavorites
+                ? 'Нажмите на сердечко у кейса — он появится здесь и переживёт перезагрузку страницы.'
+                : 'Попробуйте другое название или расширьте диапазон цены.'}
+            </p>
             <button className="btn btnSm" onClick={reset}>
               Сбросить фильтры
             </button>

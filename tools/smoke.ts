@@ -317,6 +317,14 @@ async function main() {
     `HTTP ${battlePage.status}`,
   );
 
+  // Публичная гонка недели
+  const race = await alice.get<{ week?: { key?: string; pool?: number }; leaders?: unknown[] }>('/api/race');
+  check(
+    'гонка недели',
+    race.status === 200 && Boolean(race.data.week?.key) && Array.isArray(race.data.leaders),
+    `${race.data.week?.key ?? '—'} · фонд ${race.data.week?.pool ?? 0}`,
+  );
+
   // Выход на всех устройствах
   const logout = await alice.post('/api/me/logout-all');
   const afterLogout = await alice.get('/api/me');
@@ -330,6 +338,18 @@ async function main() {
     check('админка: сводка', overview.status === 200, `пользователей ${overview.data.totals?.users ?? '?'}`);
     const audit = await new Client().get<{ audit: unknown[] }>('/api/admin/audit', { 'x-admin-token': ADMIN_TOKEN });
     check('админка: аудит', audit.status === 200 && (audit.data.audit?.length ?? 0) > 0, `${audit.data.audit?.length ?? 0} записей`);
+    const autopilot = await new Client().get<{ jobs?: unknown[]; health?: { store?: string } }>('/api/admin/autopilot', {
+      'x-admin-token': ADMIN_TOKEN,
+    });
+    check(
+      'автопилот',
+      autopilot.status === 200 && (autopilot.data.jobs?.length ?? 0) >= 2,
+      `задач ${autopilot.data.jobs?.length ?? 0} · база ${autopilot.data.health?.store ?? '?'}`,
+    );
+    const raceAdmin = await new Client().get<{ config?: { poolPercent?: number } }>('/api/admin/race', {
+      'x-admin-token': ADMIN_TOKEN,
+    });
+    check('админка: гонка', raceAdmin.status === 200, `${raceAdmin.data.config?.poolPercent ?? '?'}% GGR`);
   } else {
     skip('админка', 'нет SMOKE_ADMIN_TOKEN');
   }

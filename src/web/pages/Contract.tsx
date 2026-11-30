@@ -108,7 +108,7 @@ export function Contract() {
                 onClick={() => toggle(entry)}
                 aria-label={`Убрать ${entry.item.name}`}
               >
-                <img src={entry.item.image} alt="" referrerPolicy="no-referrer" />
+                <img loading="lazy" decoding="async" src={entry.item.image} alt="" referrerPolicy="no-referrer" />
                 <span>{shortName(entry.item.name)}</span>
                 <i aria-hidden="true">
                   <X size={11} />
@@ -271,7 +271,7 @@ export function Contract() {
               className="resultItem"
               style={{ ['--tier' as string]: RARITY_TINT[result.item.item.rarity] }}
             >
-              <img src={result.item.item.image} alt={result.item.item.name} referrerPolicy="no-referrer" />
+              <img loading="lazy" decoding="async" src={result.item.item.image} alt={result.item.item.name} referrerPolicy="no-referrer" />
               <div>
                 <span className="resultKicker">{RARITY_RU[result.item.item.rarity]}</span>
                 <b>{shortName(result.item.item.name)}</b>

@@ -443,7 +443,7 @@ export function Inventory() {
       <section className="profileBar">
         <div className="profileWho">
           <span className="profileAvatar" aria-hidden="true">
-            {user.avatar ? <img src={user.avatar} alt="" referrerPolicy="no-referrer" /> : user.name.slice(0, 1).toUpperCase()}
+            {user.avatar ? <img loading="lazy" decoding="async" src={user.avatar} alt="" referrerPolicy="no-referrer" /> : user.name.slice(0, 1).toUpperCase()}
           </span>
           <div>
             <span className="eyebrow">Профиль</span>
@@ -1036,7 +1036,7 @@ export function Inventory() {
               className="withdrawPreview"
               style={{ ['--tier' as string]: RARITY_TINT[withdrawItem.item.rarity] }}
             >
-              <img src={withdrawItem.item.image} alt={withdrawItem.item.name} referrerPolicy="no-referrer" />
+              <img loading="lazy" decoding="async" src={withdrawItem.item.image} alt={withdrawItem.item.name} referrerPolicy="no-referrer" />
               <div>
                 <span className="resultKicker">{RARITY_RU[withdrawItem.item.rarity]}</span>
                 <b>{shortName(withdrawItem.item.name)}</b>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Ban, CheckCircle2, KeyRound, LogOut, Search, ShieldAlert, Wallet } from 'lucide-react';
+import { Ban, CheckCircle2, KeyRound, LogOut, RefreshCw, Search, ShieldAlert, ShieldCheck, Trophy, Wallet } from 'lucide-react';
 import type { AuditEntry, SkinDeposit, Ticket, WithdrawalRequest } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
@@ -156,6 +156,66 @@ interface AdminPromo {
   active: boolean;
 }
 
+interface AutopilotMoney {
+  stakes: number;
+  payout: number;
+  bonuses: number;
+  deposits: number;
+  ggr: number;
+  net: number;
+  active: number;
+  newUsers: number;
+}
+
+interface AutopilotJob {
+  id: 'ledger' | 'battles' | 'race';
+  label: string;
+  everyMs: number;
+  lastRunAt: string | null;
+  lastOk: boolean | null;
+  lastDetail: string;
+  running: boolean;
+  nextRunAt: string | null;
+}
+
+interface AutopilotAlerts {
+  id: string;
+  level: 'red' | 'amber' | 'info';
+  title: string;
+  detail: string;
+}
+
+interface Autopilot {
+  generatedAt: string;
+  automation: { enabled: boolean; battleTtlMinutes: number; priceSyncAuto: boolean; startedAt: string | null };
+  today: AutopilotMoney;
+  week: AutopilotMoney;
+  queues: {
+    pendingWithdrawals: number;
+    oldestWithdrawalHours: number;
+    pendingDeposits: number;
+    kycPending: number;
+    openTickets: number;
+  };
+  jobs: AutopilotJob[];
+  alerts: AutopilotAlerts[];
+  health: {
+    store: string;
+    sse: string;
+    payments: boolean;
+    steamLogin: boolean;
+    prices: { kind: string; updatedAt: string | null; source: string };
+    ledger: boolean | null;
+  };
+}
+
+interface AdminRace {
+  config: { enabled: boolean; poolPercent: number; maxPool: number; minPool: number; prizes: number[] };
+  week: { key: string; startAt: string; endAt: string; ggr: number; pool: number; prizePreview: number[] };
+  leaders: { place: number; name: string; wagered: number; prize: number }[];
+  past: { week: string; settledAt: string; ggr: number; pool: number; places: { place: number; name: string; prize: number }[] }[];
+}
+
 interface LedgerCheck {
   ok: boolean;
   checkedAt: string;
@@ -194,6 +254,11 @@ export function Admin() {
   const [ticketBusy, setTicketBusy] = useState<string | null>(null);
   const [code, setCode] = useState(adminCodeValue);
   const [ledgerCheck, setLedgerCheck] = useState<LedgerCheck | null>(null);
+  const [autopilot, setAutopilot] = useState<Autopilot | null>(null);
+  const [autoBusy, setAutoBusy] = useState<'ledger' | 'battles' | null>(null);
+  const [race, setRace] = useState<AdminRace | null>(null);
+  const [raceDraft, setRaceDraft] = useState<AdminRace['config'] | null>(null);
+  const [raceBusy, setRaceBusy] = useState<'save' | 'settle' | null>(null);
   const [ledgerBusy, setLedgerBusy] = useState<'check' | 'backfill' | null>(null);
   const [promos, setPromos] = useState<AdminPromo[]>([]);
   const [promoCode, setPromoCode] = useState('');
@@ -248,11 +313,64 @@ export function Admin() {
     }
   };
 
+  const saveRace = async () => {
+    if (!raceDraft) return;
+    setRaceBusy('save');
+    try {
+      const data = await api.put<AdminRace>('/api/admin/race', { config: raceDraft }, adminHeaders(token));
+      setRace(data);
+      setRaceDraft(data.config);
+      toast('Гонка сохранена: правила применятся к следующей неделе', 'ok');
+    } catch (error) {
+      fail(error);
+    } finally {
+      setRaceBusy(null);
+    }
+  };
+
+  const settleRace = async () => {
+    setRaceBusy('settle');
+    try {
+      const data = await api.post<{ created: boolean; result: { week: string; pool: number } }>(
+        '/api/admin/race/settle',
+        {},
+        adminHeaders(token),
+      );
+      const fresh = await api.get<AdminRace>('/api/admin/race', adminHeaders(token));
+      setRace(fresh);
+      setRaceDraft(fresh.config);
+      toast(
+        data.created
+          ? `Гонка ${data.result.week} рассчитана: фонд ${data.result.pool}`
+          : `Гонка ${data.result.week} уже была рассчитана`,
+        'ok',
+      );
+      await load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setRaceBusy(null);
+    }
+  };
+
+  const runAutomation = async (job: 'ledger' | 'battles') => {
+    setAutoBusy(job);
+    try {
+      await api.post('/api/admin/autopilot/run', { job }, adminHeaders(token));
+      await load(token, query);
+      toast(job === 'ledger' ? 'Леджер сверен' : 'Мёртвые лобби отменены', 'ok');
+    } catch (error) {
+      fail(error);
+    } finally {
+      setAutoBusy(null);
+    }
+  };
+
   const load = useCallback(
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list, queue, skinQueue, ticketQueue, chart, promoList, economyData] = await Promise.all([
+        const [head, list, queue, skinQueue, ticketQueue, chart, promoList, economyData, auto, raceData] = await Promise.all([
           api.get<Overview>('/api/admin/overview', adminHeaders(key)),
           api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, adminHeaders(key)),
           api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', adminHeaders(key)),
@@ -261,6 +379,8 @@ export function Admin() {
           api.get<SeriesPayload>('/api/admin/series?days=14', adminHeaders(key)),
           api.get<{ promos: AdminPromo[] }>('/api/admin/promos', adminHeaders(key)),
           api.get<EconomyPayload>('/api/admin/economy', adminHeaders(key)),
+          api.get<Autopilot>('/api/admin/autopilot', adminHeaders(key)),
+          api.get<AdminRace>('/api/admin/race', adminHeaders(key)),
         ]);
         setOverview(head);
         setUsers(list.users);
@@ -271,6 +391,9 @@ export function Admin() {
         setPromos(promoList.promos);
         setEconomy(economyData);
         setEconomyDraft(economyData.config);
+        setAutopilot(auto);
+        setRace(raceData);
+        setRaceDraft(raceData.config);
         setSelected((current) => {
           if (!current) return current;
           const fresh = list.users.find((user) => user.id === current.id);
@@ -634,6 +757,204 @@ export function Admin() {
           </button>
         </div>
       </div>
+
+      {autopilot && (
+        <section className="panel adminAutopilot" aria-label="Автопилот площадки">
+          <div className="historyHead">
+            <div>
+              <h2>Автопилот</h2>
+              <span className="historyHint">
+                {autopilot.automation.enabled
+                  ? `фоновые задачи включены · лобби отменяются через ${autopilot.automation.battleTtlMinutes} мин`
+                  : 'фоновые задачи выключены (AUTOMATION=off)'}
+                {' · '}обновлено {when(autopilot.generatedAt)}
+              </span>
+            </div>
+            <div className="adminHeadActions">
+              <button
+                className="btn btnSm"
+                onClick={() => void runAutomation('ledger')}
+                disabled={autoBusy !== null}
+              >
+                <ShieldCheck size={14} /> Проверить леджер
+              </button>
+              <button
+                className="btn btnSm"
+                onClick={() => void runAutomation('battles')}
+                disabled={autoBusy !== null}
+              >
+                <RefreshCw size={14} /> Отменить мёртвые лобби
+              </button>
+            </div>
+          </div>
+
+          {autopilot.alerts.length > 0 ? (
+            <ul className="autoAlerts">
+              {autopilot.alerts.map((alert) => (
+                <li key={alert.id} className={`autoAlert autoAlert-${alert.level}`}>
+                  <span className="autoDot" aria-hidden="true" />
+                  <div>
+                    <b>{alert.title}</b>
+                    <span>{alert.detail}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="autoAllGood">
+              <CheckCircle2 size={15} aria-hidden="true" /> Всё спокойно: очередей и ошибок нет.
+            </p>
+          )}
+
+          <div className="autoMoney">
+            <div>
+              <span>Чистая маржа сегодня</span>
+              <b className={autopilot.today.net >= 0 ? 'moneyPlus' : 'moneyMinus'}>{money(autopilot.today.net)}</b>
+            </div>
+            <div>
+              <span>Ставки сегодня</span>
+              <b>{money(autopilot.today.stakes)}</b>
+            </div>
+            <div>
+              <span>Бонусы сегодня</span>
+              <b className="moneyMinus">−{money(autopilot.today.bonuses)}</b>
+            </div>
+            <div>
+              <span>Играли сегодня</span>
+              <b>{autopilot.today.active}</b>
+            </div>
+            <div>
+              <span>Чистая маржа 7 дней</span>
+              <b className={autopilot.week.net >= 0 ? 'moneyPlus' : 'moneyMinus'}>{money(autopilot.week.net)}</b>
+            </div>
+            <div>
+              <span>Депозиты 7 дней</span>
+              <b>{money(autopilot.week.deposits)}</b>
+            </div>
+          </div>
+
+          <div className="autoFooter">
+            <div className="autoJobs">
+              {autopilot.jobs.map((job) => (
+                <span
+                  key={job.id}
+                  className={`autoJob${job.running ? ' isRunning' : job.lastOk === false ? ' isBad' : ''}`}
+                  title={job.lastDetail}
+                >
+                  <span className="autoDot" aria-hidden="true" />
+                  {job.label}
+                  <em>{job.lastRunAt ? when(job.lastRunAt) : 'ждёт первого запуска'}</em>
+                </span>
+              ))}
+            </div>
+            <div className="autoHealth">
+              <span className={autopilot.health.store === 'ok' ? 'isOk' : 'isBad'}>база</span>
+              <span className="isOk">SSE: {autopilot.health.sse}</span>
+              <span className={autopilot.health.payments ? 'isOk' : 'isBad'}>
+                {autopilot.health.payments ? 'оплата' : 'оплата не настроена'}
+              </span>
+              <span className={autopilot.health.steamLogin ? 'isOk' : 'isBad'}>Steam</span>
+              <span className={autopilot.health.prices.kind === 'steam' ? 'isOk' : 'isWarn'}>
+                цены: {autopilot.health.prices.kind === 'steam' ? 'Steam' : 'оценка'}
+              </span>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {race && raceDraft && (
+        <section className="panel adminRace" aria-label="Гонка недели">
+          <div className="historyHead">
+            <div>
+              <h2>Гонка недели</h2>
+              <span className="historyHint">
+                {race.week.key} · фонд {money(race.week.pool)} · участников {race.leaders.length} · GGR недели{' '}
+                {money(race.week.ggr)}
+              </span>
+            </div>
+            <div className="adminHeadActions">
+              <button className="btn btnSm" onClick={() => void settleRace()} disabled={raceBusy !== null}>
+                <Trophy size={14} /> Рассчитать прошлую неделю
+              </button>
+            </div>
+          </div>
+          <p className="adminHint">
+            Призовой фонд = процент от фактической маржи недели, но не выше потолка. Выплата идёт автоматически в
+            понедельник через леджер; повторный расчёт той же недели невозможен.
+          </p>
+          <div className="economyGrid">
+            <label className="field fieldCheck">
+              <input
+                type="checkbox"
+                checked={raceDraft.enabled}
+                onChange={(event) => setRaceDraft({ ...raceDraft, enabled: event.target.checked })}
+              />
+              <span>Акция включена</span>
+            </label>
+            <label className="field">
+              <span>Процент от GGR, %</span>
+              <input
+                type="number"
+                min={0}
+                max={20}
+                step={0.5}
+                value={raceDraft.poolPercent}
+                onChange={(event) => setRaceDraft({ ...raceDraft, poolPercent: Number(event.target.value) })}
+              />
+            </label>
+            <label className="field">
+              <span>Потолок фонда, капель</span>
+              <input
+                type="number"
+                min={0}
+                step={500}
+                value={raceDraft.maxPool}
+                onChange={(event) => setRaceDraft({ ...raceDraft, maxPool: Number(event.target.value) })}
+              />
+            </label>
+            <label className="field">
+              <span>Минимальный фонд, капель</span>
+              <input
+                type="number"
+                min={0}
+                step={100}
+                value={raceDraft.minPool}
+                onChange={(event) => setRaceDraft({ ...raceDraft, minPool: Number(event.target.value) })}
+              />
+            </label>
+          </div>
+          <div className="adminHeadActions" style={{ marginBlockStart: '0.6rem' }}>
+            <button className="btn btnPrimary btnSm" onClick={() => void saveRace()} disabled={raceBusy !== null}>
+              Сохранить правила гонки
+            </button>
+            <span className="historyHint">
+              призы: {raceDraft.prizes.map((share) => `${Math.round(share * 100)}%`).join(' / ')} фонда
+            </span>
+          </div>
+          {race.leaders.length > 0 && (
+            <table className="inviteTable economyTable" style={{ marginBlockStart: '0.7rem' }}>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Игрок</th>
+                  <th>Оборот</th>
+                  <th>Приз</th>
+                </tr>
+              </thead>
+              <tbody>
+                {race.leaders.slice(0, 10).map((leader) => (
+                  <tr key={`${leader.place}-${leader.name}`}>
+                    <td>{leader.place}</td>
+                    <td>{leader.name}</td>
+                    <td>{money(leader.wagered)}</td>
+                    <td>{leader.prize > 0 ? money(leader.prize) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      )}
 
       {overview && (
         <>

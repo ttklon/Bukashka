@@ -90,7 +90,7 @@ export function Drop({ id }: { id: string }) {
 
       <article className="dropCard" style={{ ['--tier' as string]: tint }}>
         <div className="dropArt">
-          <img src={drop.item.image} alt={drop.item.name} referrerPolicy="no-referrer" />
+          <img loading="eager" decoding="async" src={drop.item.image} alt={drop.item.name} referrerPolicy="no-referrer" />
         </div>
         <div className="dropInfo">
           <span className="dropKicker">
@@ -132,7 +132,7 @@ export function Drop({ id }: { id: string }) {
           <div className="dropOwner">
             <span className={`dropAvatar${drop.avatar ? ' dropAvatarImage' : ''}`} aria-hidden="true">
               {drop.avatar ? (
-                <img src={drop.avatar} alt="" referrerPolicy="no-referrer" />
+                <img loading="lazy" decoding="async" src={drop.avatar} alt="" referrerPolicy="no-referrer" />
               ) : (
                 (drop.userName[0] ?? 'B').toUpperCase()
               )}

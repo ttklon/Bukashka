@@ -54,7 +54,7 @@ function initial(name: string) {
 function Avatar({ player, size = 34 }: { player: { name: string; avatar: string }; size?: number }) {
   return (
     <span className={`battleAvatar${player.avatar ? ' battleAvatarImage' : ''}`} style={{ width: size, height: size }}>
-      {player.avatar ? <img src={player.avatar} alt="" referrerPolicy="no-referrer" /> : initial(player.name)}
+      {player.avatar ? <img loading="lazy" decoding="async" src={player.avatar} alt="" referrerPolicy="no-referrer" /> : initial(player.name)}
     </span>
   );
 }

@@ -43,7 +43,7 @@ function Owner({ drop }: { drop: TopDrop }) {
   return (
     <span className="topOwner">
       <span className={`topAvatar${drop.avatar ? ' topAvatarImage' : ''}`} aria-hidden="true">
-        {drop.avatar ? <img src={drop.avatar} alt="" referrerPolicy="no-referrer" /> : (drop.userName[0] ?? 'B').toUpperCase()}
+        {drop.avatar ? <img loading="lazy" decoding="async" src={drop.avatar} alt="" referrerPolicy="no-referrer" /> : (drop.userName[0] ?? 'B').toUpperCase()}
       </span>
       {drop.userName}
     </span>

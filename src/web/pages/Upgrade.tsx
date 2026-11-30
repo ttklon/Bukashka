@@ -327,7 +327,7 @@ export function Upgrade() {
                   onClick={() => toggleStake(entry)}
                   aria-label={`Убрать ${entry.item.name}`}
                 >
-                  <img src={entry.item.image} alt="" referrerPolicy="no-referrer" />
+                  <img loading="lazy" decoding="async" src={entry.item.image} alt="" referrerPolicy="no-referrer" />
                   <span>{shortName(entry.item.name)}</span>
                   <Coins value={entry.item.price} size={10} />
                   <i className="stakeRemove" aria-hidden="true">
@@ -391,7 +391,7 @@ export function Upgrade() {
           </header>
           {target ? (
             <div className="targetCard" style={{ ['--tier' as string]: RARITY_TINT[target.rarity] }}>
-              <img src={target.image} alt={target.name} referrerPolicy="no-referrer" />
+              <img loading="lazy" decoding="async" src={target.image} alt={target.name} referrerPolicy="no-referrer" />
               <b>{shortName(target.name)}</b>
               <span className="targetMeta">
                 {RARITY_RU[target.rarity]} · {WEAR_RU[target.wear] ?? target.wear}
@@ -494,7 +494,7 @@ export function Upgrade() {
             </div>
 
             <div className={`resultItem${result.won ? '' : ' dimmed'}`} style={{ ['--tier' as string]: RARITY_TINT[result.target.rarity] }}>
-              <img src={result.target.image} alt={result.target.name} referrerPolicy="no-referrer" />
+              <img loading="lazy" decoding="async" src={result.target.image} alt={result.target.name} referrerPolicy="no-referrer" />
               <div>
                 <span className="resultKicker">{RARITY_RU[result.target.rarity]}</span>
                 <b>{shortName(result.target.name)}</b>

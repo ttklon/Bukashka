@@ -552,11 +552,27 @@ export function dropSession(token?: string) {
   emitSession({ action: 'drop', token });
 }
 
+/**
+ * Наблюдатель за историей: агрегаты (например, выплаты гонки) должны считать
+ * каждый дроп, а не только последние 60 строк, которые остаются в профиле.
+ */
+let historyHook: ((user: User, entry: HistoryEntry) => void) | null = null;
+let ledgerHook: ((user: User, entry: LedgerEntry) => void) | null = null;
+
+export function setHistoryHook(hook: ((user: User, entry: HistoryEntry) => void) | null) {
+  historyHook = hook;
+}
+
+export function setLedgerHook(hook: ((user: User, entry: LedgerEntry) => void) | null) {
+  ledgerHook = hook;
+}
+
 export function addHistory(user: User, entry: HistoryEntry) {
   if (!user.history) user.history = [];
   user.history.unshift(entry);
   if (user.history.length > 60) user.history.length = 60;
   dirty.users.add(user.id);
+  historyHook?.(user, entry);
 }
 
 export function createInvoice(userId: string, amount: number, provider: string): Invoice {
@@ -849,6 +865,7 @@ export function applyBalance(
   user.ledger.unshift(entry);
   if (user.ledger.length > 200) user.ledger.length = 200;
   dirty.users.add(user.id);
+  ledgerHook?.(user, entry);
   pendingLedger.push({
     id: entry.id,
     userId: user.id,

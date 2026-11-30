@@ -99,6 +99,8 @@ import {
   allTickets,
   notify,
   saveTicket,
+  setHistoryHook,
+  setLedgerHook,
   ticketById,
   ticketsFor,
   userByRefCode,
@@ -138,7 +140,25 @@ import {
   userBySteamId,
   userSessionsCount,
 } from './store.ts';
+import {
+  flushMoneyDays,
+  moneyTrackingSince,
+  trackHistoryMoney,
+  trackLedgerMoney,
+  trackedDay,
+  trackedRange,
+} from './money-tracker.ts';
 import { createProviderPayment, fetchProviderPayment, paymentsConfigured } from './payments.ts';
+import {
+  DEFAULT_RACE,
+  isoWeekKey,
+  normalizeRaceConfig,
+  previousWeekWindow,
+  racePool,
+  splitPrize,
+  type RaceConfig,
+  type RaceResult,
+} from '../shared/race.ts';
 import { checkWebhookSource, parseAllowlist } from './webhook.ts';
 import { fetchSteamInventory } from './steam.ts';
 import { totpSecretFrom, verifyTotp } from './totp.ts';
@@ -173,6 +193,8 @@ const counters = {
   welcomeBonuses: 0,
   levelRewards: 0,
   economyUpdates: 0,
+  raceSettlements: 0,
+  racePrizeTotal: 0,
   webhookRejected: { ip_not_allowed: 0, user_agent_missing: 0, user_agent_mismatch: 0 } as Record<string, number>,
   ageBlocks: 0,
   providerErrors: {} as Record<string, number>,
@@ -238,6 +260,7 @@ function effectiveCasePrice(record: { id: string; price: number; ev: number }): 
 function recordWager(user: User, amount: number) {
   const wager = Math.max(0, Math.round(Number(amount) || 0));
   if (wager <= 0) return;
+  trackRaceWager(user.id, wager);
   const result = accrueWager(user, wager);
   if (result.level > user.rewardedLevel) {
     const gained = result.level - user.rewardedLevel;
@@ -3723,6 +3746,19 @@ app.get('/api/admin/series', async (req, reply) => {
     }
   }
 
+  // Дни, которые целиком попали в точный учёт, берём из дневных агрегатов:
+  // профиль хранит только 200 операций, поэтому леджер занижает активных игроков.
+  for (const [date, bucket] of buckets) {
+    const tracked = trackedDay(date);
+    if (!tracked) continue;
+    bucket.stakes = tracked.stakes;
+    bucket.sales = tracked.sales;
+    bucket.deposits = tracked.deposits;
+    bucket.bonuses = tracked.bonuses;
+    bucket.payout = tracked.payout;
+    bucket.active = new Set(Object.keys(tracked.users));
+  }
+
   const series = [...buckets.values()]
     .sort((a, b) => a.date.localeCompare(b.date))
     .map((bucket) => ({
@@ -3880,6 +3916,8 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_quest_claims_total', 'Полученные награды за квесты', 'counter', [['', counters.questClaims]]);
   metric('bubs_rakeback_claims_total', 'Полученный рейкбек', 'counter', [['', counters.rakebackClaims]]);
   metric('bubs_economy_updates_total', 'Изменения экономики из админки', 'counter', [['', counters.economyUpdates]]);
+  metric('bubs_race_settlements_total', 'Рассчитанные недели гонки', 'counter', [['', counters.raceSettlements]]);
+  metric('bubs_race_prizes_total', 'Выплачено призов гонки, капель', 'counter', [['', counters.racePrizeTotal]]);
   metric('bubs_economy_target_rtp', 'Целевой RTP кейсов, %', 'gauge', [['', Math.round(economy().targetRtp * 1000) / 10]]);
   metric('bubs_xp_total', 'Суммарный опыт игроков', 'gauge', [['', users.reduce((sum, user) => sum + user.xp, 0)]]);
   metric('bubs_deposits_pending', 'Заявок на депозит в очереди', 'gauge', [['', allDeposits().filter((deposit) => deposit.status === 'pending').length]]);
@@ -4021,6 +4059,10 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
     description: 'Баттлы 2–4 игрока: один кейс, победитель забирает все скины. Проверяемый сид и живые лобби.',
   },
   '/bonus': { title: 'Бонусы и промокоды — BUBS DROP', description: 'Ежедневная капля и промокоды на капли для кейсов CS2.' },
+  '/race': {
+    title: 'Гонка недели — призовой фонд за оборот | BUBS DROP',
+    description: 'Недельная гонка оборота: 5% маржи недели уходит первым трём игрокам. Фонд и таблица видны в реальном времени.',
+  },
   '/rewards': {
     title: 'Уровни, квесты и рейкбек — BUBS DROP',
     description: 'Уровень за оборот, три квеста дня, недельный рейкбек и партнёрская программа — все награды считаются сервером.',
@@ -4157,6 +4199,7 @@ app.get('/sitemap.xml', async (req, reply) => {
     '/contract',
     '/battles',
     '/top',
+    '/race',
     '/bonus',
     '/rewards',
     '/deposit',
@@ -4180,6 +4223,657 @@ app.get('/sitemap.xml', async (req, reply) => {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
 });
 
+
+/* ─────────────────────────── автоматизация и автопилот ─────────────────────────── */
+
+/**
+ * Фоновые задачи, без которых владельцу пришлось бы помнить о рутине:
+ * сверка леджера и автоотмена «мёртвых» лобби баттлов с возвратом ставки.
+ * Статус виден в админке, любую задачу можно запустить руками.
+ */
+type JobId = 'ledger' | 'battles' | 'race';
+
+interface JobState {
+  id: JobId;
+  label: string;
+  everyMs: number;
+  lastRunAt: string | null;
+  lastOk: boolean | null;
+  lastDetail: string;
+  running: boolean;
+  nextRunAt: string | null;
+}
+
+const jobStates = new Map<JobId, JobState>([
+  [
+    'ledger',
+    {
+      id: 'ledger',
+      label: 'Сверка леджера',
+      everyMs: 15 * 60_000,
+      lastRunAt: null,
+      lastOk: null,
+      lastDetail: 'ещё не запускалась',
+      running: false,
+      nextRunAt: null,
+    },
+  ],
+  [
+    'battles',
+    {
+      id: 'battles',
+      label: 'Автоотмена лобби',
+      everyMs: 5 * 60_000,
+      lastRunAt: null,
+      lastOk: null,
+      lastDetail: 'ещё не запускалась',
+      running: false,
+      nextRunAt: null,
+    },
+  ],
+  [
+    'race',
+    {
+      id: 'race',
+      label: 'Расчёт гонки недели',
+      everyMs: 24 * 3_600_000,
+      lastRunAt: null,
+      lastOk: null,
+      lastDetail: 'ещё не запускалась',
+      running: false,
+      nextRunAt: null,
+    },
+  ],
+]);
+
+/** Лобби, которое не собралось за это время, отменяем и возвращаем ставку. */
+const STALE_BATTLE_MS = Math.max(30 * 60_000, Number(process.env.BATTLE_TTL_MINUTES ?? 120) * 60_000);
+const AUTOMATION_ON = process.env.AUTOMATION !== 'off';
+const AUTOMATION_STARTED_AT = new Date().toISOString();
+
+async function runLedgerJob(): Promise<{ ok: boolean; detail: string }> {
+  const result = await reconcileLedger();
+  return {
+    ok: result.ok,
+    detail: result.ok
+      ? `сходится · профилей ${result.users}`
+      : `расхождений ${result.mismatchCount} из ${result.users}`,
+  };
+}
+
+async function runBattlesJob(): Promise<{ ok: boolean; detail: string }> {
+  const cutoff = Date.now() - STALE_BATTLE_MS;
+  const stale = allBattles().filter(
+    (battle) => battle.status === 'waiting' && new Date(battle.createdAt).getTime() < cutoff,
+  );
+  for (const battle of stale) {
+    refundBattle(battle, 'автоотмена: лобби не собралось');
+  }
+  const hours = Math.round(STALE_BATTLE_MS / 3_600_000);
+  return {
+    ok: true,
+    detail: stale.length === 0 ? `мёртвых лобби нет · порог ${hours} ч` : `отменено ${stale.length} · ставки возвращены`,
+  };
+}
+
+async function runJob(id: JobId): Promise<JobState> {
+  const state = jobStates.get(id)!;
+  if (state.running) return state;
+  state.running = true;
+  try {
+    const result = id === 'ledger' ? await runLedgerJob() : id === 'battles' ? await runBattlesJob() : await runRaceJob();
+    state.lastOk = result.ok;
+    state.lastDetail = result.detail;
+  } catch (error) {
+    state.lastOk = false;
+    state.lastDetail = error instanceof Error ? error.message : 'ошибка задачи';
+    console.warn('[automation]', id, error);
+  } finally {
+    state.lastRunAt = new Date().toISOString();
+    state.running = false;
+  }
+  return state;
+}
+
+function scheduleJob(id: JobId, initialDelayMs: number) {
+  const state = jobStates.get(id)!;
+  const tick = () => {
+    void runJob(id);
+    state.nextRunAt = new Date(Date.now() + state.everyMs).toISOString();
+  };
+  const first = setTimeout(() => {
+    tick();
+    const timer = setInterval(tick, state.everyMs);
+    timer.unref();
+  }, initialDelayMs);
+  first.unref();
+  state.nextRunAt = new Date(Date.now() + initialDelayMs).toISOString();
+}
+
+/**
+ * После обновления или рестарта добираем текущую и прошлую недели из леджера,
+ * чтобы таблица и расчёт не начинались с нуля. Живые счётчики точнее, но леджер
+ * лучше, чем ничего.
+ */
+function seedRaceLive() {
+  const now = new Date();
+  const currentStart = isoWeekStartUtc(now);
+  const currentEnd = new Date(currentStart);
+  currentEnd.setUTCDate(currentEnd.getUTCDate() + 7);
+  const previous = previousWeekWindow(now);
+  const windows = [
+    { key: isoWeekKey(now), start: currentStart.getTime(), end: Math.min(Date.now(), currentEnd.getTime()) },
+    { key: previous.key, start: previous.start.getTime(), end: previous.end.getTime() - 1 },
+  ];
+  let changed = false;
+  for (const window of windows) {
+    if (raceLive.weeks[window.key]) continue;
+    const ranking = raceRanking(window.start, window.end);
+    const money = moneyWindow(window.start, window.end);
+    if (!ranking.length && money.stakes <= 0) continue;
+    raceLive.weeks[window.key] = {
+      rows: Object.fromEntries(ranking.map((row) => [row.userId, row.wagered])),
+      stakes: money.stakes,
+      payout: money.payout,
+    };
+    changed = true;
+  }
+  if (changed) flushRaceLive();
+}
+
+if (AUTOMATION_ON) {
+  scheduleJob('battles', 30_000);
+  scheduleJob('ledger', 45_000);
+  scheduleJob('race', 90_000);
+}
+
+function jobsSnapshot(): JobState[] {
+  return [...jobStates.values()].map((state) => ({ ...state }));
+}
+
+
+/* ─────────────────────────── гонка недели ─────────────────────────── */
+
+
+interface RaceWeekLive {
+  rows: Record<string, number>;
+  stakes: number;
+  payout: number;
+}
+
+interface RaceLive {
+  weeks: Record<string, RaceWeekLive>;
+}
+
+let raceLive: RaceLive = (() => {
+  const stored = getSetting<RaceLive>('race_live');
+  return stored && stored.weeks && typeof stored.weeks === 'object' ? stored : { weeks: {} };
+})();
+let raceFlushTimer: NodeJS.Timeout | null = null;
+
+function raceWeekLive(week = isoWeekKey()): RaceWeekLive {
+  const current = raceLive.weeks[week];
+  if (current) return current;
+  const created: RaceWeekLive = { rows: {}, stakes: 0, payout: 0 };
+  raceLive.weeks[week] = created;
+  // Держим только последние 6 недель: этого хватает для расчёта и истории.
+  const keys = Object.keys(raceLive.weeks).sort();
+  for (const key of keys.slice(0, Math.max(0, keys.length - 6))) delete raceLive.weeks[key];
+  return created;
+}
+
+function scheduleRaceFlush() {
+  if (raceFlushTimer) return;
+  raceFlushTimer = setTimeout(() => {
+    raceFlushTimer = null;
+    saveSetting('race_live', raceLive);
+  }, 15_000);
+  raceFlushTimer.unref();
+}
+
+function flushRaceLive() {
+  if (raceFlushTimer) {
+    clearTimeout(raceFlushTimer);
+    raceFlushTimer = null;
+  }
+  saveSetting('race_live', raceLive);
+}
+
+function trackRaceWager(userId: string, amount: number) {
+  if (amount <= 0) return;
+  const week = raceWeekLive();
+  week.rows[userId] = (week.rows[userId] ?? 0) + amount;
+  week.stakes += amount;
+  scheduleRaceFlush();
+}
+
+function trackRacePayout(value: number) {
+  if (value <= 0) return;
+  raceWeekLive().payout += value;
+  scheduleRaceFlush();
+}
+
+/** Отменённый баттл возвращает ставку — она не должна оставаться в обороте гонки. */
+function trackRaceRefund(userId: string, amount: number) {
+  if (amount <= 0) return;
+  const week = raceWeekLive();
+  week.rows[userId] = Math.max(0, (week.rows[userId] ?? 0) - amount);
+  week.stakes = Math.max(0, week.stakes - amount);
+  scheduleRaceFlush();
+}
+
+// Каждый предмет, выданный игроку, сразу попадает в недельный GGR и в дневные деньги.
+setHistoryHook((user, entry) => {
+  trackHistoryMoney(user.id, entry);
+  if (!['open', 'upgrade', 'contract', 'battle'].includes(entry.kind)) return;
+  if (entry.value > 0) trackRacePayout(entry.value);
+});
+
+setLedgerHook((user, entry) => {
+  trackLedgerMoney(user.id, entry);
+  if (entry.kind === 'battle' && entry.amount > 0 && (entry.note ?? '').includes('возврат')) {
+    trackRaceRefund(user.id, entry.amount);
+  }
+});
+
+function raceConfig(): RaceConfig {
+  return normalizeRaceConfig(getSetting('race') ?? DEFAULT_RACE, DEFAULT_RACE);
+}
+
+function raceResults(): RaceResult[] {
+  const raw = getSetting<RaceResult[]>('race_results');
+  return Array.isArray(raw) ? raw : [];
+}
+
+/** Топ игроков по ставкам за окно. Считаем по леджеру, а не по клиентскому счётчику. */
+function raceRanking(startMs: number, endMs: number) {
+  const rows: { userId: string; name: string; wagered: number }[] = [];
+  for (const user of allUsers()) {
+    let wagered = 0;
+    for (const entry of user.ledger) {
+      if ((entry.kind !== 'purchase' && entry.kind !== 'battle') || entry.amount >= 0) continue;
+      const at = new Date(entry.at).getTime();
+      if (at >= startMs && at <= endMs) wagered += -entry.amount;
+    }
+    if (wagered > 0) rows.push({ userId: user.id, name: user.name, wagered });
+  }
+  return rows.sort((a, b) => b.wagered - a.wagered);
+}
+
+function raceSnapshot(now: Date = new Date()) {
+  const config = raceConfig();
+  const start = isoWeekStartUtc(now);
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 7);
+  const week = raceWeekLive(isoWeekKey(now));
+  const ggr = week.stakes - week.payout;
+  const pool = racePool(ggr, config);
+  const ranking = Object.entries(week.rows)
+    .map(([userId, wagered]) => ({ userId, name: userById(userId)?.name ?? 'игрок', wagered }))
+    .filter((row) => row.wagered > 0)
+    .sort((a, b) => b.wagered - a.wagered);
+  const preview = splitPrize(pool, config.prizes.length, config.prizes);
+  return {
+    config,
+    week: {
+      key: isoWeekKey(now),
+      startAt: start.toISOString(),
+      endAt: end.toISOString(),
+      ggr,
+      pool,
+      prizePreview: preview,
+    },
+    leaders: ranking.slice(0, 20).map((row, index) => ({
+      place: index + 1,
+      name: row.name,
+      wagered: row.wagered,
+      prize: preview[index] ?? 0,
+    })),
+  };
+}
+
+/** Локальный расчёт начала ISO-недели, чтобы не тянуть лишний импорт в горячий путь. */
+function isoWeekStartUtc(now: Date): Date {
+  const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const day = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() - (day - 1));
+  return date;
+}
+
+/**
+ * Расчёт прошлой недели. Идемпотентен: результат недели хранится в настройках,
+ * поэтому рестарт или повторный запуск не заплатит дважды.
+ */
+async function settleRace() {
+  const { key, start, end } = previousWeekWindow();
+  const results = raceResults();
+  const existing = results.find((result) => result.week === key);
+  if (existing) return { result: existing, created: false };
+
+  const config = raceConfig();
+  const live = raceLive.weeks[key];
+  const ggr = live ? live.stakes - live.payout : moneyWindow(start.getTime(), end.getTime() - 1).ggr;
+  const ranking = live
+    ? Object.entries(live.rows)
+        .map(([userId, wagered]) => ({ userId, name: userById(userId)?.name ?? 'игрок', wagered }))
+        .filter((row) => row.wagered > 0)
+        .sort((a, b) => b.wagered - a.wagered)
+    : raceRanking(start.getTime(), end.getTime() - 1);
+  const pool = racePool(ggr, config);
+  const top = ranking.slice(0, config.prizes.length);
+  const amounts = splitPrize(pool, top.length, config.prizes);
+  const places = top.map((row, index) => ({
+    place: index + 1,
+    userId: row.userId,
+    name: row.name,
+    wagered: row.wagered,
+    prize: amounts[index] ?? 0,
+  }));
+
+  for (const place of places) {
+    if (place.prize <= 0) continue;
+    const user = userById(place.userId);
+    if (!user) continue;
+    applyBalance(user, place.prize, 'bonus', `гонка недели ${key}`, `race:${key}:${place.place}`);
+    notify(user, {
+      kind: 'bonus',
+      title: `Гонка недели: ${place.place} место`,
+      body: `+${place.prize} капель за оборот ${place.wagered}.`,
+    });
+    updateUser(user);
+  }
+
+  const result: RaceResult = {
+    week: key,
+    settledAt: new Date().toISOString(),
+    ggr,
+    pool,
+    places,
+  };
+  saveSetting('race_results', [result, ...results].slice(0, 26));
+  counters.raceSettlements += 1;
+  counters.racePrizeTotal += places.reduce((sum, place) => sum + place.prize, 0);
+  addAudit({
+    id: randomUUID(),
+    at: result.settledAt,
+    actor: 'system',
+    action: 'race_settled',
+    target: key,
+    detail: `фонд ${pool} из GGR ${ggr} · мест ${places.length}`,
+  });
+  return { result, created: true };
+}
+
+async function runRaceJob(): Promise<{ ok: boolean; detail: string }> {
+  try {
+    const { result, created } = await settleRace();
+    return {
+      ok: true,
+      detail: created
+        ? `${result.week}: фонд ${result.pool}, мест ${result.places.length}`
+        : `${result.week} уже рассчитана (${result.pool} капель)`,
+    };
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message : 'расчёт не прошёл' };
+  }
+}
+
+app.get('/api/race', async (req, reply) => {
+  reply.header('cache-control', 'public, max-age=20');
+  const now = new Date();
+  return {
+    ...raceSnapshot(now),
+    past: raceResults().slice(0, 8),
+    generatedAt: now.toISOString(),
+  };
+});
+
+app.get('/api/admin/race', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const snapshot = raceSnapshot();
+  return {
+    ...snapshot,
+    past: raceResults().slice(0, 12),
+    defaults: DEFAULT_RACE,
+  };
+});
+
+app.put('/api/admin/race', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { config?: unknown };
+  const incoming = body.config && typeof body.config === 'object' ? body.config : body;
+  const source = incoming as Record<string, unknown>;
+  const problems: string[] = [];
+  for (const key of ['poolPercent', 'maxPool', 'minPool']) {
+    if (!(key in source) || source[key] === undefined || source[key] === '') continue;
+    const value = Number(source[key]);
+    if (!Number.isFinite(value) || value < 0) problems.push(`${key}: нужно неотрицательное число`);
+  }
+  if (problems.length) {
+    return reply.status(400).send({ error: `Гонка не сохранена: ${problems.join('; ')}`, code: 'race_invalid' });
+  }
+  const config = normalizeRaceConfig(
+    { ...raceConfig(), ...source, updatedAt: new Date().toISOString(), updatedBy: 'admin' },
+    DEFAULT_RACE,
+  );
+  saveSetting('race', config);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'admin',
+    action: 'race_updated',
+    detail: `${config.enabled ? 'вкл' : 'выкл'} · ${config.poolPercent}% GGR · потолок ${config.maxPool}`,
+  });
+  return { ok: true, ...raceSnapshot(), past: raceResults().slice(0, 12) };
+});
+
+app.post('/api/admin/race/settle', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { result, created } = await settleRace();
+  return { ok: true, created, result, past: raceResults().slice(0, 12) };
+});
+
+/** Деньги за окно времени: та же логика, что в сериях, но без разбивки по дням. */
+function moneyWindow(fromMs: number, toMs = Date.now()) {
+  if (fromMs >= moneyTrackingSince().getTime()) {
+    const tracked = trackedRange(fromMs, toMs);
+    let newUsers = 0;
+    for (const user of allUsers()) {
+      if (user.createdAt && new Date(user.createdAt).getTime() >= fromMs && new Date(user.createdAt).getTime() <= toMs) {
+        newUsers += 1;
+      }
+    }
+    return { ...tracked, newUsers };
+  }
+
+  const active = new Set<string>();
+  let stakes = 0;
+  let payout = 0;
+  let bonuses = 0;
+  let deposits = 0;
+  let newUsers = 0;
+  for (const user of allUsers()) {
+    if (user.createdAt && new Date(user.createdAt).getTime() >= fromMs) newUsers += 1;
+    for (const entry of user.ledger) {
+      const at = new Date(entry.at).getTime();
+      if (at < fromMs || at > toMs) continue;
+      active.add(user.id);
+      if ((entry.kind === 'purchase' || entry.kind === 'battle') && entry.amount < 0) stakes += -entry.amount;
+      else if (entry.kind === 'deposit' && entry.amount > 0) deposits += entry.amount;
+      else if (entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс') bonuses += entry.amount;
+    }
+    for (const entry of user.history) {
+      if (!['open', 'upgrade', 'contract', 'battle'].includes(entry.kind) || entry.value <= 0) continue;
+      const at = new Date(entry.at).getTime();
+      if (at >= fromMs && at <= toMs) payout += entry.value;
+    }
+  }
+  return {
+    stakes,
+    payout,
+    bonuses,
+    deposits,
+    ggr: stakes - payout,
+    net: stakes - payout - bonuses,
+    active: active.size,
+    newUsers,
+  };
+}
+
+app.get('/api/admin/autopilot', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const now = new Date();
+  const startOfDay = new Date(now);
+  startOfDay.setUTCHours(0, 0, 0, 0);
+  const today = moneyWindow(startOfDay.getTime());
+  const week = moneyWindow(now.getTime() - 7 * 86_400_000);
+  const everyone = allUsers();
+
+  const pendingWithdrawals = everyone.flatMap((user) =>
+    user.withdrawals
+      .filter((request) => request.status === 'pending' || request.status === 'sent')
+      .map((request) => ({ user, request })),
+  );
+  const oldestWithdrawalHours = pendingWithdrawals.reduce((max, entry) => {
+    const created = new Date(entry.request.createdAt).getTime();
+    return Number.isFinite(created) ? Math.max(max, (now.getTime() - created) / 3_600_000) : max;
+  }, 0);
+  const pendingDeposits = allDeposits().filter((deposit) => deposit.status === 'pending').length;
+  const openTickets = allTickets().filter((ticket) => ticket.status !== 'closed').length;
+  const kycPending = everyone.filter((user) => user.kyc.status === 'pending').length;
+  const ledger = jobStates.get('ledger')!;
+  const storeOk = await storeHealthy();
+
+  const alerts: { id: string; level: 'red' | 'amber' | 'info'; title: string; detail: string; to?: string }[] = [];
+  if (ledger.lastOk === false) {
+    alerts.push({
+      id: 'ledger',
+      level: 'red',
+      title: 'Леджер не сходится',
+      detail: `${ledger.lastDetail}. Откройте сверку и backfill: расхождение — это потерянные или лишние начисления.`,
+    });
+  }
+  if (!paymentsConfigured()) {
+    alerts.push({
+      id: 'payments',
+      level: 'red',
+      title: 'Оплата не настроена',
+      detail: 'Нет ключей ЮKassa: касса не принимает деньги. Пока это так, заработка нет.',
+    });
+  }
+  if (pendingWithdrawals.length > 0 && oldestWithdrawalHours >= 2) {
+    alerts.push({
+      id: 'withdrawals',
+      level: 'amber',
+      title: `Вывод ждёт ${Math.round(oldestWithdrawalHours)} ч`,
+      detail: `Заявок в очереди: ${pendingWithdrawals.length}. Долгая очередь убивает доверие быстрее, чем RTP.`,
+    });
+  }
+  if (pendingDeposits > 0) {
+    alerts.push({
+      id: 'deposits',
+      level: 'amber',
+      title: `Скинов на приём: ${pendingDeposits}`,
+      detail: 'Проверьте депозиты: игрок ждёт зачисления, пока предмет не подтверждён.',
+    });
+  }
+  if (kycPending > 0) {
+    alerts.push({
+      id: 'kyc',
+      level: 'amber',
+      title: `KYC на проверке: ${kycPending}`,
+      detail: 'Без проверки игрок не сможет вывести крупный предмет.',
+    });
+  }
+  if (openTickets > 0) {
+    alerts.push({
+      id: 'tickets',
+      level: 'info',
+      title: `Обращений: ${openTickets}`,
+      detail: 'Ответ в течение дня — самый дешёвый способ удержать игрока.',
+    });
+  }
+  if (priceSource.kind !== 'steam') {
+    alerts.push({
+      id: 'prices',
+      level: 'info',
+      title: 'Цены оценочные',
+      detail: 'Нет снимка Steam Market: EV и маржа считаются по формуле редкости. Запустите sync-prices на VPS.',
+    });
+  }
+  if (today.stakes >= 1000 && today.bonuses > today.stakes * 0.03) {
+    alerts.push({
+      id: 'bonuses',
+      level: 'amber',
+      title: 'Бонусы выше 3 % оборота',
+      detail: `Сегодня бонусы ${today.bonuses} при ставках ${today.stakes}. Проверьте акции и квесты.`,
+    });
+  }
+  if (today.stakes >= 5000 && today.net < 0) {
+    alerts.push({
+      id: 'negative',
+      level: 'info',
+      title: 'День в минусе по марже',
+      detail: `Ставки ${today.stakes}, выдача ${today.payout}, бонусы ${today.bonuses}. На дистанции смотрите неделю, а не день.`,
+    });
+  }
+  if (!process.env.STEAM_REALM) {
+    alerts.push({
+      id: 'steam',
+      level: 'amber',
+      title: 'Steam-вход не настроен',
+      detail: 'Без STEAM_REALM и ключей Steam игроки не смогут войти через Steam.',
+    });
+  }
+
+  return {
+    generatedAt: now.toISOString(),
+    automation: {
+      enabled: AUTOMATION_ON,
+      battleTtlMinutes: Math.round(STALE_BATTLE_MS / 60_000),
+      priceSyncAuto: process.env.PRICE_SYNC_AUTO === 'on',
+      startedAt: AUTOMATION_STARTED_AT,
+    },
+    today,
+    week,
+    queues: {
+      pendingWithdrawals: pendingWithdrawals.length,
+      oldestWithdrawalHours: Math.round(oldestWithdrawalHours * 10) / 10,
+      pendingDeposits,
+      kycPending,
+      openTickets,
+    },
+    jobs: jobsSnapshot(),
+    alerts,
+    health: {
+      store: storeOk ? 'ok' : 'degraded',
+      sse: pubsub.kind,
+      payments: paymentsConfigured(),
+      steamLogin: Boolean(process.env.STEAM_REALM),
+      prices: priceSource,
+      ledger: ledger.lastOk,
+    },
+  };
+});
+
+app.post('/api/admin/autopilot/run', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { job?: string };
+  const job = body.job === 'battles' ? 'battles' : body.job === 'ledger' ? 'ledger' : null;
+  if (!job) return reply.status(400).send({ error: 'Неизвестная задача', code: 'bad_job' });
+  const result = await runJob(job);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'admin',
+    action: 'automation_run',
+    detail: `${job}: ${result.lastDetail}`,
+  });
+  return { ok: true, job: result };
+});
+
+seedRaceLive();
+
 resumeBattleTimers();
 
 await app.listen({ port: PORT, host: HOST });
@@ -4194,6 +4888,8 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     app.log.info(`получен ${signal}, закрываемся`);
     try {
       await app.close();
+      flushRaceLive();
+      flushMoneyDays();
       await flushNow();
       await pubsub.close();
     } finally {

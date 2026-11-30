@@ -9529,3 +9529,762 @@ a.topRow:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ── автопилот владельца ───────────────────────────────────────── */
+.adminAutopilot {
+  margin-block-start: 1rem;
+  border-color: color-mix(in oklab, var(--gold) 24%, var(--line));
+  background:
+    radial-gradient(120% 160% at 0% 0%, color-mix(in oklab, var(--gold) 8%, transparent), transparent 60%),
+    var(--panel);
+}
+
+.adminAutopilot .historyHead {
+  align-items: flex-start;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+}
+
+.adminAutopilot .historyHint {
+  display: block;
+  margin-block-start: 0.15rem;
+}
+
+.autoAlerts {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.7rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.autoAlert {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--panel-2, #15161a) 90%, transparent);
+}
+
+.autoAlert b {
+  display: block;
+  font-size: 0.82rem;
+}
+
+.autoAlert span:not(.autoDot) {
+  display: block;
+  margin-block-start: 0.1rem;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.autoAlert-red {
+  border-color: color-mix(in oklab, #ff5d5d 50%, var(--line));
+}
+
+.autoAlert-amber {
+  border-color: color-mix(in oklab, #ffb454 42%, var(--line));
+}
+
+.autoDot {
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-block-start: 0.28rem;
+  border-radius: 50%;
+  flex: none;
+  background: var(--gold);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--gold) 18%, transparent);
+}
+
+.autoAlert-red .autoDot {
+  background: #ff5d5d;
+  box-shadow: 0 0 0 3px color-mix(in oklab, #ff5d5d 18%, transparent);
+}
+
+.autoAlert-amber .autoDot {
+  background: #ffb454;
+  box-shadow: 0 0 0 3px color-mix(in oklab, #ffb454 18%, transparent);
+}
+
+.autoAlert-info .autoDot {
+  background: #6aa8ff;
+  box-shadow: 0 0 0 3px color-mix(in oklab, #6aa8ff 18%, transparent);
+}
+
+.autoAllGood {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  margin: 0.7rem 0 0;
+  font-size: 0.8rem;
+  color: #7bd88f;
+}
+
+.autoMoney {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin-block-start: 0.75rem;
+}
+
+.autoMoney > div {
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--panel-2, #15161a) 70%, transparent);
+}
+
+.autoMoney span {
+  display: block;
+  font-size: 0.68rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.autoMoney b {
+  display: block;
+  margin-block-start: 0.2rem;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.autoFooter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  justify-content: space-between;
+  align-items: center;
+  margin-block-start: 0.75rem;
+}
+
+.autoJobs,
+.autoHealth {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.autoJob {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.32rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.autoJob .autoDot {
+  margin: 0;
+  width: 0.42rem;
+  height: 0.42rem;
+  background: #7bd88f;
+  box-shadow: none;
+}
+
+.autoJob.isRunning .autoDot {
+  background: #ffb454;
+  animation: autoPulse 1s ease-in-out infinite;
+}
+
+.autoJob.isBad {
+  border-color: color-mix(in oklab, #ff5d5d 45%, var(--line));
+}
+
+.autoJob.isBad .autoDot {
+  background: #ff5d5d;
+}
+
+.autoJob em {
+  font-style: normal;
+  color: color-mix(in oklab, var(--muted) 75%, transparent);
+}
+
+.autoHealth span {
+  padding: 0.3rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.autoHealth .isOk {
+  color: #7bd88f;
+  border-color: color-mix(in oklab, #7bd88f 30%, var(--line));
+}
+
+.autoHealth .isWarn {
+  color: #ffb454;
+  border-color: color-mix(in oklab, #ffb454 30%, var(--line));
+}
+
+.autoHealth .isBad {
+  color: #ff5d5d;
+  border-color: color-mix(in oklab, #ff5d5d 30%, var(--line));
+}
+
+@keyframes autoPulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (max-width: 1100px) {
+  .autoMoney {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .autoMoney {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .adminAutopilot .adminHeadActions {
+    width: 100%;
+  }
+}
+
+/* ── гонка недели ─────────────────────────────────────────────── */
+.raceHero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(260px, 0.75fr);
+  gap: 1.4rem;
+  align-items: center;
+  padding: clamp(1.2rem, 1rem + 2vw, 2.2rem);
+  border: 1px solid color-mix(in oklab, var(--gold) 30%, var(--line));
+  border-radius: 18px;
+  overflow: hidden;
+  background:
+    radial-gradient(80% 120% at 100% 0%, color-mix(in oklab, var(--gold) 18%, transparent), transparent 62%),
+    radial-gradient(60% 90% at 0% 100%, color-mix(in oklab, #ff7a45 10%, transparent), transparent 60%),
+    var(--panel);
+}
+
+.raceHero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(120deg, transparent 40%, color-mix(in oklab, var(--gold) 6%, transparent) 50%, transparent 60%);
+  transform: translateX(-30%);
+  animation: raceSheen 9s ease-in-out infinite;
+}
+
+@keyframes raceSheen {
+  0%, 70% { transform: translateX(-45%); opacity: 0; }
+  80% { opacity: 1; }
+  100% { transform: translateX(45%); opacity: 0; }
+}
+
+.raceHeroText h1 {
+  margin: 0.25rem 0 0.5rem;
+  font-size: clamp(2rem, 1.4rem + 3vw, 3.4rem);
+  line-height: 0.98;
+  letter-spacing: -0.03em;
+}
+
+.raceHeroText .eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.raceHeroText p {
+  max-width: 58ch;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.raceHeroActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block-start: 1rem;
+}
+
+.raceHeroPrize {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 0.3rem;
+  justify-items: center;
+  padding: 1rem;
+  border-radius: 16px;
+  border: 1px solid color-mix(in oklab, var(--gold) 30%, var(--line));
+  background: color-mix(in oklab, #0c0c0e 62%, transparent);
+  text-align: center;
+}
+
+.racePrizeLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.raceHeroPrize b {
+  font-size: clamp(2rem, 1.4rem + 2.4vw, 3rem);
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
+  text-shadow: 0 0 30px color-mix(in oklab, var(--gold) 35%, transparent);
+}
+
+.racePrizeHint,
+.raceWeek {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.raceClock {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-block-start: 0.35rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 0.76rem;
+  color: var(--text);
+}
+
+.raceClock b {
+  font-size: 0.86rem;
+  color: var(--gold);
+}
+
+.raceGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.65fr);
+  gap: 0.8rem;
+  margin-block-start: 0.8rem;
+}
+
+.raceBoard,
+.raceRules {
+  padding: clamp(0.9rem, 0.8rem + 1vw, 1.3rem);
+}
+
+.raceList {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.7rem 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: race;
+}
+
+.raceList li {
+  display: grid;
+  grid-template-columns: 1.9rem minmax(90px, 1fr) minmax(80px, 2fr) auto auto;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.5rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-size: 0.82rem;
+}
+
+.raceList li:nth-child(odd) {
+  background: color-mix(in oklab, var(--panel-2, #15161a) 65%, transparent);
+}
+
+.raceTop {
+  border-color: color-mix(in oklab, var(--gold) 24%, var(--line));
+  background: color-mix(in oklab, var(--gold) 7%, transparent) !important;
+}
+
+.raceTop1 {
+  box-shadow: inset 3px 0 0 var(--gold);
+}
+
+.raceTop2 {
+  box-shadow: inset 3px 0 0 #cfd6e4;
+}
+
+.raceTop3 {
+  box-shadow: inset 3px 0 0 #c98a5b;
+}
+
+.racePlace {
+  display: grid;
+  place-items: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--panel-2, #15161a) 80%, transparent);
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.raceTop1 .racePlace {
+  background: var(--gold);
+  color: #131313;
+  font-weight: 700;
+}
+
+.raceName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.raceBar {
+  height: 0.35rem;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--line) 80%, transparent);
+  overflow: hidden;
+}
+
+.raceBar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--gold) 55%, #ff7a45), var(--gold));
+}
+
+.raceWager {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  text-align: end;
+}
+
+.racePrize {
+  min-width: 4.2rem;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
+  display: inline-flex;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.raceEmpty {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  padding: 1.6rem 0.8rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.raceEmpty b {
+  color: var(--text);
+}
+
+.raceEmpty p {
+  max-width: 40ch;
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+.raceSteps {
+  display: grid;
+  gap: 0.7rem;
+  margin: 0.7rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.raceSteps li {
+  display: grid;
+  gap: 0.15rem;
+  padding-block-end: 0.65rem;
+  border-block-end: 1px dashed var(--line);
+}
+
+.raceSteps b {
+  font-size: 0.85rem;
+}
+
+.raceSteps span {
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.raceCallout {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  margin-block-start: 0.7rem;
+  padding: 0.6rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--gold) 25%, var(--line));
+  background: color-mix(in oklab, var(--gold) 6%, transparent);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.raceCallout svg {
+  flex: none;
+  color: var(--gold);
+}
+
+.racePast {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.6rem;
+}
+
+.racePastCard {
+  padding: 0.8rem;
+}
+
+.racePastCard header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-block-end: 0.4rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.racePastCard header b {
+  color: var(--text);
+}
+
+.racePastCard ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.78rem;
+}
+
+.racePastCard li {
+  display: grid;
+  grid-template-columns: 1rem 1fr auto;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.racePastCard li span {
+  color: var(--muted);
+}
+
+.racePastCard li b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.racePastCard li em {
+  font-style: normal;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.racePastEmpty {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .raceHero,
+  .raceGrid {
+    grid-template-columns: 1fr;
+  }
+  .raceHeroPrize {
+    justify-items: start;
+    text-align: start;
+  }
+}
+
+@media (max-width: 600px) {
+  .raceList li {
+    grid-template-columns: 1.7rem 1fr auto;
+  }
+  .raceBar,
+  .raceWager {
+    display: none;
+  }
+}
+
+.adminRace {
+  margin-block-start: 1rem;
+}
+
+.adminRace .economyGrid {
+  margin-block-start: 0.6rem;
+}
+
+.fieldCheck {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fieldCheck input {
+  width: auto;
+  accent-color: var(--gold);
+}
+
+.fieldCheck span {
+  font-size: 0.82rem;
+}
+
+.modeRail {
+  grid-template-columns: 1.2fr 0.8fr 0.8fr;
+}
+
+.modeCardRace {
+  border-color: color-mix(in oklab, var(--gold) 30%, var(--line));
+  background:
+    radial-gradient(120% 140% at 100% 0%, color-mix(in oklab, var(--gold) 12%, transparent), transparent 65%),
+    var(--panel);
+}
+
+.modeCardRace .modeKicker {
+  color: var(--gold);
+}
+
+.raceTeaser {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin-block: 0.8rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid color-mix(in oklab, var(--gold) 28%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--gold) 6%, transparent);
+  text-decoration: none;
+  color: inherit;
+}
+
+.raceTeaser:hover {
+  border-color: var(--gold);
+}
+
+.raceTeaserIcon {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--gold) 16%, transparent);
+  color: var(--gold);
+  flex: none;
+}
+
+.raceTeaser div {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.raceTeaser b {
+  font-size: 0.86rem;
+}
+
+.raceTeaser div span {
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.raceTeaserCta {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.76rem;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+@media (max-width: 1080px) {
+  .modeRail {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .modeCardMain {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 700px) {
+  .modeRail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .raceTeaserCta {
+    display: none;
+  }
+}
+
+.errorScreen small {
+  font-size: 0.7rem;
+  color: color-mix(in oklab, var(--muted) 70%, transparent);
+  word-break: break-word;
+  max-width: 60ch;
+}
+
+.errorScreenActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+}
+
+/* избранные кейсы */
+.caseCardWrap {
+  position: relative;
+  display: flex;
+}
+
+.caseCardWrap .caseCard {
+  flex: 1;
+}
+
+.caseFav {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in oklab, var(--bg) 78%, transparent);
+  color: var(--muted);
+  backdrop-filter: blur(6px);
+  transition: color 0.18s, border-color 0.18s, transform 0.18s;
+}
+
+.caseFav:hover {
+  color: var(--pink);
+  border-color: color-mix(in oklab, var(--pink) 45%, var(--line));
+  transform: scale(1.06);
+}
+
+.caseFav.isOn {
+  color: var(--pink);
+  border-color: color-mix(in oklab, var(--pink) 55%, var(--line));
+  background: color-mix(in oklab, var(--pink) 14%, var(--bg));
+}
+
+.catalogFav.isOn {
+  color: var(--pink);
+  border-color: color-mix(in oklab, var(--pink) 45%, var(--line));
+}
+
+.catalogFav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  white-space: nowrap;
+}
