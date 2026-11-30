@@ -325,6 +325,64 @@ export function rotateSeed(user: User): { revealed: string; hash: string } {
   return { revealed: previous, hash: user.serverSeedHash };
 }
 
+/**
+ * События сессий для других реплик: `add` — новый токен, `drop` — выход,
+ * истечение или админский сброс. Подписчик публикует их в Redis (см. index.ts).
+ */
+export type SessionEvent = { action: 'add'; token: string; userId: string } | { action: 'drop'; token: string };
+let sessionListener: ((event: SessionEvent) => void) | null = null;
+
+export function onSessionChange(listener: ((event: SessionEvent) => void) | null) {
+  sessionListener = listener;
+}
+
+function emitSession(event: SessionEvent) {
+  try {
+    sessionListener?.(event);
+  } catch {
+    // сломанный транспорт не должен ломать вход и выход
+  }
+}
+
+/** Гонки гидратации одного токена: два параллельных запроса не должны сходить в БД дважды. */
+const hydrating = new Map<string, Promise<User | null>>();
+
+/**
+ * Поднимает сессию, созданную на другой реплике: смотрит в общий бэкенд
+ * (Postgres) и кладёт найденное в локальный кэш. Для JSON-драйвера это no-op.
+ */
+export async function hydrateSession(token?: string): Promise<User | null> {
+  if (!token) return null;
+  const cached = userBySession(token);
+  if (cached) return cached;
+  if (!backend.loadSession) return null;
+  const running = hydrating.get(token);
+  if (running) return running;
+  const task = (async () => {
+    try {
+      const found = await backend.loadSession!(token);
+      if (!found) return null;
+      if (!users.has(found.session.userId)) users.set(found.user.id, normalizeUser(found.user));
+      sessions.set(token, { ...found.session, lastSeenAt: new Date().toISOString() });
+      return users.get(found.session.userId) ?? null;
+    } catch (error) {
+      console.warn('[store] не удалось поднять сессию из БД', error);
+      return null;
+    } finally {
+      hydrating.delete(token);
+    }
+  })();
+  hydrating.set(token, task);
+  return task;
+}
+
+/** Забыть сессию по событию другой реплики — без записи в бэкенд, там уже удалено. */
+export function forgetSession(token: string): void {
+  sessions.delete(token);
+  dirty.sessions.delete(token);
+  dirty.droppedSessions.delete(token);
+}
+
 export function createSession(userId: string): string {
   const token = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
   const now = new Date();
@@ -337,6 +395,7 @@ export function createSession(userId: string): string {
   dirty.sessions.add(token);
   dirty.droppedSessions.delete(token);
   flush();
+  emitSession({ action: 'add', token, userId });
   return token;
 }
 
@@ -383,8 +442,10 @@ export function dropUserSessions(userId: string, keepToken?: string): number {
     dirty.sessions.delete(token);
     dirty.droppedSessions.add(token);
     dropped += 1;
+    emitSession({ action: 'drop', token });
   }
-  if (dropped > 0) flush();
+  // Удаление сессий фиксируем сразу: иначе другая реплика успеет поднять токен из БД.
+  if (dropped > 0) void flushNow();
   return dropped;
 }
 
@@ -393,7 +454,9 @@ export function dropSession(token?: string) {
   sessions.delete(token);
   dirty.sessions.delete(token);
   dirty.droppedSessions.add(token);
-  flush();
+  // Сразу в БД, чтобы вторая реплика не воскресила токен запросом-гонкой.
+  void flushNow();
+  emitSession({ action: 'drop', token });
 }
 
 export function addHistory(user: User, entry: HistoryEntry) {

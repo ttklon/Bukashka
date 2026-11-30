@@ -150,6 +150,39 @@ test('обновление пользователя перезаписывает
   await backend.close();
 });
 
+test('loadSession поднимает вход другой реплики и не отдаёт истёкшую сессию', async () => {
+  const { backend } = makeBackend();
+  const user = sampleUser('u-3', 'Вера');
+  const snapshot = emptySnapshot();
+  snapshot.users.push(user);
+  const now = Date.now();
+  snapshot.sessions['tok-live'] = {
+    userId: user.id,
+    createdAt: new Date(now).toISOString(),
+    lastSeenAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + 3_600_000).toISOString(),
+  };
+  snapshot.sessions['tok-old'] = {
+    userId: user.id,
+    createdAt: new Date(now - 7_200_000).toISOString(),
+    lastSeenAt: new Date(now - 7_200_000).toISOString(),
+    expiresAt: new Date(now - 3_600_000).toISOString(),
+  };
+  const dirty = emptyDirty();
+  dirty.users.add(user.id);
+  dirty.sessions.add('tok-live');
+  dirty.sessions.add('tok-old');
+  await backend.save(snapshot, dirty, []);
+
+  const live = await backend.loadSession?.('tok-live');
+  assert.equal(live?.user.name, 'Вера');
+  assert.equal(live?.user.balance, 1000);
+  assert.equal(live?.session.userId, 'u-3');
+  assert.equal(await backend.loadSession?.('tok-old'), null);
+  assert.equal(await backend.loadSession?.('нет-такого'), null);
+  await backend.close();
+});
+
 test('лента и аудит обрезаются в базе до последних записей', async () => {
   const { backend, pool } = makeBackend();
   const snapshot = emptySnapshot();

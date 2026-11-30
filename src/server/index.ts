@@ -86,6 +86,9 @@ import {
   dropSession,
   dropUserSessions,
   feedSnapshot,
+  forgetSession,
+  hydrateSession,
+  onSessionChange,
   flushNow,
   pendingChanges,
   ledgerPending,
@@ -170,7 +173,24 @@ const pubsub = await createPubSub({
 });
 const INSTANCE_ID = randomUUID();
 
+// Выход/истечение/админский сброс на одной реплике должны выкинуть токен и на остальных.
+onSessionChange((event) => {
+  void pubsub.publish(JSON.stringify({ origin: INSTANCE_ID, session: event }));
+});
+
 await app.register(fastifyCookie);
+
+/**
+ * Cookie могла прийти на реплику, которая этот вход не создавала. Один запрос
+ * в общий Postgres — и сессия с пользователем оказываются в локальном кэше.
+ * Для JSON-драйвера ничего не делает.
+ */
+app.addHook('onRequest', async (req) => {
+  if (!req.url.startsWith('/api/')) return;
+  const token = req.cookies?.[SESSION_COOKIE];
+  if (!token || userBySession(token)) return;
+  await hydrateSession(token);
+});
 /**
  * Сжимаем всё, что больше 1 КБ: JSON каталога, JS/CSS, HTML-оболочку.
  * Статика уже с хешем в имени, поэтому кэш не мешает обновлениям.
@@ -325,6 +345,8 @@ app.post('/api/auth/dev', async (req, reply) => {
   user.lastIp = req.ip;
   updateUser(user);
   const token = createSession(user.id);
+  // Сессия должна лежать в общей БД до ответа: на неё может прийти запрос на другую реплику.
+  await flushNow();
   reply.setCookie(SESSION_COOKIE, token, {
     path: '/',
     httpOnly: true,
@@ -461,6 +483,7 @@ app.get('/auth/steam/callback', async (req, reply) => {
   user.lastIp = req.ip;
   updateUser(user);
   const token = createSession(user.id);
+  await flushNow();
   reply.setCookie(SESSION_COOKIE, token, {
     path: '/',
     httpOnly: true,
@@ -2594,9 +2617,17 @@ function broadcast(event: unknown) {
 // События других реплик — в свои SSE-соединения.
 pubsub.onMessage((raw) => {
   try {
-    const envelope = JSON.parse(raw) as { origin?: string; data?: string };
-    if (!envelope.data || envelope.origin === INSTANCE_ID) return;
-    writeLocal(`data: ${envelope.data}\n\n`);
+    const envelope = JSON.parse(raw) as {
+      origin?: string;
+      data?: string;
+      session?: { action?: string; token?: string };
+    };
+    if (envelope.origin === INSTANCE_ID) return;
+    if (envelope.data) {
+      writeLocal(`data: ${envelope.data}\n\n`);
+      return;
+    }
+    if (envelope.session?.action === 'drop' && envelope.session.token) forgetSession(envelope.session.token);
   } catch {
     // чужой формат в канале не должен ломать ленту
   }

@@ -110,6 +110,8 @@ export interface StoreBackend {
    * повторная запись безопасна благодаря дедупликации по id.
    */
   save(snapshot: Persisted, dirty: DirtyState, ledger: LedgerRow[]): Promise<void>;
+  /** Сессия и её владелец одним запросом: вторая реплика поднимает вход по cookie. */
+  loadSession?(token: string): Promise<{ session: SessionRecord; user: User } | null>;
   /** Сумма операций по пользователю (по уникальным id): для сверки с балансами. */
   ledgerTotals(): Promise<Record<string, number>>;
   close(): Promise<void>;
@@ -367,6 +369,34 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
       } finally {
         client.release();
       }
+    },
+
+    /**
+     * Поднимает сессию второй реплики: cookie пришла на процесс, который этот
+     * вход не создавал. Отдаём и пользователя, чтобы не ходить в БД дважды.
+     */
+    async loadSession(token) {
+      const result = await pool.query(
+        `select s.user_id, s.created_at, s.expires_at, u.doc
+           from sessions s join users u on u.id = s.user_id
+          where s.token = $1 and s.expires_at > now()`,
+        [token],
+      );
+      const row = result.rows[0];
+      if (!row) return null;
+      const doc = row.doc as User;
+      const created = new Date(row.created_at as string | Date);
+      const expires = new Date(row.expires_at as string | Date);
+      if (Number.isNaN(created.getTime()) || Number.isNaN(expires.getTime())) return null;
+      return {
+        user: doc,
+        session: {
+          userId: String(row.user_id),
+          createdAt: created.toISOString(),
+          lastSeenAt: new Date().toISOString(),
+          expiresAt: expires.toISOString(),
+        },
+      };
     },
 
     async ledgerTotals() {
