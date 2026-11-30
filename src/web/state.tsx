@@ -112,6 +112,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
       .catch(() => setDevLoginAvailable(false));
   }, [refresh]);
 
+  // Предпросмотр владельца: ?dev=1 создаёт тестовый профиль и сразу подтверждает 18+.
+  // Работает только там, где сервер включил DEV_LOGIN; в production маршрута нет.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('dev') !== '1') return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { available } = await api.get<{ available: boolean }>('/api/auth/dev/available');
+        if (!available || cancelled) return;
+        await api.post('/api/auth/dev');
+        await api.post('/api/me/age', { adult: true });
+        await refresh();
+        params.delete('dev');
+        const query = params.toString();
+        window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+        if (!cancelled) toast('Предпросмотр: вы вошли тестовым профилем', 'ok');
+      } catch {
+        if (!cancelled) toast('Предпросмотр недоступен: включите DEV_LOGIN на сервере', 'error');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [refresh, toast]);
+
   const devLogin = useCallback(async () => {
     try {
       const data = await api.post<{ user: User }>('/api/auth/dev');
