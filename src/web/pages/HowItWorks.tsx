@@ -66,7 +66,7 @@ export function HowItWorks() {
             </li>
             <li>
               <span aria-hidden="true">·</span>
-              Продажа предмета на баланс, пополнение через ЮKassa, live-лента дропов по SSE.
+              Продажа предмета на баланс, пополнение через ЮKassa или Crypto Pay, live-лента дропов по SSE.
             </li>
             <li>
               <span aria-hidden="true">·</span>

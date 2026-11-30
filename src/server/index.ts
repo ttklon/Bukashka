@@ -4785,7 +4785,7 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
     title: 'Уровни, квесты и рейкбек — BUBS DROP',
     description: 'Уровень за оборот, три квеста дня, недельный рейкбек и партнёрская программа — все награды считаются сервером.',
   },
-  '/deposit': { title: 'Пополнение и приём скинов — BUBS DROP', description: 'Пополнение через ЮKassa и приём скинов из Steam-инвентаря.' },
+  '/deposit': { title: 'Пополнение и приём скинов — BUBS DROP', description: 'Пополнение через ЮKassa и Crypto Pay (USDT TRC-20), а также приём скинов из Steam-инвентаря.' },
   '/inventory': { title: 'Инвентарь и вывод — BUBS DROP', description: 'Ваши скины, история операций, вывод через Steam-обмен.' },
   '/guides': {
     title: 'Гайды по кейсам, RTP и проверке честности — BUBS DROP',

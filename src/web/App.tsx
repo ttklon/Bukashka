@@ -712,7 +712,7 @@ function DepositModal() {
               {`Перейти к оплате ${money(amount)} ₽`}
             </button>
             <p className="modalNote">
-              Оплата проходит на стороне ЮKassa; капли зачисляются после подтверждения платежа. Подробности — на{' '}
+              Оплата проходит на стороне провайдера (ЮKassa или Crypto Pay); капли зачисляются после подтверждения платежа. Подробности — на{' '}
               <Link
                 to="/deposit"
                 onClick={() => setDepositOpen(false)}
@@ -725,10 +725,14 @@ function DepositModal() {
           </div>
           <div className="methods">
             <span className="methodsTitle">Способы оплаты</span>
-            {['Карта РФ / СБП', 'Visa · Mastercard', 'Крипта (USDT, BTC, TON)'].map((method, index) => (
+            {[
+              ['Карта РФ / СБП', 'ЮKassa'],
+              ['USDT TRC-20', 'Crypto Pay'],
+              ['Скины Steam', 'инвентарь'],
+            ].map(([method, channel]) => (
               <span className="methodChip" key={method}>
                 {method}
-                <em>{index === 0 ? 'ЮKassa' : 'позже'}</em>
+                <em>{channel}</em>
               </span>
             ))}
           </div>
