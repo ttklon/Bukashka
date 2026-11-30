@@ -18,3 +18,19 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+      - name: Сквозной смоук API
+        env:
+          PORT: '3100'
+          DEV_LOGIN: 'on'
+          ADMIN_TOKEN: ci-admin
+          BATTLE_COUNTDOWN_MS: '0'
+          STATE_PATH: /tmp/ci-state.json
+        run: |
+          node --experimental-strip-types src/server/index.ts > /tmp/server.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:3100/api/health > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:3100/api/health
+          SMOKE_URL=http://127.0.0.1:3100 SMOKE_ADMIN_TOKEN=ci-admin npm run smoke

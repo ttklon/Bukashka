@@ -17,7 +17,8 @@
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "loadtest": "node --experimental-strip-types tools/load-test.ts",
     "sync-prices": "node --experimental-strip-types tools/sync-prices.ts",
-    "db:migrate": "node --experimental-strip-types tools/db-migrate.ts"
+    "db:migrate": "node --experimental-strip-types tools/db-migrate.ts",
+    "smoke": "node --experimental-strip-types tools/smoke.ts"
   },
   "dependencies": {
     "@fastify/compress": "^8.3.1",

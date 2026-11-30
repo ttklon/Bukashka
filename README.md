@@ -91,6 +91,7 @@ npm run ingest         # http://localhost:4000 — приёмка видео р�
 npm run typecheck
 npm test               # node:test: ролл, каталог, леджер
 npm run verify         # typecheck + тесты + production build
+SMOKE_URL=http://127.0.0.1:3000 SMOKE_ADMIN_TOKEN=... npm run smoke  # сквозной сценарий на живом сервере
 npm run loadtest -- --url http://localhost:3000 --seconds 10 --concurrency 20
 npm run loadtest -- --play --users 24 --seconds 10   # открытия кейсов, нужен DEV_LOGIN=on
 ```
