@@ -735,7 +735,7 @@ export function Admin() {
 
   return (
     <div className="container page">
-      <div className="adminHead">
+      <div className="adminHead" id="admin-top">
         <div>
           <span className="eyebrow">Служебное</span>
           <h1>Админка</h1>
@@ -767,8 +767,19 @@ export function Admin() {
         </div>
       </div>
 
+      <nav className="adminJump" aria-label="Разделы админки">
+        <a href="#admin-autopilot">Автопилот</a>
+        <a href="#admin-economy">Экономика</a>
+        <a href="#admin-ledger">Леджер</a>
+        <a href="#admin-users">Игроки</a>
+        <a href="#admin-withdrawals">Выводы</a>
+        <a href="#admin-deposits">Депозиты</a>
+        <a href="#admin-tickets">Поддержка</a>
+        <a href="#admin-audit">Аудит</a>
+      </nav>
+
       {autopilot && (
-        <section className="panel adminAutopilot" aria-label="Автопилот площадки">
+        <section className="panel adminAutopilot" id="admin-autopilot" aria-label="Автопилот площадки">
           <div className="historyHead">
             <div>
               <h2>Автопилот</h2>
@@ -879,7 +890,7 @@ export function Admin() {
       )}
 
       {race && raceDraft && (
-        <section className="panel adminRace" aria-label="Гонка недели">
+        <section className="panel adminRace" id="admin-race" aria-label="Гонка недели">
           <div className="historyHead">
             <div>
               <h2>Гонка недели</h2>
@@ -1020,7 +1031,7 @@ export function Admin() {
           </div>
 
           {economy && economyDraft && (
-            <section className="panel adminEconomy" aria-label="Экономика площадки">
+            <section className="panel adminEconomy" id="admin-economy" aria-label="Экономика площадки">
               <div className="historyHead">
                 <h2>Экономика площадки</h2>
                 <span className="historyHint">
@@ -1376,7 +1387,7 @@ export function Admin() {
             </dl>
           </div>
 
-          <section className="panel adminLedger" aria-label="Сверка леджера">
+          <section className="panel adminLedger" id="admin-ledger" aria-label="Сверка леджера">
             <div>
               <h2>Сверка леджера</h2>
               <p>
@@ -1412,7 +1423,7 @@ export function Admin() {
             </div>
           </section>
 
-          <section className="panel adminPromos" aria-label="Промокоды">
+          <section className="panel adminPromos" id="admin-promos" aria-label="Промокоды">
             <div className="adminPromosHead">
               <div>
                 <h2>Промокоды</h2>
@@ -1494,7 +1505,7 @@ export function Admin() {
           </section>
 
           <div className="adminLayout">
-            <section className="panel adminList">
+            <section className="panel adminList" id="admin-users">
               <div className="adminListHead">
                 <h2>Пользователи</h2>
                 <label className="searchField adminSearch">
@@ -1697,7 +1708,7 @@ export function Admin() {
             </aside>
           </div>
 
-          <section className="section">
+          <section className="section" id="admin-withdrawals">
             <div className="panel">
               <div className="historyHead">
                 <h2>Очередь вывода</h2>
@@ -1776,7 +1787,7 @@ export function Admin() {
             </div>
           </section>
 
-          <section className="section">
+          <section className="section" id="admin-tickets">
             <div className="panel">
               <div className="historyHead">
                 <h2>Обращения в поддержку</h2>
@@ -1848,7 +1859,7 @@ export function Admin() {
             </div>
           </section>
 
-          <section className="section">
+          <section className="section" id="admin-deposits">
             <div className="panel">
               <div className="historyHead">
                 <h2>Депозиты скинов</h2>
@@ -1904,7 +1915,7 @@ export function Admin() {
             </div>
           </section>
 
-          <section className="section">
+          <section className="section" id="admin-audit">
             <div className="panel">
               <h2>Аудит</h2>
               {overview.audit.length === 0 ? (

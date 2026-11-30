@@ -11607,3 +11607,53 @@ a.topRow:hover {
   display: grid;
   gap: 0.1rem;
 }
+
+/* админка: быстрый переход по разделам вместо бесконечного скролла */
+.adminJump {
+  position: sticky;
+  top: 66px;
+  z-index: 30;
+  display: flex;
+  gap: 0.3rem;
+  overflow-x: auto;
+  margin-block: 0.7rem 0.9rem;
+  padding: 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--bg) 90%, transparent);
+  backdrop-filter: blur(12px);
+  scrollbar-width: none;
+}
+
+.adminJump::-webkit-scrollbar {
+  display: none;
+}
+
+.adminJump a {
+  flex: 0 0 auto;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.adminJump a:hover,
+.adminJump a:focus-visible {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--mint) 10%, transparent);
+}
+
+.adminJump + .panel,
+.adminJump ~ .panel,
+.adminJump ~ .section {
+  scroll-margin-top: 122px;
+}
+
+@media (max-width: 720px) {
+  .adminJump {
+    top: 58px;
+    border-radius: var(--r-md);
+  }
+}
