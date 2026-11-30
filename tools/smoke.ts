@@ -260,6 +260,45 @@ async function main() {
     `${finished.winnerName} · банк ${totalItems} скина`,
   );
 
+  // Страницы сайта: SSR-шелл, заголовок и отсутствие «сборка не найдена»
+  const pages = [
+    '/',
+    `/case/${cheapest.id}`,
+    '/upgrade',
+    '/contract',
+    '/bonus',
+    '/inventory',
+    '/deposit',
+    '/fair',
+    '/how',
+    '/legal',
+    '/terms',
+    '/privacy',
+    '/refunds',
+    '/top',
+    '/battles',
+    '/admin',
+  ];
+  const brokenPages: string[] = [];
+  for (const path of pages) {
+    const page = await fetch(`${BASE}${path}`);
+    const html = await page.text();
+    const ok = page.status === 200 && /<title>[^<]+<\/title>/.test(html) && !html.includes('Сборка не найдена');
+    if (!ok) brokenPages.push(`${path} (${page.status})`);
+  }
+  check('страницы сайта', brokenPages.length === 0, brokenPages.length ? brokenPages.join(', ') : `${pages.length} страниц`);
+
+  const homeHtml = await (await fetch(`${BASE}/`)).text();
+  const mainAsset = homeHtml.match(/\/assets\/index-[A-Za-z0-9_-]+\.js/)?.[0];
+  const assetReply = mainAsset
+    ? await fetch(`${BASE}${mainAsset}`, { headers: { 'accept-encoding': 'gzip' } })
+    : null;
+  check(
+    'бандл отдаётся',
+    Boolean(mainAsset) && assetReply?.status === 200 && (assetReply?.headers.get('content-encoding') ?? '') === 'gzip',
+    mainAsset ?? 'нет ссылки на JS',
+  );
+
   // Публичная страница баттла с OG-мета
   const battlePage = await fetch(`${BASE}/battle/${battleId}`);
   const battleHtml = await battlePage.text();

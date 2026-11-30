@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { ArrowLeftRight, Backpack, Bell, Boxes, Flame, Gift, Layers, LogIn, Plus, Search, ShieldCheck, Swords, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
@@ -11,21 +11,26 @@ import { useCountUp } from './lib/useCountUp.ts';
 import { getVolume, setVolume } from './lib/sound.ts';
 import { Sidebar } from './components/Sidebar.tsx';
 import { Home } from './pages/Home.tsx';
-import { CasePage } from './pages/CasePage.tsx';
-import { Inventory } from './pages/Inventory.tsx';
-import { Fair } from './pages/Fair.tsx';
-import { HowItWorks } from './pages/HowItWorks.tsx';
-import { Upgrade } from './pages/Upgrade.tsx';
-import { Bonus } from './pages/Bonus.tsx';
-import { Admin } from './pages/Admin.tsx';
-import { Deposit } from './pages/Deposit.tsx';
-import { Legal } from './pages/Legal.tsx';
-import { Policy } from './pages/Policies.tsx';
-import { Contract } from './pages/Contract.tsx';
-import { Battles } from './pages/Battles.tsx';
-import { Drop } from './pages/Drop.tsx';
-import { Battle } from './pages/Battle.tsx';
-import { Top } from './pages/Top.tsx';
+
+/**
+ * Тяжёлые страницы грузим отдельными чанками: на первом экране нужен только
+ * каталог, а админка, честность и баттлы подтянутся по клику.
+ */
+const CasePage = lazy(() => import('./pages/CasePage.tsx').then((module) => ({ default: module.CasePage })));
+const Inventory = lazy(() => import('./pages/Inventory.tsx').then((module) => ({ default: module.Inventory })));
+const Fair = lazy(() => import('./pages/Fair.tsx').then((module) => ({ default: module.Fair })));
+const HowItWorks = lazy(() => import('./pages/HowItWorks.tsx').then((module) => ({ default: module.HowItWorks })));
+const Upgrade = lazy(() => import('./pages/Upgrade.tsx').then((module) => ({ default: module.Upgrade })));
+const Bonus = lazy(() => import('./pages/Bonus.tsx').then((module) => ({ default: module.Bonus })));
+const Admin = lazy(() => import('./pages/Admin.tsx').then((module) => ({ default: module.Admin })));
+const Deposit = lazy(() => import('./pages/Deposit.tsx').then((module) => ({ default: module.Deposit })));
+const Legal = lazy(() => import('./pages/Legal.tsx').then((module) => ({ default: module.Legal })));
+const Policy = lazy(() => import('./pages/Policies.tsx').then((module) => ({ default: module.Policy })));
+const Contract = lazy(() => import('./pages/Contract.tsx').then((module) => ({ default: module.Contract })));
+const Battles = lazy(() => import('./pages/Battles.tsx').then((module) => ({ default: module.Battles })));
+const Drop = lazy(() => import('./pages/Drop.tsx').then((module) => ({ default: module.Drop })));
+const Battle = lazy(() => import('./pages/Battle.tsx').then((module) => ({ default: module.Battle })));
+const Top = lazy(() => import('./pages/Top.tsx').then((module) => ({ default: module.Top })));
 
 function initials(name: string) {
   return name
@@ -1012,7 +1017,17 @@ export function App() {
               </div>
             </div>
           )}
-          <Routes />
+          <Suspense
+            fallback={
+              <div className="container page">
+                <div className="empty" aria-busy="true" aria-live="polite">
+                  <p>Загружаем страницу…</p>
+                </div>
+              </div>
+            }
+          >
+            <Routes />
+          </Suspense>
         </main>
         <Footer />
       </div>
