@@ -312,6 +312,7 @@ app.get('/api/health', async (_req, reply) => {
     pendingWrites: pendingChanges(),
     ledgerPending: ledgerPending(),
     pubsub: pubsub.kind,
+    pubsubOk: pubsub.healthy(),
   };
   // Docker/Caddy видят 503 и не пускают трафик в инстанс без базы.
   if (!storeOk) reply.status(503);
@@ -3255,6 +3256,9 @@ app.get('/metrics', async (req, reply) => {
   };
   metric('bubs_uptime_seconds', 'Время работы процесса', 'gauge', [['', Math.round(process.uptime())]]);
   metric('bubs_pubsub_redis', '1 — SSE-шина на Redis, 0 — в памяти', 'gauge', [['', pubsub.kind === 'redis' ? 1 : 0]]);
+  metric('bubs_pubsub_up', '1 — соединение с Redis живо, 0 — переподключение', 'gauge', [
+    ['', pubsub.healthy() ? 1 : 0],
+  ]);
   metric('bubs_requests_total', 'Обработанные HTTP-запросы', 'counter', [['', counters.requests]]);
   metric('bubs_errors_5xx_total', 'Ответы 5xx', 'counter', [['', counters.errors5xx]]);
   metric('bubs_response_ms_total', 'Суммарное время ответов, мс', 'counter', [['', Math.round(counters.responseMs)]]);

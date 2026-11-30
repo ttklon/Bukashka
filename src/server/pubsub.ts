@@ -10,6 +10,8 @@ import { connectRedis, type RedisClient } from './redis.ts';
 
 export interface PubSub {
   readonly kind: 'memory' | 'redis';
+  /** Есть ли живое соединение с Redis (в памяти — всегда true). */
+  healthy(): boolean;
   /** Публикует строку; ошибки Redis не должны ломать локальную ленту. */
   publish(payload: string): Promise<void>;
   /** Подписка локального инстанса; возвращает функцию отписки. */
@@ -21,6 +23,7 @@ export function createMemoryPubSub(): PubSub {
   const handlers = new Set<(payload: string) => void>();
   return {
     kind: 'memory',
+    healthy: () => true,
     async publish(payload) {
       for (const handler of handlers) {
         try {
@@ -77,6 +80,7 @@ export async function createPubSub(options: PubSubOptions): Promise<PubSub> {
   let client: RedisClient | null = null;
   let closed = false;
   let reconnecting = false;
+  let connected = false;
 
   const connectAndSubscribe = async (): Promise<boolean> => {
     const fresh = await connectRedis(url, { onError: fail, timeoutMs: options.connectTimeoutMs ?? 4000 });
@@ -87,6 +91,7 @@ export async function createPubSub(options: PubSubOptions): Promise<PubSub> {
       throw error;
     }
     client = fresh;
+    connected = true;
     return true;
   };
 
@@ -100,6 +105,7 @@ export async function createPubSub(options: PubSubOptions): Promise<PubSub> {
   const reconnect = async () => {
     if (reconnecting || closed) return;
     reconnecting = true;
+    connected = false;
     client?.close();
     client = null;
     while (!closed) {
@@ -127,12 +133,14 @@ export async function createPubSub(options: PubSubOptions): Promise<PubSub> {
 
   return {
     kind: 'redis',
+    healthy: () => connected && !closed,
     async publish(payload) {
       if (client) {
         try {
           await client.publish(options.channel, payload);
           return;
         } catch (error) {
+          connected = false;
           fail(error instanceof Error ? error : new Error(String(error)));
           void reconnect();
         }
