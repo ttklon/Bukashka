@@ -105,7 +105,7 @@ npm run loadtest -- --play --users 24 --seconds 10   # открытия кейс
 `DATABASE_URL`, схема накатывается `npm run db:migrate` (идемпотентно, `--dry` для проверки). Подробности —
 [`docs/DEPLOY.md`](docs/DEPLOY.md#хранилище-postgres).
 
-Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/contract` · `/bonus` · `/inventory` · `/deposit` · `/fair` · `/how` · `/legal` · `/admin`.
+Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/contract` · `/bonus` · `/inventory` · `/deposit` · `/fair` (проверка ролла в браузере) · `/how` · `/legal` · `/admin`.
 
 API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/api/items`, `/api/items/nearest`,
 `/api/bonus`, `/api/bonus/daily`, `/api/bonus/promo`, `/api/me`, `/api/me/trade-url`, `/api/fair`,

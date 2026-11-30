@@ -1451,6 +1451,135 @@ h3 {
 
 /* ─────────────────────────── честность ─────────────────────────── */
 
+.verifySection {
+  margin-block-start: clamp(1.6rem, 4vw, 2.6rem);
+}
+
+.verifyCard {
+  display: grid;
+  gap: 1rem;
+  margin-block-start: 1rem;
+  padding: clamp(1rem, 2vw, 1.4rem);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.verifyForm {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  align-items: end;
+  gap: 0.8rem;
+}
+
+.verifyForm .field select,
+.verifyForm .field input {
+  width: 100%;
+}
+
+.verifyNonce {
+  max-width: 120px;
+}
+
+.verifyButton {
+  white-space: nowrap;
+}
+
+.verifyError {
+  margin: 0;
+  color: var(--pink);
+  font-size: 0.82rem;
+}
+
+.verifyResult {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.verifyHash {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.75rem;
+  background: #0d0e12;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  overflow-wrap: anywhere;
+}
+
+.verifyHash span {
+  font-size: 0.64rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.verifyHash code {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.7rem;
+  color: #a9e98a;
+  line-height: 1.5;
+}
+
+.verifyHash em {
+  font-style: normal;
+  font-size: 0.74rem;
+}
+
+.verifyOk {
+  color: var(--mint);
+}
+
+.verifyBad {
+  color: var(--pink);
+}
+
+.verifyItem {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-lift);
+}
+
+.verifyItem img {
+  width: 84px;
+  height: 62px;
+  object-fit: contain;
+  flex: none;
+}
+
+.verifyItem div {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.verifyItem b {
+  font-size: 0.9rem;
+}
+
+.verifyItem span {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.verifyItem em {
+  font-style: normal;
+  font-size: 0.78rem;
+  color: var(--mint);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  .verifyResult {
+    grid-template-columns: 1fr;
+  }
+}
+
 .fairGrid {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);

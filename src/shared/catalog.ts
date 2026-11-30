@@ -2,6 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { CaseDetails, CaseItem, CaseSummary, Item, Rarity, Skin, Wear } from './types.ts';
 import { stableUnit } from './rng.ts';
+import { pickCaseItem, TIER_WEIGHTS, WEARS, wearFromFloat } from './provable.ts';
+
+export { TIER_WEIGHTS, WEARS, wearFromFloat } from './provable.ts';
 
 const catalogPath = fileURLToPath(new URL('../../data/catalog.json', import.meta.url));
 
@@ -53,15 +56,6 @@ export const RARITY_LABEL: Record<Rarity, string> = {
   Contraband: 'Контрабанда',
 };
 
-/** Официальные шансы Valve для кейсов CS2 (без учёта StatTrak). */
-export const TIER_WEIGHTS: { tier: Rarity; weight: number }[] = [
-  { tier: 'Mil-Spec Grade', weight: 0.7992 },
-  { tier: 'Restricted', weight: 0.1598 },
-  { tier: 'Classified', weight: 0.032 },
-  { tier: 'Covert', weight: 0.0064 },
-  { tier: 'Extraordinary', weight: 0.0026 },
-];
-
 const TIER_BASE: Record<string, [number, number]> = {
   'Consumer Grade': [4, 26],
   'Industrial Grade': [6, 48],
@@ -90,16 +84,6 @@ const CATEGORY_FACTOR: Record<string, number> = {
   Heavy: 0.8,
   Equipment: 0.7,
 };
-
-export const WEARS: Wear[] = ['Factory New', 'Minimal Wear', 'Field-Tested', 'Well-Worn', 'Battle-Scarred'];
-
-export function wearFromFloat(float: number): Wear {
-  if (float < 0.07) return 'Factory New';
-  if (float < 0.15) return 'Minimal Wear';
-  if (float < 0.38) return 'Field-Tested';
-  if (float < 0.45) return 'Well-Worn';
-  return 'Battle-Scarred';
-}
 
 /** Демо-цена: детерминированная, лог-равномерная внутри полосы редкости. */
 export function priceFor(skin: Skin, wear: Wear): number {
@@ -228,19 +212,8 @@ export function rawCase(id: string) {
 
 /** Розыгрыш по провably-fair хешу: сначала полоса редкости, затем предмет внутри неё. */
 export function drawItem(c: CaseRecord, rollHex: string, floatUnit: number): Item {
-  const u = parseInt(rollHex.slice(0, 8), 16) / 0x1_0000_0000;
-  let cursor = 0;
-  let tier = c.contents[0].tier;
-  for (const { tier: t, weight } of TIER_WEIGHTS) {
-    if (!c.contents.some((item) => item.tier === t)) continue;
-    cursor += weight;
-    if (u < cursor) {
-      tier = t;
-      break;
-    }
-  }
-  const pool = c.contents.filter((item) => item.tier === tier);
-  const pick = pool[Math.floor(parseInt(rollHex.slice(8, 16), 16) / 0x1_0000_0000 * pool.length) % pool.length];
+  const pick = pickCaseItem(c.contents, rollHex);
+  if (!pick) throw new Error('пустой кейс');
   const float = Math.min(0.9999, Math.max(0.0001, floatUnit));
   const wear = wearFromFloat(float);
   return {

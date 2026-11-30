@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Check, Copy, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import type { CaseDetails, CaseItem } from '../../shared/types.ts';
+import { pickCaseItem, unitFromHex, wearFromFloat } from '../../shared/provable.ts';
 import { api, ApiError } from '../lib/api.ts';
+import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
 
 const upgradeSnippet = `fairChance = stakeValue / target.price
@@ -39,6 +42,173 @@ interface FairState {
   serverSeedHash: string;
   clientSeed: string;
   nonce: number;
+}
+
+async function hmacHex(key: string, message: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(key),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signature = await crypto.subtle.sign('HMAC', cryptoKey, encoder.encode(message));
+  return [...new Uint8Array(signature)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** Пересчёт ролла прямо в браузере: серверу верить не нужно, алгоритм тот же. */
+function RollVerifier() {
+  const [cases, setCases] = useState<{ id: string; name: string }[]>([]);
+  const [caseId, setCaseId] = useState('');
+  const [serverSeed, setServerSeed] = useState('');
+  const [clientSeed, setClientSeed] = useState('');
+  const [nonce, setNonce] = useState('1');
+  const [expectedHash, setExpectedHash] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<{
+    roll: string;
+    item: CaseItem;
+    wear: ReturnType<typeof wearFromFloat>;
+    float: number;
+    hashOk: boolean | null;
+  } | null>(null);
+
+  useEffect(() => {
+    void api
+      .get<{ cases: { id: string; name: string }[] }>('/api/cases')
+      .then((data) => {
+        setCases(data.cases);
+        setCaseId((current) => current || data.cases[0]?.id || '');
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const verify = async () => {
+    setError('');
+    setResult(null);
+    const seed = serverSeed.trim();
+    const client = clientSeed.trim();
+    const index = Math.round(Number(nonce));
+    if (!seed || !client) return setError('Нужны оба сида: раскрытый серверный и ваш клиентский');
+    if (!Number.isInteger(index) || index < 0) return setError('Nonce — целое число от 0');
+    if (!caseId) return setError('Выберите кейс');
+    setBusy(true);
+    try {
+      const details = await api.get<CaseDetails>(`/api/cases/${caseId}`);
+      const roll = await hmacHex(seed, `${client}:${index}:${caseId}`);
+      const item = pickCaseItem(details.contents, roll);
+      if (!item) return setError('В кейсе нет предметов для расчёта');
+      const float = Math.min(0.9999, Math.max(0.0001, unitFromHex(roll, 2)));
+      let hashOk: boolean | null = null;
+      if (expectedHash.trim()) {
+        hashOk = (await sha256Hex(seed)) === expectedHash.trim().toLowerCase();
+      }
+      setResult({ roll, item, wear: wearFromFloat(float), float, hashOk });
+    } catch (unknownError) {
+      setError(unknownError instanceof ApiError ? unknownError.message : 'Не получилось пересчитать');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="section verifySection" aria-labelledby="verify-title">
+      <div className="sectionHead">
+        <div>
+          <span className="eyebrow">Проверка</span>
+          <h2 className="sectionTitle" id="verify-title">
+            Пересчитайте ролл сами
+          </h2>
+        </div>
+        <p className="sectionHint">HMAC считается в вашем браузере через Web Crypto — сервер не участвует.</p>
+      </div>
+
+      <div className="verifyCard">
+        <div className="verifyForm">
+          <label className="field">
+            <span>Кейс</span>
+            <select value={caseId} onChange={(event) => setCaseId(event.target.value)}>
+              {cases.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Раскрытый серверный сид</span>
+            <input
+              value={serverSeed}
+              onChange={(event) => setServerSeed(event.target.value)}
+              placeholder="64 hex-символа"
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </label>
+          <label className="field">
+            <span>Клиентский сид</span>
+            <input
+              value={clientSeed}
+              onChange={(event) => setClientSeed(event.target.value)}
+              placeholder="из профиля или старый"
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </label>
+          <label className="field verifyNonce">
+            <span>Nonce</span>
+            <input inputMode="numeric" value={nonce} onChange={(event) => setNonce(event.target.value)} />
+          </label>
+          <label className="field">
+            <span>sha256(сида) из профиля · необязательно</span>
+            <input
+              value={expectedHash}
+              onChange={(event) => setExpectedHash(event.target.value)}
+              placeholder="проверим, что сид ваш"
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </label>
+          <button className="btn btnGreen verifyButton" onClick={() => void verify()} disabled={busy}>
+            <Search size={15} /> {busy ? 'Считаем…' : 'Пересчитать'}
+          </button>
+        </div>
+
+        {error && <p className="verifyError">{error}</p>}
+
+        {result && (
+          <div className="verifyResult">
+            <div className="verifyHash">
+              <span>roll = HMAC_SHA256(serverSeed, clientSeed:nonce:caseId)</span>
+              <code>{result.roll}</code>
+              {result.hashOk !== null && (
+                <em className={result.hashOk ? 'verifyOk' : 'verifyBad'}>
+                  {result.hashOk ? 'sha256(сида) совпал с указанным' : 'sha256(сида) не совпал — это другой сид'}
+                </em>
+              )}
+            </div>
+            <div className="verifyItem">
+              <img src={result.item.skin.image} alt="" />
+              <div>
+                <b>{result.item.skin.name}</b>
+                <span>
+                  {result.item.tier} · {result.wear} · float {result.float.toFixed(6)}
+                </span>
+                <em>{money(result.item.price)} ₽ в каталоге</em>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
 }
 
 export function Fair() {
@@ -189,6 +359,8 @@ export function Fair() {
           </div>
         </div>
       </div>
+
+      <RollVerifier />
 
       <section className="section" aria-labelledby="contract-fair">
         <div className="sectionHead">
