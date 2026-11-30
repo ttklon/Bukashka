@@ -73,6 +73,7 @@
 | Плинко: 12 рядов, три риска, RTP 95 % и верификатор | `/plinko`, `src/shared/plinko.ts`, `/fair` | готово |
 | Кости: шанс 2–95 %, две стороны, RTP 95 % и верификатор | `/dice`, `src/shared/dice.ts`, `/fair` | готово |
 | Гайды: 4 статьи, Article JSON-LD, sitemap и меню | `/guides`, `src/shared/guides.ts` | готово |
+| Crypto Pay: счёт в USDT, вебхук по секретному пути, сверка суммы | `/deposit`, `src/server/cryptopay.ts` | готово (ключи) |
 | Автовозврат игроков после паузы | автопилот, `retention_sent` | готово |
 | Ленивая загрузка картинок и error boundary | `src/web` | готово |
 | Уровни и XP, награда за уровень через леджер | `/rewards`, `src/shared/rewards.ts` | готово |

@@ -11877,3 +11877,44 @@ a.topRow:hover {
     position: static;
   }
 }
+
+/* выбор платёжного канала: карта/СБП или USDT */
+.payChoice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.35rem;
+  margin-block: 0.55rem 0.2rem;
+}
+
+.payChoice button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-height: 38px;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.payChoice button.isOn {
+  border-color: color-mix(in oklab, var(--mint) 55%, var(--line));
+  background: color-mix(in oklab, var(--mint) 10%, transparent);
+  color: var(--ink);
+}
+
+.payChoice button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.payRate {
+  margin-block: 0.25rem 0.45rem;
+  color: var(--muted);
+  font-size: 0.7rem;
+}

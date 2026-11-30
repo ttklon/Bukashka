@@ -138,6 +138,14 @@ async function main() {
   const health = await new Client().get<{ ok: boolean; pubsub: string; store: string }>('/api/health');
   check('health', health.status === 200 && health.data.ok === true, `store=${health.data.store} sse=${health.data.pubsub}`);
 
+  const stats = await new Client().get<{ payments?: { providers?: { id: string; configured: boolean }[] } }>('/api/stats');
+  const payMethods = stats.data.payments?.providers ?? [];
+  check(
+    'платежи: два канала',
+    payMethods.some((entry) => entry.id === 'yookassa') && payMethods.some((entry) => entry.id === 'cryptopay'),
+    `настроено: ${payMethods.filter((entry) => entry.configured).map((entry) => entry.id).join(', ') || 'ни одного'}`,
+  );
+
   const catalog = await new Client().get<{ cases: CaseSummary[] }>('/api/cases');
   const cases = catalog.data.cases ?? [];
   check('каталог', catalog.status === 200 && cases.length >= 40, `${cases.length} кейсов`);

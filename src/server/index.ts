@@ -185,6 +185,16 @@ import {
 } from './money-tracker.ts';
 import { createProviderPayment, fetchProviderPayment, paymentsConfigured } from './payments.ts';
 import {
+  createCryptoInvoice,
+  cryptopayAsset,
+  cryptopayConfigured,
+  cryptopayRate,
+  cryptopayWebhookSecret,
+  cryptoAmountMatches,
+  fetchCryptoInvoice,
+  type CryptoInvoice,
+} from './cryptopay.ts';
+import {
   DEFAULT_RACE,
   isoWeekKey,
   normalizeRaceConfig,
@@ -813,7 +823,23 @@ app.get('/api/stats', async (req, reply) =>
     questsPerDay: 3,
   },
   referral: { percent: economy().referralPercent, l2Percent: economy().referralL2Percent },
-  payments: { provider: 'yookassa', configured: paymentsConfigured(), currency: 'RUB', min: 100, max: 50_000 },
+  payments: {
+    provider: paymentsConfigured() ? 'yookassa' : cryptopayConfigured() ? 'cryptopay' : 'yookassa',
+    configured: paymentsConfigured() || cryptopayConfigured(),
+    currency: 'RUB',
+    min: 100,
+    max: 50_000,
+    providers: [
+      { id: 'yookassa', configured: paymentsConfigured(), label: 'Карты и СБП' },
+      {
+        id: 'cryptopay',
+        configured: cryptopayConfigured(),
+        label: 'USDT TRC-20',
+        asset: cryptopayAsset(),
+        rubPerUnit: cryptopayRate(),
+      },
+    ],
+  },
   steam: { login: Boolean(process.env.STEAM_REALM), deposits: true, apiKey: Boolean(process.env.STEAM_API_KEY) },
   devLogin: DEV_LOGIN,
   }, 10));
@@ -1320,10 +1346,23 @@ app.post('/api/me/self-exclusion', async (req, reply) => {
 /* ─────────────────────────── счета на оплату ─────────────────────────── */
 
 const PUBLIC_URL = (process.env.PUBLIC_URL ?? process.env.STEAM_REALM ?? '').replace(/\/+$/, '');
-const PROVIDER = 'yookassa';
+type PaymentProvider = 'yookassa' | 'cryptopay';
 
-function paymentsReady(): boolean {
-  return paymentsConfigured() && Boolean(PUBLIC_URL);
+function providerConfigured(provider: PaymentProvider): boolean {
+  return provider === 'cryptopay' ? cryptopayConfigured() : paymentsConfigured();
+}
+
+function providerReady(provider: PaymentProvider): boolean {
+  return providerConfigured(provider) && Boolean(PUBLIC_URL);
+}
+
+function anyPaymentsConfigured(): boolean {
+  return paymentsConfigured() || cryptopayConfigured();
+}
+
+function preferredProvider(): PaymentProvider {
+  if (paymentsConfigured()) return 'yookassa';
+  return 'cryptopay';
 }
 
 function settleInvoice(invoiceId: string) {
@@ -1424,6 +1463,27 @@ function settleInvoice(invoiceId: string) {
 async function syncInvoice(invoiceId: string) {
   const invoice = invoiceById(invoiceId);
   if (!invoice || invoice.status !== 'pending' || !invoice.providerId) return invoice;
+  if (invoice.provider === 'cryptopay') {
+    const crypto = await fetchCryptoInvoice(invoice.providerId);
+    if (!crypto) return invoice;
+    if (crypto.status === 'paid') {
+      const expected = invoice.providerAmount !== undefined
+        ? { id: invoice.providerId, status: 'paid' as const, amount: invoice.providerAmount, asset: invoice.providerAsset ?? cryptopayAsset() }
+        : null;
+      if (expected && !cryptoAmountMatches(expected, crypto)) {
+        invoice.status = 'cancelled';
+        invoice.cancelledAt = new Date().toISOString();
+        saveInvoice(invoice);
+        return invoice;
+      }
+      settleInvoice(invoice.id);
+    } else if (crypto.status === 'expired') {
+      invoice.status = 'cancelled';
+      invoice.cancelledAt = new Date().toISOString();
+      saveInvoice(invoice);
+    }
+    return invoiceById(invoiceId);
+  }
   const payment = await fetchProviderPayment(invoice.providerId);
   if (!payment) {
     countProviderError('provider_unreachable');
@@ -1452,15 +1512,40 @@ app.post('/api/wallet/invoices', async (req, reply) => {
   if (selfExcluded(user)) {
     return reply.status(403).send({ error: 'Пополнения выключены на время паузы', code: 'self_excluded' });
   }
-  if (!paymentsReady()) {
+  const { amount, provider: rawProvider } = (req.body ?? {}) as { amount?: number; provider?: unknown };
+  const requested: PaymentProvider = rawProvider === 'cryptopay' ? 'cryptopay' : rawProvider === 'yookassa' ? 'yookassa' : preferredProvider();
+  if (!providerReady(requested)) {
     return reply.status(503).send({
-      error: 'Оплата пока не подключена: нужны ключи магазина и публичный домен',
+      error: 'Оплата пока не подключена: нужны ключи провайдера и публичный домен',
       code: 'payments_unavailable',
     });
   }
-  const { amount } = (req.body ?? {}) as { amount?: number };
   const value = Math.min(50_000, Math.max(100, Math.round(Number(amount) || 1000)));
-  const invoice = createInvoice(user.id, value, PROVIDER);
+  const invoice = createInvoice(user.id, value, requested);
+  if (requested === 'cryptopay') {
+    const { invoice: crypto, error } = await createCryptoInvoice({
+      invoiceId: invoice.id,
+      amountRub: value,
+      description: `Пополнение BUBS DROP №${invoice.id.slice(0, 8)}`,
+    });
+    if (!crypto) {
+      countProviderError(error ?? 'provider_error');
+      return reply.status(502).send({ error: 'Криптосчёт не создался, попробуйте позже', code: error ?? 'provider_error' });
+    }
+    counters.invoicesCreated += 1;
+    invoice.providerId = crypto.id;
+    invoice.confirmationUrl = crypto.url;
+    invoice.providerAmount = crypto.amount;
+    invoice.providerAsset = crypto.asset;
+    saveInvoice(invoice);
+    return {
+      invoice,
+      provider: requested,
+      payUrl: crypto.url ?? null,
+      configured: true,
+      crypto: { asset: crypto.asset, amount: crypto.amount, rubPerUnit: cryptopayRate() },
+    };
+  }
   const { payment, error } = await createProviderPayment({
     invoiceId: invoice.id,
     amount: value,
@@ -1475,7 +1560,7 @@ app.post('/api/wallet/invoices', async (req, reply) => {
   invoice.providerId = payment.id;
   invoice.confirmationUrl = payment.confirmationUrl;
   saveInvoice(invoice);
-  return { invoice, provider: PROVIDER, payUrl: payment.confirmationUrl ?? null, configured: true };
+  return { invoice, provider: requested, payUrl: payment.confirmationUrl ?? null, configured: true };
 });
 
 app.get('/api/wallet/invoices', async (req, reply) => {
@@ -1512,7 +1597,7 @@ app.post('/api/wallet/webhook', async (req, reply) => {
   const body = (req.body ?? {}) as { event?: string; object?: { id?: string } };
   const providerId = body.object?.id;
   if (!providerId) return reply.status(200).send({ ok: false, error: 'bad_payload' });
-  const invoice = allInvoices().find((entry) => entry.providerId === providerId);
+  const invoice = allInvoices().find((entry) => entry.provider === 'yookassa' && entry.providerId === providerId);
   if (!invoice) return reply.status(200).send({ ok: true, ignored: 'unknown_payment' });
 
   const payment = await fetchProviderPayment(providerId);
@@ -1537,6 +1622,53 @@ app.post('/api/wallet/webhook', async (req, reply) => {
     return reply.status(200).send({ ok: true, cancelled: true });
   }
   return reply.status(200).send({ ok: true, status: payment.status });
+});
+
+/**
+ * Вебхук Crypto Pay. Провайдер не подписывает запросы, поэтому секрет живёт
+ * в пути (CRYPTO_PAY_WEBHOOK_SECRET), а сумму и статус мы всё равно
+ * перепроверяем через getInvoices — вебхук не является источником денег.
+ */
+app.post('/api/wallet/webhook/cryptopay/:secret', async (req, reply) => {
+  const secret = cryptopayWebhookSecret();
+  const received = String((req.params as { secret?: string }).secret ?? '');
+  if (!secret || received !== secret) {
+    counters.webhookRejected.ip_not_allowed = (counters.webhookRejected.ip_not_allowed ?? 0) + 1;
+    return reply.status(403).send({ ok: false, error: 'forbidden' });
+  }
+  const body = (req.body ?? {}) as {
+    update_type?: string;
+    payload?: { invoice_id?: number | string; status?: string; amount?: string | number; asset?: string; payload?: string };
+  };
+  if (body.update_type !== 'invoice_paid' && body.payload?.status !== 'paid') {
+    return reply.status(200).send({ ok: true, ignored: 'not_paid' });
+  }
+  const providerId = body.payload?.invoice_id ? String(body.payload.invoice_id) : '';
+  if (!providerId) return reply.status(200).send({ ok: false, error: 'bad_payload' });
+  const invoice = allInvoices().find((entry) => entry.provider === 'cryptopay' && entry.providerId === providerId);
+  if (!invoice) return reply.status(200).send({ ok: true, ignored: 'unknown_invoice' });
+  if (invoice.status === 'paid') return reply.status(200).send({ ok: true, already: true });
+
+  const fresh = await fetchCryptoInvoice(providerId);
+  if (!fresh) {
+    countProviderError('provider_unreachable');
+    return reply.status(500).send({ ok: false, error: 'provider_unreachable' });
+  }
+  if (fresh.status !== 'paid') return reply.status(200).send({ ok: true, status: fresh.status });
+  const expected: CryptoInvoice = {
+    id: providerId,
+    status: 'paid',
+    amount: invoice.providerAmount ?? 0,
+    asset: invoice.providerAsset ?? cryptopayAsset(),
+  };
+  if (!cryptoAmountMatches(expected, fresh)) {
+    invoice.status = 'cancelled';
+    invoice.cancelledAt = new Date().toISOString();
+    saveInvoice(invoice);
+    return reply.status(200).send({ ok: false, error: 'amount_mismatch' });
+  }
+  const result = settleInvoice(invoice.id);
+  return reply.status(200).send({ ok: true, already: result.ok ? result.already : false });
 });
 
 app.get('/api/admin/invoices', async (req, reply) => {
@@ -5455,12 +5587,12 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       detail: `${ledger.lastDetail}. Откройте сверку и backfill: расхождение — это потерянные или лишние начисления.`,
     });
   }
-  if (!paymentsConfigured()) {
+  if (!anyPaymentsConfigured()) {
     alerts.push({
       id: 'payments',
       level: 'red',
       title: 'Оплата не настроена',
-      detail: 'Нет ключей ЮKassa: касса не принимает деньги. Пока это так, заработка нет.',
+      detail: 'Нет ключей ЮKassa или Crypto Pay: касса не принимает деньги. Пока это так, заработка нет.',
     });
   }
   if (pendingWithdrawals.length > 0 && oldestWithdrawalHours >= 2) {
@@ -5550,7 +5682,7 @@ app.get('/api/admin/autopilot', async (req, reply) => {
     health: {
       store: storeOk ? 'ok' : 'degraded',
       sse: pubsub.kind,
-      payments: paymentsConfigured(),
+      payments: anyPaymentsConfigured(),
       steamLogin: Boolean(process.env.STEAM_REALM),
       prices: priceSource,
       ledger: ledger.lastOk,
@@ -5581,7 +5713,7 @@ resumeBattleTimers();
 await app.listen({ port: PORT, host: HOST });
 app.log.info(
   `BUBS DROP готов: http://${HOST}:${PORT} · кейсов ${caseCount()} · предметов ${itemCount()} · оплата: ${
-    paymentsConfigured() ? 'ЮKassa' : 'не настроена'
+    [paymentsConfigured() ? 'ЮKassa' : '', cryptopayConfigured() ? 'Crypto Pay' : ''].filter(Boolean).join(' + ') || 'не настроена'
   } · SSE: ${pubsub.kind === 'redis' ? 'redis' : 'память'} · dev-вход: ${DEV_LOGIN ? 'вкл' : 'выкл'}`,
 );
 

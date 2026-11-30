@@ -3,6 +3,7 @@ import { CreditCard, Landmark, Loader2, Lock, RefreshCw, Wallet } from 'lucide-r
 import type { Invoice, SkinDeposit, SteamAsset } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
+import { rubToCrypto } from '../../shared/crypto.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { Coins } from '../components/Coins.tsx';
@@ -10,7 +11,7 @@ import { Coins } from '../components/Coins.tsx';
 const METHODS = [
   { id: 'sbp', name: 'СБП', note: 'по QR или номеру телефона', fee: '0%', icon: <Landmark size={17} /> },
   { id: 'card', name: 'Карта РФ', note: 'Мир, Visa, Mastercard', fee: '0%', icon: <CreditCard size={17} /> },
-  { id: 'crypto', name: 'Крипта', note: 'USDT TRC-20, TON, BTC', fee: '1%', icon: <Wallet size={17} /> },
+  { id: 'crypto', name: 'Крипта', note: 'USDT TRC-20 через Crypto Pay', fee: 'сеть', icon: <Wallet size={17} /> },
 ];
 
 const PRESETS = [500, 1000, 2500, 5000, 10000];
@@ -28,6 +29,8 @@ const DEPOSIT_STATUS: Record<SkinDeposit['status'], string> = {
 };
 
 type Tab = 'balance' | 'skins';
+type PaymentProvider = 'yookassa' | 'cryptopay';
+type ProviderInfo = { id: PaymentProvider; configured: boolean; label: string; asset?: string; rubPerUnit?: number };
 type PricedAsset = SteamAsset & { price: number; matched: boolean };
 
 function statusClass(status: string) {
@@ -43,6 +46,8 @@ export function Deposit() {
   const [activeInvoice, setActiveInvoice] = useState<Invoice | null>(null);
   const [payConfigured, setPayConfigured] = useState<boolean | null>(null);
   const [depositBonus, setDepositBonus] = useState<{ percent: number; max: number } | null>(null);
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [provider, setProvider] = useState<PaymentProvider>('yookassa');
 
   const [assets, setAssets] = useState<PricedAsset[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -73,13 +78,24 @@ export function Deposit() {
 
   useEffect(() => {
     void api
-      .get<{ payments: { configured: boolean }; depositBonus?: { percent: number; max: number } }>('/api/stats')
+      .get<{ payments: { configured: boolean; providers?: ProviderInfo[] }; depositBonus?: { percent: number; max: number } }>(
+        '/api/stats',
+      )
       .then((data) => {
+        const list = data.payments.providers ?? [];
+        setProviders(list);
         setPayConfigured(data.payments.configured);
         setDepositBonus(data.depositBonus ?? null);
+        const firstReady = list.find((entry) => entry.id === 'yookassa' && entry.configured) ?? list.find((entry) => entry.configured);
+        if (firstReady) setProvider(firstReady.id);
       })
       .catch(() => setPayConfigured(false));
   }, []);
+
+  const yookassaReady = providers.find((entry) => entry.id === 'yookassa')?.configured ?? payConfigured === true;
+  const cryptoProvider = providers.find((entry) => entry.id === 'cryptopay');
+  const cryptoReady = Boolean(cryptoProvider?.configured);
+  const cryptoRate = cryptoProvider?.rubPerUnit ?? 0;
 
   useEffect(() => {
     void loadInvoices();
@@ -140,7 +156,7 @@ export function Deposit() {
     }
     setBusy(true);
     try {
-      const data = await api.post<{ invoice: Invoice; payUrl: string | null }>('/api/wallet/invoices', { amount });
+      const data = await api.post<{ invoice: Invoice; payUrl: string | null }>('/api/wallet/invoices', { amount, provider });
       setActiveInvoice(data.invoice);
       void loadInvoices();
       if (data.payUrl) {
@@ -284,10 +300,45 @@ export function Deposit() {
                 </div>
               )}
 
+              {payConfigured && yookassaReady && cryptoReady && (
+                <div className="payChoice" role="group" aria-label="Чем платить">
+                  <button
+                    type="button"
+                    className={provider === 'yookassa' ? 'isOn' : ''}
+                    aria-pressed={provider === 'yookassa'}
+                    disabled={!yookassaReady}
+                    onClick={() => setProvider('yookassa')}
+                  >
+                    <CreditCard size={14} /> Карта / СБП
+                  </button>
+                  <button
+                    type="button"
+                    className={provider === 'cryptopay' ? 'isOn' : ''}
+                    aria-pressed={provider === 'cryptopay'}
+                    disabled={!cryptoReady}
+                    onClick={() => setProvider('cryptopay')}
+                  >
+                    <Wallet size={14} /> USDT TRC-20
+                  </button>
+                </div>
+              )}
+
+              {provider === 'cryptopay' && cryptoReady && cryptoRate > 0 && (
+                <p className="payRate">
+                  {money(amount)} ₽ ≈ {rubToCrypto(amount, cryptoRate).toFixed(2)} {cryptoProvider?.asset ?? 'USDT'} · курс{' '}
+                  {money(cryptoRate)} ₽ за 1 {cryptoProvider?.asset ?? 'USDT'}
+                </p>
+              )}
+
               <button
                 className="btn btnGreen btnBlock depositCta"
                 onClick={() => void submit()}
-                disabled={busy || amount < 100 || payConfigured === false}
+                disabled={
+                  busy ||
+                  amount < 100 ||
+                  payConfigured === false ||
+                  (provider === 'cryptopay' ? !cryptoReady : !yookassaReady)
+                }
               >
                 {busy ? 'Создаём счёт…' : `Перейти к оплате ${money(amount)} ₽`}
               </button>
@@ -311,8 +362,10 @@ export function Deposit() {
                 <h2>Способы оплаты</h2>
                 <p className="depositSideNote">
                   {payConfigured === false
-                    ? 'Провайдер ещё не подключён: карты и СБП станут доступны после ключей.'
-                    : 'ЮKassa: карты РФ и СБП. Остальное — по мере подключения.'}
+                    ? 'Провайдер ещё не подключён: карты, СБП и крипта станут доступны после ключей.'
+                    : [yookassaReady ? 'ЮKassa: карты РФ и СБП' : '', cryptoReady ? `Crypto Pay: ${cryptoProvider?.asset ?? 'USDT'} TRC-20` : '']
+                        .filter(Boolean)
+                        .join(' · ') || 'Способы оплаты подключаются.'}
                 </p>
                 <ul className="payMethods">
                   {METHODS.map((method) => (
@@ -325,12 +378,14 @@ export function Deposit() {
                         <em>{method.note}</em>
                       </span>
                       <span className="payFee">{method.fee}</span>
-                      <span className={payConfigured && (method.id === 'sbp' || method.id === 'card') ? 'paySoon payLive' : 'paySoon'}>
-                        {method.id === 'sbp' || method.id === 'card'
-                          ? payConfigured
-                            ? 'ЮKassa'
+                      <span className={method.id === 'crypto' ? (cryptoReady ? 'paySoon payLive' : 'paySoon') : yookassaReady ? 'paySoon payLive' : 'paySoon'}>
+                        {method.id === 'crypto'
+                          ? cryptoReady
+                            ? 'Crypto Pay'
                             : 'не подключена'
-                          : 'позже'}
+                          : yookassaReady
+                            ? 'ЮKassa'
+                            : 'не подключена'}
                       </span>
                     </li>
                   ))}

@@ -102,6 +102,9 @@ export interface Invoice {
   provider: string;
   providerId?: string;
   confirmationUrl?: string;
+  /** Сколько просил криптопровайдер и в какой монете — для сверки, а не для баланса. */
+  providerAmount?: number;
+  providerAsset?: string;
   createdAt: string;
   paidAt?: string;
   cancelledAt?: string;
