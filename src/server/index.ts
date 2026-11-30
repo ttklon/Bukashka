@@ -3070,7 +3070,9 @@ interface PlinkoFeedEntry {
 }
 
 const plinkoStored = getSetting<{ feed?: PlinkoFeedEntry[] }>('plinko_feed');
-let plinkoFeed: PlinkoFeedEntry[] = Array.isArray(plinkoStored?.feed) ? plinkoStored.feed.slice(0, 20) : [];
+let plinkoFeed: PlinkoFeedEntry[] = Array.isArray(plinkoStored?.feed)
+  ? plinkoStored.feed.filter((entry) => Number(entry?.multiplier) > 1).slice(0, 20)
+  : [];
 
 app.get('/api/plinko', async (req) => {
   const viewer = userBySession(req.cookies?.bubs_sid);
@@ -3129,17 +3131,19 @@ app.post('/api/plinko', async (req, reply) => {
     user.stats.won += payout;
     user.stats.best = Math.max(user.stats.best, payout);
     counters.plinkoPayout += payout;
-    plinkoFeed.unshift({
-      id: randomUUID(),
-      name: user.name,
-      payout,
-      multiplier,
-      slot,
-      risk,
-      at: new Date().toISOString(),
-    });
-    plinkoFeed = plinkoFeed.slice(0, 20);
-    saveSetting('plinko_feed', { feed: plinkoFeed });
+    if (payout > stake) {
+      plinkoFeed.unshift({
+        id: randomUUID(),
+        name: user.name,
+        payout,
+        multiplier,
+        slot,
+        risk,
+        at: new Date().toISOString(),
+      });
+      plinkoFeed = plinkoFeed.slice(0, 20);
+      saveSetting('plinko_feed', { feed: plinkoFeed });
+    }
   }
   addHistory(user, {
     id: randomUUID(),
