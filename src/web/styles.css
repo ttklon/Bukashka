@@ -10150,7 +10150,7 @@ a.topRow:hover {
 }
 
 .modeRail {
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .modeCardRace {
@@ -10223,7 +10223,7 @@ a.topRow:hover {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
   .modeCardMain {
-    grid-column: 1 / -1;
+    grid-column: auto;
   }
 }
 
@@ -11678,4 +11678,202 @@ a.topRow:hover {
 
 .depositBonus span {
   color: var(--muted);
+}
+
+/* ─────────────────────────── гайды ─────────────────────────── */
+
+.guideGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.7rem;
+  margin-block: 0.9rem;
+}
+
+.guideCard {
+  display: grid;
+  align-content: start;
+  gap: 0.35rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  transition: border-color 0.18s, transform 0.18s var(--ease-out);
+}
+
+.guideCard:hover {
+  border-color: color-mix(in oklab, var(--mint) 40%, var(--line));
+  transform: translate3d(0, -2px, 0);
+}
+
+.guideCard h2 {
+  font-size: 1rem;
+  line-height: 1.25;
+}
+
+.guideCard p {
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.guideMeta {
+  color: var(--mint);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.guideCta {
+  margin-block-start: 0.3rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.guideCtaPanel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-block: 0.8rem;
+}
+
+.guideCtaPanel h2 {
+  margin-block: 0.15rem 0.25rem;
+}
+
+.guideCtaPanel p {
+  max-width: 52ch;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.guideCrumbs {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  margin-block: 0.4rem 0.7rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.guideCrumbs a {
+  color: var(--mint);
+}
+
+.guideLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 1rem;
+  align-items: start;
+}
+
+.guideArticle {
+  padding: 1.1rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.guideArticle h1 {
+  margin-block: 0.2rem 0.55rem;
+  font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem);
+  line-height: 1.1;
+}
+
+.guideLead {
+  max-width: 68ch;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.guideArticle section {
+  margin-block-start: 1.15rem;
+}
+
+.guideArticle h2 {
+  margin-block-end: 0.4rem;
+  font-size: 1.02rem;
+}
+
+.guideArticle p {
+  max-width: 72ch;
+  margin-block-end: 0.55rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.7;
+}
+
+.guideArticle ul {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.4rem 0;
+  padding-inline-start: 1.1rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+
+.guideArticle li::marker {
+  color: var(--mint);
+}
+
+.guideFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-block-start: 1.2rem;
+  padding-block-start: 0.8rem;
+  border-block-start: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.guideAside {
+  position: sticky;
+  top: 76px;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.guideAside h2 {
+  margin-block: 0.2rem 0.3rem;
+  font-size: 0.95rem;
+}
+
+.guideAside p {
+  margin-block-end: 0.6rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.guideRelated {
+  display: grid;
+  gap: 0.4rem;
+  margin-block-start: 0.35rem;
+}
+
+.guideRelated a {
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+.guideRelated a:hover {
+  color: var(--ink);
+}
+
+@media (max-width: 900px) {
+  .guideLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .guideAside {
+    position: static;
+  }
 }

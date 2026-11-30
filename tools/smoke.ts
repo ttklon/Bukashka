@@ -277,6 +277,8 @@ async function main() {
     '/deposit',
     '/fair',
     '/how',
+    '/guides',
+    '/guides/kak-proverit-chestnost',
     '/legal',
     '/terms',
     '/privacy',
@@ -293,6 +295,13 @@ async function main() {
     if (!ok) brokenPages.push(`${path} (${page.status})`);
   }
   check('страницы сайта', brokenPages.length === 0, brokenPages.length ? brokenPages.join(', ') : `${pages.length} страниц`);
+
+  const sitemap = await (await fetch(`${BASE}/sitemap.xml`)).text();
+  check(
+    'гайды в sitemap',
+    sitemap.includes('/guides/kak-proverit-chestnost') && sitemap.includes('/guides/float-iznos-i-cena'),
+    'две статьи и раздел',
+  );
 
   const homeHtml = await (await fetch(`${BASE}/`)).text();
   const mainAsset = homeHtml.match(/\/assets\/index-[A-Za-z0-9_-]+\.js/)?.[0];

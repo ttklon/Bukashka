@@ -37,6 +37,8 @@ const Race = lazy(() => import('./pages/Race.tsx').then((module) => ({ default: 
 const Mines = lazy(() => import('./pages/Mines.tsx').then((module) => ({ default: module.Mines })));
 const Plinko = lazy(() => import('./pages/Plinko.tsx').then((module) => ({ default: module.Plinko })));
 const Dice = lazy(() => import('./pages/Dice.tsx').then((module) => ({ default: module.Dice })));
+const Guides = lazy(() => import('./pages/Guides.tsx').then((module) => ({ default: module.Guides })));
+const GuidePage = lazy(() => import('./pages/GuidePage.tsx').then((module) => ({ default: module.GuidePage })));
 
 function initials(name: string) {
   return name
@@ -102,6 +104,7 @@ function Header() {
     { to: '/top', label: 'Топ дропов', group: 'Смотреть' },
     { to: '/inventory', label: 'Инвентарь', group: 'Смотреть' },
     { to: '/fair', label: 'Честность и проверки', group: 'Смотреть' },
+    { to: '/guides', label: 'Гайды', group: 'Смотреть' },
   ];
 
   return (
@@ -511,6 +514,7 @@ function Footer() {
               <Link to="/bonus">Бонусы</Link>
               <Link to="/how">Как открыть</Link>
               <Link to="/fair">Проверка честности</Link>
+              <Link to="/guides">Гайды</Link>
             </nav>
             <nav aria-label="Аккаунт">
               <span>Аккаунт</span>
@@ -995,6 +999,8 @@ function Routes() {
   if (path === '/inventory') return <Inventory />;
   if (path === '/fair') return <Fair />;
   if (path === '/how') return <HowItWorks />;
+  if (path === '/guides') return <Guides />;
+  if (path.startsWith('/guides/')) return <GuidePage />;
   if (path === '/') return <Home />;
 
   return (

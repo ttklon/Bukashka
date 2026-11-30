@@ -174,6 +174,7 @@ import {
   normalizeDiceDirection,
   type DiceDirection,
 } from '../shared/dice.ts';
+import { GUIDES, guideBySlug } from '../shared/guides.ts';
 import {
   flushMoneyDays,
   moneyTrackingSince,
@@ -4654,6 +4655,10 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
   },
   '/deposit': { title: 'Пополнение и приём скинов — BUBS DROP', description: 'Пополнение через ЮKassa и приём скинов из Steam-инвентаря.' },
   '/inventory': { title: 'Инвентарь и вывод — BUBS DROP', description: 'Ваши скины, история операций, вывод через Steam-обмен.' },
+  '/guides': {
+    title: 'Гайды по кейсам, RTP и проверке честности — BUBS DROP',
+    description: 'Короткие разборы: проверяемый ролл, float и износ, RTP и множители, продажа скинов и вывод. Без обещаний дохода.',
+  },
   '/fair': { title: 'Проверяемая честность — BUBS DROP', description: 'Формула ролла, сиды и nonce: проверьте любой дроп сами.' },
   '/how': { title: 'Как это работает — BUBS DROP', description: 'Как устроены кейсы, капли, шансы и вывод скинов.' },
   '/legal': { title: 'Правила и 18+ — BUBS DROP', description: 'Правила площадки, капли, вывод скинов и ответственная игра.' },
@@ -4727,6 +4732,25 @@ app.setNotFoundHandler(async (req, reply) => {
         if (html) return reply.type('text/html; charset=utf-8').send(html);
       }
     }
+    if (path.startsWith('/guides/')) {
+      const guide = guideBySlug(decodeURIComponent(path.slice('/guides/'.length)));
+      if (guide) {
+        const html = renderShell(req, {
+          title: `${guide.title} — гайд BUBS DROP`,
+          description: guide.description,
+          path,
+          jsonLd: {
+            '@context': 'https://schema.org',
+            '@type': 'Article',
+            headline: guide.title,
+            description: guide.description,
+            dateModified: guide.updated,
+            author: { '@type': 'Organization', name: 'BUBS DROP' },
+          },
+        });
+        if (html) return reply.type('text/html; charset=utf-8').send(html);
+      }
+    }
     if (path.startsWith('/case/')) {
       const details = getCase(path.slice('/case/'.length));
       if (details) {
@@ -4793,19 +4817,21 @@ app.get('/sitemap.xml', async (req, reply) => {
     '/deposit',
     '/inventory',
     '/fair',
+    '/guides',
     '/how',
     '/legal',
     '/terms',
     '/privacy',
     '/refunds',
   ];
+  const guidePaths = GUIDES.map((guide) => `/guides/${guide.slug}`);
   const casePaths = listCases().map((entry) => `/case/${entry.id}`);
   // Публичные завершённые баттлы — живые страницы с результатами и сидом.
   const battlePaths = allBattles()
     .filter((battle) => battle.status === 'finished' && (battle.visibility ?? 'public') !== 'private')
     .slice(0, 100)
     .map((battle) => `/battle/${battle.id}`);
-  const urls = [...paths, ...casePaths, ...battlePaths]
+  const urls = [...paths, ...guidePaths, ...casePaths, ...battlePaths]
     .map((path) => `  <url><loc>${origin}${path}</loc><changefreq>daily</changefreq></url>`)
     .join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
