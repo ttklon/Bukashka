@@ -51,6 +51,22 @@ export function Battle({ id }: { id: string }) {
     };
   }, [id]);
 
+  // Лобби живёт: вход игрока, старт и финал приходят по SSE.
+  useEffect(() => {
+    const source = new EventSource('/api/feed/stream');
+    source.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data) as { type?: string; battle?: BattleView };
+        if (data.type !== 'battle' || data.battle?.id !== id) return;
+        setBattle(data.battle);
+        setMissing(false);
+      } catch {
+        // ping и чужие события пропускаем
+      }
+    };
+    return () => source.close();
+  }, [id]);
+
   const stepMs = battle?.stepMs ?? 1600;
   const reveal = battleReveal(battle?.finishedAt ?? null, battle?.players.length ?? 0, stepMs, now);
 
@@ -135,6 +151,11 @@ export function Battle({ id }: { id: string }) {
               <Link className="btn btnGreen" to="/battles">
                 <Swords size={15} /> Войти в лобби
               </Link>
+            )}
+            {mine && battle.status === 'waiting' && battle.code && (
+              <span className="battlePageCode">
+                код <b>{battle.code}</b>
+              </span>
             )}
             {mine && battle.status !== 'waiting' && (
               <Link className="btn" to="/inventory">

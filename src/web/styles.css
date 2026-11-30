@@ -7763,6 +7763,22 @@ a.battleHint:hover {
   border-color: rgb(242 193 78 / 0.4);
 }
 
+.battlePageCode {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.battlePageCode b {
+  color: var(--text);
+  letter-spacing: 0.12em;
+}
+
 .battlePageActions {
   display: flex;
   flex-wrap: wrap;

@@ -3567,7 +3567,12 @@ app.get('/sitemap.xml', async (req, reply) => {
     '/refunds',
   ];
   const casePaths = listCases().map((entry) => `/case/${entry.id}`);
-  const urls = [...paths, ...casePaths]
+  // Публичные завершённые баттлы — живые страницы с результатами и сидом.
+  const battlePaths = allBattles()
+    .filter((battle) => battle.status === 'finished' && (battle.visibility ?? 'public') !== 'private')
+    .slice(0, 100)
+    .map((battle) => `/battle/${battle.id}`);
+  const urls = [...paths, ...casePaths, ...battlePaths]
     .map((path) => `  <url><loc>${origin}${path}</loc><changefreq>daily</changefreq></url>`)
     .join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
