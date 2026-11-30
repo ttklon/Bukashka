@@ -370,6 +370,13 @@ scrape_configs:
 
 ---
 
+## Сжатие и кэш
+
+`@fastify/compress` включён по умолчанию (gzip, порог 1 КБ): JS/CSS/HTML отдаются сжатыми. Публичные
+JSON-эндпоинты отдают `ETag` и `Cache-Control` (`max-age` 120–300 с, `stale-while-revalidate`), а gzip-версия
+считается один раз на тег. Статика с хешем в имени кэшируется на год (`immutable`), HTML — `no-cache`.
+`COMPRESSION=off` отключает сжатие, если замеряете чистую пропускную способность.
+
 ## Нагрузочный тест
 
 ```bash

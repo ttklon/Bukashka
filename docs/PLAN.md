@@ -76,6 +76,8 @@
 - [x] Аналитика в админке: воронка, ставки/выдача/маржа, график за 14 дней.
 - [x] Алерты и дашборд: Prometheus + Alertmanager + Grafana в профиле `monitoring` (`deploy/monitoring/`).
 - [x] Алерт на отказ провайдера по коду ответа: `bubs_provider_errors_total{code}` + `BubsProviderErrors`.
+- [x] Сжатие (gzip) и HTTP-кэш: `ETag`/`Cache-Control` для публичных JSON, pre-computed gzip по тегу,
+      `304 Not Modified`, статика `immutable`; каталог отдаётся 5.6 КБ вместо 28 КБ.
 - [x] Нагрузочный тест `npm run loadtest`: публичные чтения и каталог, p50/p95/p99 и exit 1 при ошибках.
 - [x] Нагрузочный профиль открытий `npm run loadtest -- --play --users 24 --seconds 6 --concurrency 24`:
       64 открытия/с, 0 ошибок, p95 17 мс, очередь записи и леджера 0 (JSON-драйвер, dev-профили).

@@ -1,7 +1,9 @@
 import Fastify, { type FastifyReply } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyCookie from '@fastify/cookie';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import fastifyCompress from '@fastify/compress';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -155,6 +157,14 @@ const app = Fastify({
 });
 
 await app.register(fastifyCookie);
+/**
+ * Сжимаем всё, что больше 1 КБ: JSON каталога, JS/CSS, HTML-оболочку.
+ * Статика уже с хешем в имени, поэтому кэш не мешает обновлениям.
+ */
+/** COMPRESSION=off — для замеров без сжатия; по умолчанию включено. */
+if (process.env.COMPRESSION !== 'off') {
+  await app.register(fastifyCompress, { global: true, threshold: 1024, encodings: ['gzip'] });
+}
 if (existsSync(DIST)) {
   await app.register(fastifyStatic, {
     root: DIST,
@@ -201,7 +211,11 @@ app.addHook('onSend', async (req, reply, payload) => {
   // хешированные бандлы кешируем навсегда, html — никогда
   if (req.url.startsWith('/assets/')) {
     reply.header('Cache-Control', 'public, max-age=31536000, immutable');
-  } else if (typeof payload === 'string' || (reply.getHeader('content-type') as string | undefined)?.includes('text/html')) {
+  } else if (
+    !reply.getHeader('cache-control') &&
+    (typeof payload === 'string' || (reply.getHeader('content-type') as string | undefined)?.includes('text/html'))
+  ) {
+    // no-cache по умолчанию — но публичные чтения сами ставят свой max-age (см. sendCached)
     reply.header('Cache-Control', 'no-cache');
   }
   reply.header('X-Content-Type-Options', 'nosniff');
@@ -425,9 +439,50 @@ app.get('/auth/steam/callback', async (req, reply) => {
   return reply.redirect('/');
 });
 
+/**
+ * Публичные чтения с ETag: браузер и CDN не тянут один и тот же JSON заново.
+ * Ответ 304 отдаём только при точном совпадении тега — данные каталога меняются лишь при рестарте.
+ */
+/** gzip публичных JSON: сжимаем один раз на тег, а не на каждый запрос (иначе минус 2× rps). */
+const gzipCache = new Map<string, Buffer>();
+const GZIP_CACHE_LIMIT = 64;
+
+function sendCached(
+  req: { headers: Record<string, unknown> },
+  reply: {
+    header: (name: string, value: string) => unknown;
+    status: (code: number) => { send: (body?: unknown) => unknown };
+    type: (value: string) => { send: (body?: unknown) => unknown };
+  },
+  body: unknown,
+  maxAge: number,
+): unknown {
+  const json = JSON.stringify(body);
+  const tag = `"${createHash('sha1').update(json).digest('base64url').slice(0, 22)}"`;
+  reply.header('etag', tag);
+  reply.header('cache-control', `public, max-age=${maxAge}, stale-while-revalidate=${maxAge * 3}`);
+  reply.header('vary', 'accept-encoding');
+  const incoming = String(req.headers['if-none-match'] ?? '');
+  if (incoming && incoming.split(',').some((value) => value.trim() === tag)) {
+    return reply.status(304).send();
+  }
+  const wantsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''));
+  if (!wantsGzip) return reply.type('application/json; charset=utf-8').send(json);
+
+  let compressed = gzipCache.get(tag);
+  if (!compressed) {
+    compressed = gzipSync(Buffer.from(json), { level: 6 });
+    if (gzipCache.size >= GZIP_CACHE_LIMIT) gzipCache.clear();
+    gzipCache.set(tag, compressed);
+  }
+  reply.header('content-encoding', 'gzip');
+  reply.header('content-length', String(compressed.length));
+  return reply.type('application/json; charset=utf-8').send(compressed);
+}
+
 /* ─────────────────────────── каталог ─────────────────────────── */
 
-app.get('/api/cases', async (req) => {
+app.get('/api/cases', async (req, reply) => {
   const { q, sort } = req.query as { q?: string; sort?: string };
   let cases = listCases();
   if (q) {
@@ -437,17 +492,19 @@ app.get('/api/cases', async (req) => {
   if (sort === 'cheap') cases = cases.sort((a, b) => a.price - b.price);
   if (sort === 'rich') cases = cases.sort((a, b) => b.topItem.price - a.topItem.price);
   if (sort === 'new') cases = cases.sort((a, b) => b.released.localeCompare(a.released));
-  return { cases };
+  // Фильтры дают разные наборы — тег считается по ответу, кэш общий и корректный.
+  return sendCached(req, reply, { cases }, 120);
 });
 
 app.get('/api/cases/:id', async (req, reply) => {
   const { id } = req.params as { id: string };
   const found: CaseDetails | null = getCase(id);
   if (!found) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
-  return found;
+  return sendCached(req, reply, found, 300);
 });
 
-app.get('/api/stats', async () => ({
+app.get('/api/stats', async (req, reply) =>
+  sendCached(req, reply, {
   cases: caseCount(),
   items: itemCount(),
   drops: feedSnapshot(40).length,
@@ -459,11 +516,11 @@ app.get('/api/stats', async () => ({
   payments: { provider: 'yookassa', configured: paymentsConfigured(), currency: 'RUB', min: 100, max: 50_000 },
   steam: { login: Boolean(process.env.STEAM_REALM), deposits: true, apiKey: Boolean(process.env.STEAM_API_KEY) },
   devLogin: DEV_LOGIN,
-}));
+  }, 10));
 
 /* ─────────────────────────── витрина апгрейда ─────────────────────────── */
 
-app.get('/api/items', async (req) => {
+app.get('/api/items', async (req, reply) => {
   const query = req.query as { q?: string; min?: string; max?: string; limit?: string; offset?: string };
   const data = searchTargets({
     q: query.q,
@@ -472,7 +529,7 @@ app.get('/api/items', async (req) => {
     limit: query.limit ? Number(query.limit) : undefined,
     offset: query.offset ? Number(query.offset) : undefined,
   });
-  return { ...data, prices: priceSource };
+  return sendCached(req, reply, { ...data, prices: priceSource }, 120);
 });
 
 app.get('/api/items/:id', async (req, reply) => {
@@ -3319,12 +3376,14 @@ app.get('/', async (req, reply) => {
   return reply.status(503).type('text/html').send('<h1>Сборка не найдена</h1>');
 });
 
-app.get('/robots.txt', async (req) => {
+app.get('/robots.txt', async (req, reply) => {
   const origin = publicOrigin(req);
+  reply.header('cache-control', 'public, max-age=3600');
   return `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`;
 });
 
-app.get('/sitemap.xml', async (req) => {
+app.get('/sitemap.xml', async (req, reply) => {
+  reply.header('cache-control', 'public, max-age=3600');
   const origin = publicOrigin(req);
   const paths = [
     '/',
