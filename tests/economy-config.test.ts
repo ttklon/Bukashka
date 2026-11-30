@@ -45,6 +45,8 @@ test('нормализация чинит мусор и объясняет, чт
     sellbackRate: 0.1,
     upgradeEdge: 5,
     minesEdge: 5,
+    plinkoEdge: 5,
+    diceEdge: 5,
     contractBandLow: 0.95,
     contractBandHigh: 0.4,
     dailyBonus: -100,
@@ -56,6 +58,8 @@ test('нормализация чинит мусор и объясняет, чт
   assert.equal(config.sellbackRate, 0.5);
   assert.equal(config.upgradeEdge, 0.3);
   assert.equal(config.minesEdge, 0.3);
+  assert.equal(config.plinkoEdge, 0.3);
+  assert.equal(config.diceEdge, 0.3);
   assert.ok(config.contractBandHigh >= config.contractBandLow + 0.05);
   assert.equal(config.dailyBonus, 0);
   assert.equal(config.welcomeBonus, DEFAULT_ECONOMY.welcomeBonus);

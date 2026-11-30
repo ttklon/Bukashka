@@ -42,6 +42,13 @@ test('dice: границы и исход согласованы', () => {
   assert.equal(dicePayout(100, 95), 100);
 });
 
+test('dice: маржа владельца меняет множитель, но не шанс', () => {
+  assert.equal(diceMultiplier(50, 0), 2);
+  assert.equal(diceMultiplier(50, 0.1), 1.8);
+  assert.equal(dicePayout(100, 50, 0.1), 180);
+  assert.ok(diceMultiplier(50, 0.3) < diceMultiplier(50, 0.05));
+});
+
 test('dice: ролл детерминирован и лежит в 0–99.99', () => {
   for (let index = 0; index < 500; index += 1) {
     const roll = diceRoll(hash256(`dice:${index}`));

@@ -45,6 +45,16 @@ test('plinko: каждая сторона достижима, множители
   assert.equal(plinkoMultiplier('unknown', 6), PLINKO_TABLES.medium[6]);
 });
 
+test('plinko: маржа владельца масштабирует таблицу без поломки RTP', () => {
+  for (const edge of [0, 0.05, 0.1, 0.2, 0.3]) {
+    const table = PLINKO.rows ? Array.from({ length: PLINKO.rows + 1 }, (_, slot) => plinkoMultiplier('medium', slot, edge)) : [];
+    const ev = table.reduce((sum, multiplier, slot) => sum + multiplier * binomial(PLINKO.rows, slot), 0);
+    assert.ok(Math.abs(ev - (1 - edge)) < 0.01, `edge ${edge}: EV ${ev}`);
+  }
+  assert.equal(plinkoMultiplier('medium', 6, 0.05), 0.4);
+  assert.ok(plinkoMultiplier('medium', 0, 0.15) < PLINKO_TABLES.medium[0]);
+});
+
 test('plinko: лимиты и выплата', () => {
   assert.equal(normalizePlinkoStake(10), 10);
   assert.equal(normalizePlinkoStake(9), null);

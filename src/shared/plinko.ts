@@ -36,10 +36,12 @@ export function plinkoPath(rollHex: string): { path: ('left' | 'right')[]; slot:
   return { path, slot };
 }
 
-export function plinkoMultiplier(risk: unknown, slot: number): number {
+export function plinkoMultiplier(risk: unknown, slot: number, edge: number = PLINKO.edge): number {
   const table = PLINKO_TABLES[riskOf(risk)];
   const index = Math.max(0, Math.min(table.length - 1, Math.round(Number(slot))));
-  return table[index];
+  const margin = Number.isFinite(edge) ? Math.max(0, Math.min(0.3, edge)) : PLINKO.edge;
+  const scale = (1 - margin) / (1 - PLINKO.edge);
+  return Math.round(table[index] * scale * 100) / 100;
 }
 
 export function plinkoPayout(stake: number, multiplier: number): number {

@@ -271,6 +271,8 @@ function economyFromEnv(): Partial<EconomyConfig> {
   if (env.SELLBACK_RATE) partial.sellbackRate = Number(env.SELLBACK_RATE);
   if (env.UPGRADE_EDGE) partial.upgradeEdge = Number(env.UPGRADE_EDGE);
   if (env.MINES_EDGE) partial.minesEdge = Number(env.MINES_EDGE);
+  if (env.PLINKO_EDGE) partial.plinkoEdge = Number(env.PLINKO_EDGE);
+  if (env.DICE_EDGE) partial.diceEdge = Number(env.DICE_EDGE);
   if (env.DAILY_BONUS) partial.dailyBonus = Number(env.DAILY_BONUS);
   if (env.WELCOME_BONUS) partial.welcomeBonus = Number(env.WELCOME_BONUS);
   if (env.DEPOSIT_BONUS_PERCENT) partial.depositBonusPercent = Number(env.DEPOSIT_BONUS_PERCENT);
@@ -800,8 +802,8 @@ app.get('/api/stats', async (req, reply) =>
   currency: CURRENCY,
   upgrade: { edge: economy().upgradeEdge, minChance: UPGRADE_MIN_CHANCE, maxChance: UPGRADE_MAX_CHANCE },
   mines: { edge: economy().minesEdge, rtp: 1 - economy().minesEdge, minStake: MINES.minStake, maxStake: MINES.maxStake },
-  plinko: { edge: PLINKO.edge, rtp: 1 - PLINKO.edge, minStake: PLINKO.minStake, maxStake: PLINKO.maxStake, rows: PLINKO.rows },
-  dice: { edge: DICE.edge, rtp: 1 - DICE.edge, minStake: DICE.minStake, maxStake: DICE.maxStake, minChance: DICE.minChance, maxChance: DICE.maxChance },
+  plinko: { edge: economy().plinkoEdge, rtp: 1 - economy().plinkoEdge, minStake: PLINKO.minStake, maxStake: PLINKO.maxStake, rows: PLINKO.rows },
+  dice: { edge: economy().diceEdge, rtp: 1 - economy().diceEdge, minStake: DICE.minStake, maxStake: DICE.maxStake, minChance: DICE.minChance, maxChance: DICE.maxChance },
   depositBonus: { percent: economy().depositBonusPercent, max: economy().depositBonusMax },
   economy: publicEconomy(economy()),
   rewards: {
@@ -3092,15 +3094,22 @@ let plinkoFeed: PlinkoFeedEntry[] = Array.isArray(plinkoStored?.feed)
 
 app.get('/api/plinko', async (req) => {
   const viewer = userBySession(req.cookies?.bubs_sid);
+  const edge = economy().plinkoEdge;
+  const tables = Object.fromEntries(
+    PLINKO_RISKS.map((risk) => [
+      risk,
+      PLINKO_TABLES[risk].map((_value, slot) => plinkoMultiplier(risk, slot, edge)),
+    ]),
+  ) as Record<PlinkoRisk, number[]>;
   return {
     config: {
       rows: PLINKO.rows,
       risks: PLINKO_RISKS,
-      tables: PLINKO_TABLES,
+      tables,
       minStake: PLINKO.minStake,
       maxStake: PLINKO.maxStake,
-      edge: PLINKO.edge,
-      rtp: 1 - PLINKO.edge,
+      edge,
+      rtp: 1 - edge,
     },
     feed: plinkoFeed.slice(0, 12),
     balance: viewer?.balance ?? null,
@@ -3135,7 +3144,7 @@ app.post('/api/plinko', async (req, reply) => {
   user.nonce += 1;
   const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `plinko:${stake}:${risk}`);
   const { path, slot } = plinkoPath(roll);
-  const multiplier = plinkoMultiplier(risk, slot);
+  const multiplier = plinkoMultiplier(risk, slot, economy().plinkoEdge);
   const payout = plinkoPayout(stake, multiplier);
 
   applyBalance(user, -stake, 'game', `плинко: ставка (${risk})`);
@@ -3208,6 +3217,7 @@ let diceFeed: DiceFeedEntry[] = Array.isArray(diceStored?.feed)
 
 app.get('/api/dice', async (req) => {
   const viewer = userBySession(req.cookies?.bubs_sid);
+  const edge = economy().diceEdge;
   return {
     config: {
       minStake: DICE.minStake,
@@ -3215,11 +3225,11 @@ app.get('/api/dice', async (req) => {
       minChance: DICE.minChance,
       maxChance: DICE.maxChance,
       directions: DICE_DIRECTIONS,
-      edge: DICE.edge,
-      rtp: 1 - DICE.edge,
+      edge,
+      rtp: 1 - edge,
     },
     multipliers: Array.from({ length: DICE.maxChance - DICE.minChance + 1 }, (_, index) =>
-      diceMultiplier(DICE.minChance + index),
+      diceMultiplier(DICE.minChance + index, edge),
     ),
     feed: diceFeed.slice(0, 12),
     balance: viewer?.balance ?? null,
@@ -3259,8 +3269,8 @@ app.post('/api/dice', async (req, reply) => {
   const rollHex = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `dice:${stake}:${chance}:${direction}`);
   const roll = diceRoll(rollHex);
   const win = diceWin(direction, chance, roll);
-  const multiplier = diceMultiplier(chance);
-  const payout = win ? dicePayout(stake, chance) : 0;
+  const multiplier = diceMultiplier(chance, economy().diceEdge);
+  const payout = win ? dicePayout(stake, chance, economy().diceEdge) : 0;
 
   applyBalance(user, -stake, 'game', `кости: ставка ${chance}% ${direction}`);
   user.stats.spent += stake;
@@ -3822,8 +3832,8 @@ function economyAdminPayload() {
       contractRtp: Math.round(((cfg.contractBandLow + cfg.contractBandHigh) / 2) * 1000) / 10,
       upgradeRtp: Math.round((1 - cfg.upgradeEdge) * 1000) / 10,
       minesRtp: Math.round((1 - cfg.minesEdge) * 1000) / 10,
-      plinkoRtp: Math.round((1 - PLINKO.edge) * 1000) / 10,
-      diceRtp: Math.round((1 - DICE.edge) * 1000) / 10,
+      plinkoRtp: Math.round((1 - cfg.plinkoEdge) * 1000) / 10,
+      diceRtp: Math.round((1 - cfg.diceEdge) * 1000) / 10,
       manualPrices: cases.filter((entry) => entry.manual).length,
       // Сколько отдаём сверх ставок бонусами: рейкбек + дневной + средний уровень.
       giveaways: {

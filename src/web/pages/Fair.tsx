@@ -3,7 +3,7 @@ import { Bomb, Check, Copy, Gem, RefreshCw, Search, ShieldCheck } from 'lucide-r
 import type { CaseDetails, CaseItem } from '../../shared/types.ts';
 import { pickCaseItem, unitFromHex, wearFromFloat } from '../../shared/provable.ts';
 import { contractFactor } from '../../shared/economy.ts';
-import { PLINKO_TABLES, type PlinkoRisk } from '../../shared/plinko.ts';
+import { PLINKO_TABLES, plinkoMultiplier, type PlinkoRisk } from '../../shared/plinko.ts';
 import { diceMultiplier, diceThreshold, diceWin, type DiceDirection } from '../../shared/dice.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
@@ -173,7 +173,7 @@ function MinesVerifier() {
 }
 
 /** Плинко: 12 бит ролла → путь, слот и множитель; риск и ставка входят в контекст. */
-function PlinkoVerifier() {
+function PlinkoVerifier({ edge }: { edge: number }) {
   const [serverSeed, setServerSeed] = useState('');
   const [clientSeed, setClientSeed] = useState('');
   const [nonce, setNonce] = useState('1');
@@ -212,7 +212,7 @@ function PlinkoVerifier() {
       }
       const expected = hashInput.trim().toLowerCase();
       const hashOk = expected ? (await sha256Hex(seed)) === expected : null;
-      setResult({ roll, path, slot, multiplier: PLINKO_TABLES[risk][slot], hashOk });
+      setResult({ roll, path, slot, multiplier: plinkoMultiplier(risk, slot, edge), hashOk });
     } catch {
       setError('Не удалось посчитать — проверьте поля');
     } finally {
@@ -261,9 +261,12 @@ function PlinkoVerifier() {
             ))}
           </div>
           <div className="fairPlinkoSlots">
-            {PLINKO_TABLES[risk].map((value, slot) => (
-              <span key={slot} className={slot === result.slot ? 'isWin' : ''}>{value >= 10 ? Math.round(value) : value.toFixed(2)}×</span>
-            ))}
+            {PLINKO_TABLES[risk].map((_value, slot) => {
+              const value = plinkoMultiplier(risk, slot, edge);
+              return (
+                <span key={slot} className={slot === result.slot ? 'isWin' : ''}>{value >= 10 ? Math.round(value) : value.toFixed(2)}×</span>
+              );
+            })}
           </div>
           <pre className="codeBlock">roll = {result.roll}{'\n'}слот = {result.slot} · множитель = ×{result.multiplier}</pre>
         </>
@@ -273,7 +276,7 @@ function PlinkoVerifier() {
 }
 
 /** Кости: тот же HMAC, тот же ролл 0–99,99 и та же граница, что на сервере. */
-function DiceVerifier() {
+function DiceVerifier({ edge }: { edge: number }) {
   const [serverSeed, setServerSeed] = useState('');
   const [clientSeed, setClientSeed] = useState('');
   const [nonce, setNonce] = useState('1');
@@ -314,7 +317,7 @@ function DiceVerifier() {
         roll,
         threshold: diceThreshold(direction, percent),
         win: diceWin(direction, percent, roll),
-        multiplier: diceMultiplier(percent),
+        multiplier: diceMultiplier(percent, edge),
         hashOk,
       });
     } catch {
@@ -1009,9 +1012,9 @@ export function Fair() {
 
       <MinesVerifier />
 
-      <PlinkoVerifier />
+      <PlinkoVerifier edge={economy.plinkoEdge} />
 
-      <DiceVerifier />
+      <DiceVerifier edge={economy.diceEdge} />
 
       <RollVerifier />
 

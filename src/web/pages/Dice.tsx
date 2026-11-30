@@ -85,8 +85,9 @@ export function Dice() {
 
   const stakeNumber = Math.round(Number(stake));
   const validStake = Number.isFinite(stakeNumber) && stakeNumber >= (config?.minStake ?? 10) && stakeNumber <= (config?.maxStake ?? 20000);
-  const multiplier = diceMultiplier(chance);
-  const potential = validStake ? dicePayout(stakeNumber, chance) : 0;
+  const edge = config?.edge ?? 0.05;
+  const multiplier = diceMultiplier(chance, edge);
+  const potential = validStake ? dicePayout(stakeNumber, chance, edge) : 0;
   const threshold = diceThreshold(direction, chance);
 
   const resetResult = () => {

@@ -75,6 +75,8 @@ interface EconomyConfigView {
   sellbackRate: number;
   upgradeEdge: number;
   minesEdge: number;
+  plinkoEdge: number;
+  diceEdge: number;
   contractBandLow: number;
   contractBandHigh: number;
   dailyBonus: number;
@@ -1086,6 +1088,28 @@ export function Admin() {
                     max="0.3"
                     value={economyDraft.minesEdge}
                     onChange={(event) => patchEconomy({ minesEdge: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Маржа плинко, 0–0,3</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="0.3"
+                    value={economyDraft.plinkoEdge}
+                    onChange={(event) => patchEconomy({ plinkoEdge: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Маржа костей, 0–0,3</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="0.3"
+                    value={economyDraft.diceEdge}
+                    onChange={(event) => patchEconomy({ diceEdge: Number(event.target.value) })}
                   />
                 </label>
                 <label className="field">
