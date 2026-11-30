@@ -1,8 +1,9 @@
-import { Plus, Settings, Volume2, VolumeX } from 'lucide-react';
+import { ArrowUpRight, Crown, Plus, Settings, Volume2, VolumeX } from 'lucide-react';
 import { money, RARITY_TINT, shortName } from '../lib/format.ts';
 import { useFeed } from '../lib/feed.ts';
 import { useApp } from '../state.tsx';
 import { DropGlyph } from './Coins.tsx';
+import { Link } from '../lib/router.tsx';
 import { useCountUp } from '../lib/useCountUp.ts';
 
 /** Левый рейл как в референсе: баланс, звук, настройки и живая лента дропов. */
@@ -30,6 +31,27 @@ export function Sidebar() {
           </button>
         )}
       </div>
+
+      {user?.vip && (
+        <Link
+          className="railVip"
+          to="/vip"
+          style={{ ['--vip-accent' as string]: user.vip.tier.color }}
+          aria-label={`VIP-клуб: ${user.vip.tier.name}, прогресс ${Math.round(user.vip.progress * 100)}%`}
+        >
+          <span className="railVipTop">
+            <Crown size={11} aria-hidden="true" />
+            VIP · {user.vip.tier.name}
+            <ArrowUpRight size={11} aria-hidden="true" />
+          </span>
+          <span className="railVipBar" aria-hidden="true">
+            <i style={{ width: `${Math.round(user.vip.progress * 100)}%` }} />
+          </span>
+          <span className="railVipHint">
+            {user.vip.next ? `до ${user.vip.next.name} — ${money(user.vip.toNext)}` : 'максимальный статус'}
+          </span>
+        </Link>
+      )}
 
       <div className="railActions">
         <button

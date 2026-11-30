@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, Check, Copy, Gift, LogIn, Sparkles, Trophy, Users } from 'lucide-react';
+import { ArrowRight, Check, Copy, Crown, Gift, LogIn, Sparkles, Trophy, Users } from 'lucide-react';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
@@ -40,7 +40,19 @@ interface RewardsPayload {
   level: LevelInfo;
   quests: QuestItem[];
   rakeback: RakebackInfo;
-  config: { rakebackPercent: number; levelReward: number; welcomeBonus: number; questsPerDay: number };
+  vip?: {
+    tier: { id: string; name: string; color: string };
+    next: { name: string } | null;
+    toNext: number;
+    progress: number;
+  };
+  config: {
+    rakebackPercent: number;
+    rakebackEffectivePercent?: number;
+    levelReward: number;
+    welcomeBonus: number;
+    questsPerDay: number;
+  };
   balance: number;
 }
 
@@ -190,6 +202,31 @@ export function Rewards() {
         </span>
       </Link>
 
+      {data && data.vip && (
+        <Link
+          className="raceTeaser vipTeaser"
+          to="/vip"
+          style={{ ['--vip-accent' as string]: data.vip.tier.color }}
+        >
+          <span className="raceTeaserIcon vipTeaserIcon" aria-hidden="true">
+            <Crown size={18} />
+          </span>
+          <div>
+            <b>
+              VIP · {data.vip.tier.name}
+              {data.vip.next && <em>до {data.vip.next.name} — {money(data.vip.toNext)}</em>}
+            </b>
+            <span>
+              Рейкбек уже {data.config.rakebackEffectivePercent ?? data.config.rakebackPercent}% — статус даёт прибавку
+              к недельному клейму и капле дня.
+            </span>
+          </div>
+          <span className="raceTeaserCta">
+            Клуб <ArrowRight size={14} aria-hidden="true" />
+          </span>
+        </Link>
+      )}
+
       {!data ? (
         <div className="empty" aria-busy="true">
           <p>Загружаем прогресс…</p>
@@ -225,13 +262,13 @@ export function Rewards() {
               <div className="bonusCardHead">
                 <div>
                   <span className="eyebrow">Каждую неделю</span>
-                  <h2>Рейкбек {data.config.rakebackPercent}%</h2>
+                  <h2>Рейкбек {data.config.rakebackEffectivePercent ?? data.config.rakebackPercent}%</h2>
                 </div>
                 <Gift size={22} aria-hidden="true" color="var(--mint)" />
               </div>
               <p>
-                Возвращаем {data.config.rakebackPercent}% от оборота за ISO-неделю {data.rakeback.week}. Оборот этой
-                недели: {money(data.rakeback.wagered)} капель.
+                Возвращаем {data.config.rakebackEffectivePercent ?? data.config.rakebackPercent}% от оборота за
+                ISO-неделю {data.rakeback.week}. Оборот этой недели: {money(data.rakeback.wagered)} капель.
               </p>
               <div className="rakebackAmount">
                 <Coins value={data.rakeback.amount} size={18} />

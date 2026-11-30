@@ -192,6 +192,13 @@ import {
 } from '../shared/crash.ts';
 import { GUIDES, guideBySlug } from '../shared/guides.ts';
 import {
+  vipDailyAmount,
+  vipRakebackPercent,
+  vipTierFor,
+  vipTiers,
+  vipView,
+} from '../shared/vip.ts';
+import {
   flushMoneyDays,
   moneyTrackingSince,
   trackHistoryMoney,
@@ -314,6 +321,8 @@ function economyFromEnv(): Partial<EconomyConfig> {
   if (env.DEPOSIT_BONUS_MAX) partial.depositBonusMax = Number(env.DEPOSIT_BONUS_MAX);
   if (env.RAKEBACK_PERCENT) partial.rakebackPercent = Number(env.RAKEBACK_PERCENT);
   if (env.LEVEL_REWARD) partial.levelReward = Number(env.LEVEL_REWARD);
+  // 0 — валидное значение: полностью выключает VIP-прибавки.
+  if (env.VIP_BOOST !== undefined && env.VIP_BOOST !== '') partial.vipBoost = Number(env.VIP_BOOST);
   if (env.REFERRAL_PERCENT) partial.referralPercent = Number(env.REFERRAL_PERCENT);
   if (env.REFERRAL_L2_PERCENT) partial.referralL2Percent = Number(env.REFERRAL_L2_PERCENT);
   return partial;
@@ -582,9 +591,13 @@ function requireUser(
  * не нужны браузеру и не должны утекать в JSON даже владельцу аккаунта.
  * serverSeedHash остаётся: он и так публичен по замыслу provably fair.
  */
+function vipFor(user: User) {
+  return vipView(user.depositedTotal, economy().vipBoost);
+}
+
 function publicUser(user: User) {
   const { regIp: _regIp, lastIp: _lastIp, crash: _crash, crashLast: _crashLast, ...visible } = user;
-  return visible;
+  return { ...visible, vip: vipFor(user) };
 }
 
 /**
@@ -849,6 +862,7 @@ app.get('/api/stats', async (req, reply) =>
     questsPerDay: 3,
   },
   referral: { percent: economy().referralPercent, l2Percent: economy().referralL2Percent },
+  vip: { boost: economy().vipBoost, tiers: vipTiers(economy().vipBoost) },
   payments: {
     provider: paymentsConfigured() ? 'yookassa' : cryptopayConfigured() ? 'cryptopay' : 'yookassa',
     configured: paymentsConfigured() || cryptopayConfigured(),
@@ -906,6 +920,19 @@ app.get('/api/me', async (req, reply) => {
   const user = currentUser(req);
   if (!user) return reply.status(401).send({ error: 'Гость', code: 'unauthorized' });
   return { user: publicUser(user) };
+});
+
+/** VIP-клуб: текущий статус, все уровни и эффективные прибавки одним запросом. */
+app.get('/api/me/vip', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const cfg = economy();
+  return {
+    ...vipFor(user),
+    tiers: vipTiers(cfg.vipBoost),
+    rakebackPercent: vipRakebackPercent(cfg.rakebackPercent, user.depositedTotal, cfg.vipBoost),
+    dailyAmount: vipDailyAmount(cfg.dailyBonus, user.depositedTotal, cfg.vipBoost),
+  };
 });
 
 /**
@@ -1054,9 +1081,11 @@ app.get('/api/me/rewards', async (req, reply) => {
   return {
     level: levelProgress(user.xp),
     quests: questViews(user.quests, user.rewardedLevel, now),
-    rakeback: rakebackOf(user.rakeback, cfg.rakebackPercent, now),
+    rakeback: rakebackOf(user.rakeback, vipRakebackPercent(cfg.rakebackPercent, user.depositedTotal, cfg.vipBoost), now),
+    vip: vipFor(user),
     config: {
       rakebackPercent: cfg.rakebackPercent,
+      rakebackEffectivePercent: vipRakebackPercent(cfg.rakebackPercent, user.depositedTotal, cfg.vipBoost),
       levelReward: cfg.levelReward,
       welcomeBonus: cfg.welcomeBonus,
       questsPerDay: 3,
@@ -1115,7 +1144,9 @@ app.post('/api/me/rakeback/claim', async (req, reply) => {
   if (user.rakeback.claimed) {
     return reply.status(409).send({ error: 'Рейкбек за эту неделю уже получен', code: 'already_claimed' });
   }
-  const amount = rakebackAmount(user.rakeback.wagered, economy().rakebackPercent);
+  const cfg = economy();
+  const rakebackPercent = vipRakebackPercent(cfg.rakebackPercent, user.depositedTotal, cfg.vipBoost);
+  const amount = rakebackAmount(user.rakeback.wagered, rakebackPercent);
   if (amount < 1) {
     return reply.status(400).send({ error: 'Пока нечего получать: нужен оборот за неделю', code: 'rakeback_empty' });
   }
@@ -1128,14 +1159,15 @@ app.post('/api/me/rakeback/claim', async (req, reply) => {
     title: `Рейкбек за неделю +${amount}`,
     value: amount,
     at: now.toISOString(),
-    detail: `${economy().rakebackPercent}% от оборота ${user.rakeback.wagered}`,
+    detail: `${rakebackPercent}% от оборота ${user.rakeback.wagered}`,
   });
   notify(user, { kind: 'bonus', title: `Рейкбек +${amount} капель`, body: 'Начислен за оборот этой недели' });
   updateUser(user);
   return {
     balance: user.balance,
     amount,
-    rakeback: rakebackOf(user.rakeback, economy().rakebackPercent, now),
+    rakeback: rakebackOf(user.rakeback, rakebackPercent, now),
+    vip: vipFor(user),
   };
 });
 
@@ -3962,8 +3994,9 @@ app.get('/api/bonus', async (req, reply) => {
   return {
     dailyAvailable: Date.now() >= new Date(next).getTime(),
     nextDailyAt: next,
-    dailyAmount: economy().dailyBonus,
+    dailyAmount: vipDailyAmount(economy().dailyBonus, user.depositedTotal, economy().vipBoost),
     promos: user.promos,
+    vip: vipFor(user),
   };
 });
 
@@ -3975,7 +4008,7 @@ app.post('/api/bonus/daily', async (req, reply) => {
   if (Date.now() < new Date(next).getTime()) {
     return reply.status(409).send({ error: 'Бонус уже получен сегодня', code: 'already_claimed' });
   }
-  const amount = economy().dailyBonus;
+  const amount = vipDailyAmount(economy().dailyBonus, user.depositedTotal, economy().vipBoost);
   if (amount <= 0) {
     return reply.status(409).send({ error: 'Ежедневный бонус сейчас выключен', code: 'bonus_disabled' });
   }
@@ -3987,9 +4020,12 @@ app.post('/api/bonus/daily', async (req, reply) => {
     title: 'Ежедневный бонус',
     value: amount,
     at: new Date().toISOString(),
+    detail: vipTierFor(user.depositedTotal, economy().vipBoost).dailyMultiplier > 1
+      ? `VIP ×${vipTierFor(user.depositedTotal, economy().vipBoost).dailyMultiplier}`
+      : undefined,
   });
   updateUser(user);
-  return { balance: user.balance, amount, nextDailyAt: nextDailyAt(user) };
+  return { balance: user.balance, amount, nextDailyAt: nextDailyAt(user), vip: vipFor(user) };
 });
 
 app.post('/api/bonus/promo', async (req, reply) => {
@@ -4352,6 +4388,7 @@ function adminView(user: User, everyone: User[] = allUsers()) {
     sessions: userSessionsCount(user.id),
     nonce: user.nonce,
     depositedTotal: user.depositedTotal,
+    vip: vipFor(user),
     withdrawals: user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length,
     risk: user.history.filter((entry) => entry.kind === 'upgrade').length,
     lastIp: user.lastIp,
@@ -4458,6 +4495,7 @@ function economyAdminPayload() {
       diceRtp: Math.round((1 - cfg.diceEdge) * 1000) / 10,
       crashRtp: Math.round((1 - cfg.crashEdge) * 1000) / 10,
       wheelRtp: Math.round(wheelBaseRtp(wheelSegments(cfg.wheelEdge)) * 1000) / 10,
+      vipBoost: cfg.vipBoost,
       manualPrices: cases.filter((entry) => entry.manual).length,
       // Сколько отдаём сверх ставок бонусами: рейкбек + дневной + средний уровень.
       giveaways: {
@@ -4499,6 +4537,7 @@ const ECONOMY_RANGES: Record<string, [number, number]> = {
   depositBonusMax: [0, 200000],
   rakebackPercent: [0, 5],
   levelReward: [0, 2000],
+  vipBoost: [0, 2],
   referralPercent: [0, 20],
   referralL2Percent: [0, 10],
 };
@@ -4644,17 +4683,29 @@ app.post('/api/admin/users/:id/block', async (req, reply) => {
 app.get('/api/admin/withdrawals', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const { status } = req.query as { status?: string };
+  const vipRank: Record<string, number> = { starter: 0, bronze: 1, silver: 2, gold: 3, platinum: 4 };
+  const active = (request: { status: string }) => (request.status === 'pending' || request.status === 'sent' ? 1 : 0);
   const rows = allUsers()
-    .flatMap((user) =>
-      user.withdrawals.map((request) => ({
+    .flatMap((user) => {
+      const vip = vipFor(user);
+      return user.withdrawals.map((request) => ({
         ...request,
         userId: user.id,
         userName: user.name,
         userBlocked: user.blocked,
-      })),
-    )
+        vipTier: vip.tier.id,
+        vipName: vip.tier.name,
+        vipColor: vip.tier.color,
+      }));
+    })
     .filter((request) => (status ? request.status === status : true))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    // Активные заявки выше закрытых, внутри — сначала VIP-статусы, затем старые.
+    .sort(
+      (a, b) =>
+        active(b) - active(a) ||
+        (vipRank[b.vipTier] ?? 0) - (vipRank[a.vipTier] ?? 0) ||
+        b.createdAt.localeCompare(a.createdAt),
+    )
     .slice(0, 100);
   return { requests: rows, rules: withdrawalRules() };
 });
@@ -5298,6 +5349,10 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
     title: 'Уровни, квесты и рейкбек — BUBS DROP',
     description: 'Уровень за оборот, три квеста дня, недельный рейкбек и партнёрская программа — все награды считаются сервером.',
   },
+  '/vip': {
+    title: 'VIP-клуб — статус за пополнения | BUBS DROP',
+    description: 'Пять уровней VIP: прибавка к недельному рейкбеку и капле дня за подтверждённые пополнения. Без подписки и условий по обороту.',
+  },
   '/deposit': { title: 'Пополнение и приём скинов — BUBS DROP', description: 'Пополнение через ЮKassa и Crypto Pay (USDT TRC-20), а также приём скинов из Steam-инвентаря.' },
   '/inventory': { title: 'Инвентарь и вывод — BUBS DROP', description: 'Ваши скины, история операций, вывод через Steam-обмен.' },
   '/guides': {
@@ -5462,6 +5517,7 @@ app.get('/sitemap.xml', async (req, reply) => {
     '/race',
     '/bonus',
     '/rewards',
+    '/vip',
     '/deposit',
     '/inventory',
     '/fair',

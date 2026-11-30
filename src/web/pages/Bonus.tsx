@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Gift, LogIn, Ticket } from 'lucide-react';
+import { Crown, Gift, LogIn, Ticket } from 'lucide-react';
 import type { BonusState } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
@@ -151,6 +151,12 @@ export function Bonus() {
                   <Coins value={state?.dailyAmount ?? 150} size={16} />
                 </span>
               </div>
+              {state?.vip && state.vip.tier.dailyMultiplier > 1 && (
+                <span className="vipBonusNote" style={{ ['--vip-accent' as string]: state.vip.tier.color }}>
+                  <Crown size={12} aria-hidden="true" /> VIP {state.vip.tier.name} · капля ×
+                  {state.vip.tier.dailyMultiplier.toLocaleString('ru-RU')}
+                </span>
+              )}
               <p>
                 Заходите раз в 24 часа и забирайте бонус. Он не требует депозита и не сгорает, если пропустите день —
                 просто отсчёт начнётся заново.

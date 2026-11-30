@@ -1,3 +1,4 @@
+import type { VipView } from './vip.ts';
 /** Общие типы контракта API. Импортируются и сервером, и клиентом. */
 
 export type Rarity =
@@ -194,6 +195,8 @@ export interface User {
   rakeback: RakebackState;
   /** Когда выдан приветственный бонус; null — профиль создан до включения бонуса. */
   welcomeBonusAt: string | null;
+  /** Статус VIP и прогресс до следующего уровня; считается сервером от депозитов. */
+  vip?: VipView;
   /** Активный раунд краша: сервер хранит точку краша, клиент её не видит. */
   crash: CrashRound | null;
   /** Последний завершённый раунд краша — чтобы после перезагрузки был результат. */
@@ -394,6 +397,8 @@ export interface BonusState {
   nextDailyAt: string;
   dailyAmount: number;
   promos: string[];
+  /** VIP-статус, если сервер его вернул: множитель уже учтён в dailyAmount. */
+  vip?: VipView;
 }
 
 export interface OpenResult {

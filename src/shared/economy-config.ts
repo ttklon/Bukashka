@@ -48,6 +48,8 @@ export interface EconomyConfig {
   rakebackPercent: number;
   /** Награда за каждый новый уровень, капель. */
   levelReward: number;
+  /** Множитель прибавок VIP-клуба: 0 — выключить, 1 — база, 2 — усилить. */
+  vipBoost: number;
   /** Партнёрская программа: процент с первого депозита приглашённого. */
   referralPercent: number;
   /** Второй уровень: процент тому, кто пригласил пригласившего. */
@@ -76,6 +78,7 @@ export const DEFAULT_ECONOMY: EconomyConfig = {
   depositBonusMax: 5000,
   rakebackPercent: 0.5,
   levelReward: 100,
+  vipBoost: 1,
   referralPercent: 5,
   referralL2Percent: 2,
   updatedAt: null,
@@ -145,6 +148,7 @@ export function normalizeEconomyConfig(
     depositBonusMax: Math.round(clamp(Number(pick('depositBonusMax')), 0, 200000, fallback.depositBonusMax)),
     rakebackPercent: percent(pick('rakebackPercent'), fallback.rakebackPercent, 0, 5),
     levelReward: Math.round(clamp(Number(pick('levelReward')), 0, 2000, fallback.levelReward)),
+    vipBoost: clamp(Number(pick('vipBoost')), 0, 2, fallback.vipBoost),
     referralPercent: percent(pick('referralPercent'), fallback.referralPercent, 0, 20),
     referralL2Percent: percent(pick('referralL2Percent'), fallback.referralL2Percent, 0, 10),
     updatedAt: typeof pick('updatedAt') === 'string' ? String(pick('updatedAt')) : fallback.updatedAt,
@@ -215,6 +219,7 @@ export function publicEconomy(config: EconomyConfig) {
     depositBonusMax: config.depositBonusMax,
     rakebackPercent: config.rakebackPercent,
     levelReward: config.levelReward,
+    vipBoost: config.vipBoost,
     referralPercent: config.referralPercent,
     referralL2Percent: config.referralL2Percent,
   };

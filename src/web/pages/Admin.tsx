@@ -32,6 +32,7 @@ interface AdminUser {
   sessions: number;
   nonce: number;
   depositedTotal: number;
+  vip?: { tier: { id: string; name: string; color: string }; progress: number; boost: number };
   withdrawals: number;
   risk: number;
   lastIp: string | null;
@@ -87,6 +88,7 @@ interface EconomyConfigView {
   depositBonusMax: number;
   rakebackPercent: number;
   levelReward: number;
+  vipBoost: number;
   referralPercent: number;
   referralL2Percent: number;
   updatedAt: string | null;
@@ -118,13 +120,21 @@ interface EconomyPayload {
     diceRtp: number;
     crashRtp: number;
     wheelRtp: number;
+    vipBoost: number;
     manualPrices: number;
     giveaways: { rakebackPercent: number; dailyBonus: number; welcomeBonus: number };
   };
   warnings?: string[];
 }
 
-type AdminWithdrawal = WithdrawalRequest & { userId: string; userName: string; userBlocked: boolean };
+type AdminWithdrawal = WithdrawalRequest & {
+  userId: string;
+  userName: string;
+  userBlocked: boolean;
+  vipTier?: string;
+  vipName?: string;
+  vipColor?: string;
+};
 type AdminDeposit = SkinDeposit & { userName: string; steamId: string | null; tradeUrl: string };
 
 interface Overview {
@@ -1234,6 +1244,17 @@ export function Admin() {
                   />
                 </label>
                 <label className="field">
+                  <span>Усиление VIP-клуба, ×</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="2"
+                    value={economyDraft.vipBoost}
+                    onChange={(event) => patchEconomy({ vipBoost: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
                   <span>Реферал 1-го уровня, %</span>
                   <input
                     type="number"
@@ -1265,7 +1286,7 @@ export function Admin() {
                 </button>
                 <span className="adminHint">
                   апгрейд {economy.summary.upgradeRtp}% · мины {economy.summary.minesRtp}% · плинко {economy.summary.plinkoRtp}% · кости {economy.summary.diceRtp}% · краш {economy.summary.crashRtp}% · колесо {economy.summary.wheelRtp}% · раскладка {economy.summary.contractRtp}% · рейкбек{' '}
-                  {economy.summary.giveaways.rakebackPercent}%
+                  {economy.summary.giveaways.rakebackPercent}% · VIP ×{economy.summary.vipBoost}
                 </span>
               </div>
               <div className="inviteTableWrap">
@@ -1567,6 +1588,11 @@ export function Admin() {
                       <b>{user.name}</b>
                       <em>{user.steamId ? `steam ${user.steamId.slice(0, 6)}…` : user.id.slice(0, 8)}</em>
                       {user.blocked && <span className="badgeBlocked">блок</span>}
+                      {user.vip && user.vip.tier.id !== 'starter' && (
+                        <span className="badgeVip" style={{ ['--vip-accent' as string]: user.vip.tier.color }}>
+                          VIP {user.vip.tier.name}
+                        </span>
+                      )}
                       {user.sameIp >= 2 && <span className="badgeRisk">IP ×{user.sameIp}</span>}
                       {user.kyc.status === 'pending' && <span className="badgeKyc">KYC</span>}
                     </span>
@@ -1589,6 +1615,10 @@ export function Admin() {
                     <div>
                       <dt>Баланс</dt>
                       <dd>{money(selected.balance)}</dd>
+                    </div>
+                    <div>
+                      <dt>VIP-клуб</dt>
+                      <dd>{selected.vip ? `${selected.vip.tier.name} · ${Math.round(selected.vip.progress * 100)}%` : '—'}</dd>
                     </div>
                     <div>
                       <dt>Инвентарь</dt>
@@ -1770,7 +1800,14 @@ export function Admin() {
                     <li className="withdrawRow" key={request.id}>
                       <img src={request.item.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
                       <div className="withdrawBody">
-                        <b>{request.item.item.name}</b>
+                        <b>
+                          {request.item.item.name}
+                          {request.vipName && request.vipTier !== 'starter' && (
+                            <span className="badgeVip adminWithdrawVip" style={{ ['--vip-accent' as string]: request.vipColor }}>
+                              VIP {request.vipName}
+                            </span>
+                          )}
+                        </b>
                         <span>
                           {request.userName} · {money(request.item.item.price)} · {when(request.createdAt)}
                           {request.note ? ` · ${request.note}` : ''}

@@ -13096,3 +13096,1227 @@ a.topRow:hover {
     flex-direction: column;
   }
 }
+
+/* ══════════════════════════════════════════════════════════════════
+   VIP-клуб
+   Билет с прогрессом, пять ступеней и честная математика прибавок.
+   Акцент страницы меняется от статуса через --vip-accent.
+   ══════════════════════════════════════════════════════════════════ */
+
+.vipPage {
+  --vip-accent: var(--gold);
+}
+
+.vipPage .eyebrow::before {
+  background: var(--vip-accent);
+}
+
+.vipHero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+  gap: clamp(1.5rem, 1rem + 4vw, 4.5rem);
+  align-items: center;
+  padding-block: clamp(1.4rem, 1rem + 3vw, 3.4rem) clamp(2.4rem, 2rem + 4vw, 4.4rem);
+  isolation: isolate;
+}
+
+.vipHero::before {
+  content: '';
+  position: absolute;
+  inset: -40% -20% auto -10%;
+  height: 130%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(46% 58% at 68% 20%, color-mix(in oklab, var(--vip-accent) 11%, transparent), transparent 72%),
+    radial-gradient(38% 45% at 8% 86%, rgb(255 61 110 / 0.07), transparent 72%);
+}
+
+.vipHeroCopy h1 {
+  max-width: 13ch;
+  margin-block: 1rem 1.1rem;
+  font-size: clamp(2.25rem, 1.3rem + 3.6vw, 4.25rem);
+  line-height: 0.94;
+  letter-spacing: -0.055em;
+}
+
+.vipHeroCopy h1 em {
+  position: relative;
+  font-style: normal;
+  color: var(--vip-accent);
+}
+
+.vipHeroCopy h1 em::after {
+  content: '';
+  position: absolute;
+  left: 0.02em;
+  right: 0.03em;
+  bottom: 0.02em;
+  height: 0.09em;
+  background: currentColor;
+  opacity: 0.35;
+  rotate: -0.7deg;
+}
+
+.vipHeroCopy > p {
+  max-width: 55ch;
+  color: var(--muted);
+  font-size: 0.93rem;
+  line-height: 1.6;
+}
+
+.vipEyebrow {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+
+.vipEyebrow svg {
+  color: var(--vip-accent);
+}
+
+.vipEyebrow i {
+  padding-inline-start: 0.55rem;
+  border-inline-start: 1px solid var(--line);
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.vipHeroActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-block-start: 1.4rem;
+}
+
+.vipGhostBtn {
+  border-color: color-mix(in oklab, var(--vip-accent) 28%, var(--line));
+  background: transparent;
+}
+
+.vipGhostBtn:hover {
+  border-color: var(--vip-accent);
+}
+
+.vipHeroProof {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  margin-block-start: 1.5rem;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--line-soft);
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.vipHeroProof span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.vipHeroProof svg {
+  color: var(--mint);
+}
+
+/* билет */
+
+.vipPass {
+  position: relative;
+  overflow: hidden;
+  padding: 1.15rem;
+  border: 1px solid color-mix(in oklab, var(--vip-accent) 36%, var(--line));
+  border-radius: 18px;
+  background:
+    radial-gradient(120% 130% at 100% 0%, color-mix(in oklab, var(--vip-accent) 18%, transparent), transparent 64%),
+    linear-gradient(160deg, color-mix(in oklab, #08090c 82%, var(--vip-accent)), #0a0b0f 70%);
+  box-shadow:
+    0 30px 70px -35px color-mix(in oklab, var(--vip-accent) 38%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+.vipPass::before,
+.vipPass::after {
+  content: '';
+  position: absolute;
+  top: 54%;
+  width: 20px;
+  height: 20px;
+  border: 1px solid color-mix(in oklab, var(--vip-accent) 30%, var(--line));
+  border-radius: 50%;
+  background: var(--bg);
+  z-index: 2;
+}
+
+.vipPass::before {
+  left: -11px;
+}
+
+.vipPass::after {
+  right: -11px;
+}
+
+.vipPassTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: color-mix(in oklab, var(--vip-accent) 75%, var(--ink));
+}
+
+.vipPassNo {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+.vipPassBody {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-block: 1.15rem 1.25rem;
+}
+
+.vipCrest {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 116px;
+  height: 116px;
+  padding: 5px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from -90deg,
+    var(--vip-accent) 0 var(--vip-angle, 0deg),
+    rgb(255 255 255 / 0.09) var(--vip-angle, 0deg) 360deg
+  );
+  box-shadow: 0 0 38px -12px color-mix(in oklab, var(--vip-accent) 60%, transparent);
+}
+
+.vipCrest::before {
+  content: '';
+  position: absolute;
+  inset: 11px;
+  border: 1px dashed color-mix(in oklab, var(--vip-accent) 26%, transparent);
+  border-radius: 50%;
+}
+
+.vipCrestInner {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background:
+    radial-gradient(70% 70% at 50% 28%, color-mix(in oklab, var(--vip-accent) 20%, transparent), transparent 70%),
+    #0a0b0f;
+  color: var(--vip-accent);
+}
+
+.vipCrestInner b {
+  position: absolute;
+  right: 0.72rem;
+  bottom: 0.42rem;
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  color: color-mix(in oklab, var(--vip-accent) 58%, var(--muted));
+}
+
+.vipPassMeta {
+  min-width: 0;
+}
+
+.vipPassLabel {
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.vipPassMeta h2 {
+  margin-block: 0.12rem 0.3rem;
+  font-size: clamp(1.65rem, 1.3rem + 1.2vw, 2.15rem);
+  letter-spacing: -0.045em;
+}
+
+.vipPassDeposited {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.69rem;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.vipPassDeposited svg {
+  color: var(--vip-accent);
+}
+
+.vipPassProgress {
+  padding-block-start: 0.95rem;
+  border-block-start: 1px dashed color-mix(in oklab, var(--vip-accent) 22%, var(--line));
+}
+
+.vipPassProgressHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block-end: 0.4rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.vipPassProgressHead b {
+  font-size: 0.82rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.vipProgressTrack {
+  display: block;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.08);
+}
+
+.vipProgressTrack i {
+  display: block;
+  width: var(--vip-progress, 0%);
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--vip-accent) 55%, #fff), var(--vip-accent));
+  box-shadow: 0 0 12px color-mix(in oklab, var(--vip-accent) 55%, transparent);
+}
+
+.vipPassHint {
+  display: block;
+  margin-block-start: 0.45rem;
+  font-size: 0.66rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.vipPassStamp {
+  position: absolute;
+  right: -0.5rem;
+  bottom: -1.15rem;
+  font-family: var(--font-display);
+  font-size: 4.2rem;
+  font-weight: 800;
+  letter-spacing: -0.06em;
+  text-transform: uppercase;
+  color: color-mix(in oklab, var(--vip-accent) 9%, transparent);
+  pointer-events: none;
+  rotate: -7deg;
+}
+
+/* прибавки */
+
+.vipImpact {
+  padding-block: clamp(2.2rem, 2rem + 2vw, 3.2rem);
+  border-block: 1px solid var(--line);
+}
+
+.vipImpactHead,
+.vipTiersHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  margin-block-end: 1.3rem;
+}
+
+.vipImpactHead h2,
+.vipTiersHead h2,
+.vipHowCopy h2 {
+  margin-block-start: 0.28rem;
+  font-size: clamp(1.5rem, 1.1rem + 1.8vw, 2.2rem);
+  letter-spacing: -0.045em;
+}
+
+.vipImpactHead > p,
+.vipTiersHead > p {
+  max-width: 46ch;
+  color: var(--muted);
+  font-size: 0.77rem;
+  line-height: 1.5;
+}
+
+.vipImpactGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.vipImpactCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 1.15rem 1.2rem 1.25rem;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.vipImpactCard::after {
+  content: '';
+  position: absolute;
+  right: -20%;
+  top: -45%;
+  width: 60%;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in oklab, var(--vip-accent) 12%, transparent), transparent);
+  pointer-events: none;
+}
+
+.vipImpactIcon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-block-end: 0.45rem;
+  border: 1px solid color-mix(in oklab, var(--vip-accent) 34%, var(--line));
+  border-radius: 9px;
+  color: var(--vip-accent);
+  background: color-mix(in oklab, var(--vip-accent) 8%, transparent);
+}
+
+.vipImpactLabel {
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.vipImpactCard > b {
+  display: flex;
+  align-items: baseline;
+  gap: 0.28rem;
+  font-family: var(--font-display);
+  font-size: clamp(1.8rem, 1.4rem + 1.2vw, 2.5rem);
+  line-height: 1;
+  letter-spacing: -0.05em;
+  font-variant-numeric: tabular-nums;
+}
+
+.vipImpactCard > b small {
+  font-family: var(--font-text);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.vipImpactCard > b.vipImpactTitle {
+  font-size: clamp(1.35rem, 1.1rem + 0.8vw, 1.8rem);
+}
+
+.vipImpactCard p {
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.vipImpactCard p b {
+  color: var(--ink-dim);
+}
+
+.vipImpactScale {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  margin-block-start: auto;
+  padding-block-start: 0.8rem;
+  border-block-start: 1px solid var(--line-soft);
+  font-size: 0.58rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vipImpactScale::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.95rem;
+  height: 3px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.07);
+}
+
+.vipImpactScale i {
+  position: absolute;
+  left: 0;
+  bottom: 0.95rem;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--vip-accent);
+}
+
+.vipDropRow {
+  display: flex;
+  gap: 4px;
+  margin-block-start: auto;
+  padding-block-start: 0.8rem;
+  border-block-start: 1px solid var(--line-soft);
+}
+
+.vipDropRow span {
+  display: block;
+  flex: 1;
+  height: 14px;
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--vip-accent) 20%, transparent);
+}
+
+.vipDropRow .isNow {
+  flex: 0 0 34%;
+  background: var(--vip-accent);
+}
+
+.vipDropRow .isMax {
+  flex: 0 0 16%;
+  background: color-mix(in oklab, var(--vip-accent) 42%, transparent);
+}
+
+.vipInlineLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-block-start: auto;
+  padding-block-start: 0.8rem;
+  border-block-start: 1px solid var(--line-soft);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.vipInlineLink:hover {
+  color: var(--vip-accent);
+}
+
+/* лестница */
+
+.vipTiersSection {
+  padding-block: clamp(2.4rem, 2rem + 3vw, 3.8rem);
+}
+
+.vipTierGrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.vipTierCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+  padding: 1rem 0.95rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, color-mix(in oklab, var(--vip-accent) 4%, transparent), transparent 38%),
+    var(--surface);
+  transition:
+    transform 0.22s var(--ease-out),
+    border-color 0.22s,
+    box-shadow 0.22s;
+}
+
+.vipTierCard::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  border-radius: 12px 12px 0 0;
+  background: color-mix(in oklab, var(--vip-accent) 55%, transparent);
+}
+
+.vipTierCard:hover {
+  transform: translate3d(0, -3px, 0);
+  border-color: color-mix(in oklab, var(--vip-accent) 38%, var(--line));
+}
+
+.vipTierCard.is-current {
+  transform: translate3d(0, -8px, 0);
+  border-color: color-mix(in oklab, var(--vip-accent) 62%, var(--line));
+  background:
+    radial-gradient(120% 90% at 50% 0%, color-mix(in oklab, var(--vip-accent) 16%, transparent), transparent 72%),
+    #101115;
+  box-shadow: 0 24px 40px -30px color-mix(in oklab, var(--vip-accent) 65%, transparent);
+}
+
+.vipTierCard.is-current::before {
+  background: var(--vip-accent);
+  box-shadow: 0 0 14px color-mix(in oklab, var(--vip-accent) 55%, transparent);
+}
+
+.vipTierCard.is-passed {
+  border-color: color-mix(in oklab, var(--vip-accent) 22%, var(--line));
+}
+
+.vipTierCard.is-locked {
+  opacity: 0.76;
+}
+
+.vipTierCard.is-locked:hover {
+  opacity: 1;
+}
+
+.vipTierTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  min-height: 18px;
+}
+
+.vipTierNo {
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: color-mix(in oklab, var(--vip-accent) 62%, var(--muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.vipTierFlag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  padding: 0.1rem 0.35rem;
+  border: 1px solid color-mix(in oklab, var(--vip-accent) 48%, var(--line));
+  border-radius: 4px;
+  font-size: 0.52rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--vip-accent);
+  background: color-mix(in oklab, var(--vip-accent) 10%, transparent);
+}
+
+.vipTierFlag.isPassed,
+.vipTierFlag.isLocked {
+  color: var(--muted);
+  border-color: var(--line);
+  background: transparent;
+}
+
+.vipTierCard h3 {
+  margin-block-start: 0.32rem;
+  font-size: clamp(1.08rem, 0.95rem + 0.5vw, 1.35rem);
+  letter-spacing: -0.04em;
+}
+
+.vipTierFrom {
+  font-size: 0.65rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vipTierNumbers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  margin-block: 0.45rem 0.25rem;
+  padding-block: 0.6rem;
+  border-block: 1px solid var(--line-soft);
+}
+
+.vipTierNumbers span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+  min-width: 0;
+}
+
+.vipTierNumbers span + span {
+  padding-inline-start: 0.45rem;
+  border-inline-start: 1px solid var(--line-soft);
+}
+
+.vipTierNumbers small {
+  font-size: 0.54rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.vipTierNumbers b {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vipTierPerks {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.64rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.vipTierPerks li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.3rem;
+}
+
+.vipTierPerks svg {
+  flex: none;
+  margin-block-start: 0.1rem;
+  color: color-mix(in oklab, var(--vip-accent) 60%, var(--muted));
+}
+
+.vipTierProgress {
+  position: relative;
+  display: block;
+  margin-block-start: auto;
+  padding-block-start: 0.8rem;
+}
+
+.vipTierProgress::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0.95rem;
+  height: 3px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.08);
+}
+
+.vipTierProgress i {
+  position: relative;
+  display: block;
+  height: 3px;
+  margin-block-start: 0.15rem;
+  border-radius: 99px;
+  background: var(--vip-accent);
+}
+
+.vipTierProgress em {
+  display: block;
+  margin-block-start: 0.35rem;
+  font-style: normal;
+  font-size: 0.56rem;
+  color: var(--muted);
+}
+
+/* как это работает */
+
+.vipHow {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: clamp(1.5rem, 1rem + 4vw, 4rem);
+  align-items: start;
+  padding-block: clamp(2.4rem, 2rem + 3vw, 3.8rem);
+  border-block-start: 1px solid var(--line);
+}
+
+.vipHowCopy > p {
+  max-width: 46ch;
+  margin-block-start: 0.65rem;
+  color: var(--muted);
+  font-size: 0.83rem;
+  line-height: 1.6;
+}
+
+.vipHowCta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block-start: 1.1rem;
+}
+
+.vipSteps {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: vipstep;
+}
+
+.vipSteps li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  gap: 0.9rem;
+  padding-block: 0.9rem;
+}
+
+.vipSteps li + li {
+  border-block-start: 1px solid var(--line-soft);
+}
+
+.vipSteps li > span {
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1;
+  color: color-mix(in oklab, var(--vip-accent) 52%, var(--muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.vipSteps b {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 0.94rem;
+  letter-spacing: -0.02em;
+}
+
+.vipSteps p {
+  margin-block-start: 0.2rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+/* правила */
+
+.vipFine {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: clamp(1rem, 2vw, 2.5rem);
+  align-items: start;
+  padding-block: clamp(1.8rem, 1.5rem + 2vw, 2.8rem);
+  border-block-start: 1px solid var(--line);
+}
+
+.vipFineMark {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.8rem;
+  border: 1px solid color-mix(in oklab, var(--vip-accent) 32%, var(--line));
+  border-radius: 10px;
+  font-family: var(--font-display);
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--vip-accent);
+  rotate: -2deg;
+}
+
+.vipFineBody h2 {
+  font-size: clamp(1.1rem, 1rem + 0.7vw, 1.45rem);
+  letter-spacing: -0.03em;
+}
+
+.vipFineBody ul {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vipFineBody li {
+  position: relative;
+  padding-inline-start: 0.85rem;
+  color: var(--muted);
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+.vipFineBody li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.5em;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--vip-accent) 55%, var(--muted));
+}
+
+.vipFineFoot {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-block-start: 0.85rem;
+  color: var(--muted);
+  font-size: 0.62rem;
+}
+
+.vipFineFoot svg {
+  color: var(--mint);
+}
+
+/* бейдж в шапке */
+
+.vipHeaderChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.26rem 0.48rem;
+  border: 1px solid color-mix(in oklab, var(--vip-accent, var(--gold)) 48%, var(--line));
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--vip-accent, var(--gold)) 10%, transparent);
+  color: var(--vip-accent, var(--gold));
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.vipHeaderChip:hover {
+  background: color-mix(in oklab, var(--vip-accent, var(--gold)) 18%, transparent);
+}
+
+/* карточка в левом рейле */
+
+.railVip {
+  display: grid;
+  gap: 0.35rem;
+  margin-block: 0.55rem;
+  padding: 0.6rem 0.65rem;
+  border: 1px solid color-mix(in oklab, var(--vip-accent, var(--gold)) 30%, var(--line));
+  border-radius: 8px;
+  background:
+    radial-gradient(130% 100% at 100% 0%, color-mix(in oklab, var(--vip-accent, var(--gold)) 10%, transparent), transparent 70%),
+    var(--surface);
+}
+
+.railVip:hover {
+  border-color: color-mix(in oklab, var(--vip-accent, var(--gold)) 60%, var(--line));
+}
+
+.railVipTop {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--vip-accent, var(--gold));
+}
+
+.railVipTop svg:first-child {
+  flex: none;
+}
+
+.railVipTop svg:last-child {
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+
+.railVipBar {
+  display: block;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.08);
+}
+
+.railVipBar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--vip-accent, var(--gold));
+}
+
+.railVipHint {
+  font-size: 0.58rem;
+  line-height: 1.35;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* карточка на главной */
+
+.modeCardVip {
+  position: relative;
+  overflow: hidden;
+  border-color: color-mix(in oklab, var(--gold) 32%, var(--line));
+  background:
+    repeating-linear-gradient(-38deg, transparent 0 12px, color-mix(in oklab, var(--gold) 4%, transparent) 12px 13px),
+    radial-gradient(120% 140% at 100% 0%, color-mix(in oklab, var(--gold) 14%, transparent), transparent 65%),
+    var(--panel);
+}
+
+.modeCardVip .modeKicker {
+  color: var(--gold);
+}
+
+.modeCardVip .modeCta {
+  color: var(--gold);
+}
+
+@media (max-width: 1080px) {
+  .vipHero {
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 0.8fr);
+    gap: 1.5rem;
+  }
+
+  .vipTierGrid {
+    grid-template-columns: repeat(5, minmax(190px, 1fr));
+    overflow-x: auto;
+    padding-block: 10px 12px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: thin;
+  }
+
+  .vipTierCard {
+    scroll-snap-align: start;
+  }
+}
+
+@media (max-width: 900px) {
+  .vipHeaderChip {
+    display: none;
+  }
+
+  .vipHero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vipHeroCopy h1 {
+    max-width: 14ch;
+  }
+
+  .vipPass {
+    max-width: 520px;
+  }
+
+  .vipImpactGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vipImpactCard {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto;
+    align-items: center;
+    column-gap: 0.85rem;
+    padding: 0.9rem 1rem;
+  }
+
+  .vipImpactIcon {
+    grid-row: span 2;
+    margin: 0;
+  }
+
+  .vipImpactLabel {
+    align-self: end;
+  }
+
+  .vipImpactCard > b {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+    justify-self: end;
+    text-align: right;
+  }
+
+  .vipImpactCard p {
+    grid-column: 2 / span 2;
+  }
+
+  .vipImpactScale,
+  .vipDropRow,
+  .vipInlineLink {
+    grid-column: 1 / -1;
+    margin-block-start: 0.55rem;
+  }
+
+  .vipHow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vipTierGrid {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(200px, 62%);
+    overflow-x: auto;
+    margin-inline: calc(var(--gutter) * -1);
+    padding-inline: var(--gutter);
+    scroll-padding-inline: var(--gutter);
+  }
+
+  .vipTierCard.is-current {
+    transform: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .vipHero {
+    padding-block-start: 0.4rem;
+  }
+
+  .vipHeroCopy h1 {
+    font-size: clamp(1.85rem, 7.4vw, 2.35rem);
+  }
+
+  .vipEyebrow i {
+    display: none;
+  }
+
+  .vipHeroProof {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .vipPass {
+    padding: 0.95rem;
+  }
+
+  .vipCrest {
+    width: 92px;
+    height: 92px;
+  }
+
+  .vipCrestInner svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .vipPassBody {
+    gap: 0.85rem;
+  }
+
+  .vipImpactHead > p,
+  .vipTiersHead > p {
+    display: none;
+  }
+
+  .vipImpactCard {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .vipImpactCard > b {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    justify-self: start;
+    margin-block-start: 0.15rem;
+  }
+
+  .vipImpactCard p {
+    grid-column: 1 / -1;
+  }
+
+  .vipFine {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vipFineMark {
+    flex-direction: row;
+    width: fit-content;
+    padding: 0.45rem 0.7rem;
+  }
+
+  .vipHeaderChip span {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vipTierCard,
+  .vipTierCard:hover,
+  .vipTierCard.is-current {
+    transition: none;
+    transform: none;
+  }
+}
+
+html[data-motion='reduced'] .vipTierCard,
+html[data-motion='reduced'] .vipTierCard:hover,
+html[data-motion='reduced'] .vipTierCard.is-current {
+  transition: none;
+  transform: none;
+}
+
+.badgeVip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.3rem;
+  border: 1px solid color-mix(in oklab, var(--vip-accent, var(--gold)) 50%, var(--line));
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--vip-accent, var(--gold)) 12%, transparent);
+  color: var(--vip-accent, var(--gold));
+  font-size: 0.54rem;
+  font-style: normal;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.adminWithdrawVip {
+  margin-inline-start: 0.4rem;
+  vertical-align: 1px;
+}
+
+.vipTeaser {
+  border-color: color-mix(in oklab, var(--vip-accent, var(--gold)) 32%, var(--line));
+  background:
+    radial-gradient(120% 160% at 100% 0%, color-mix(in oklab, var(--vip-accent, var(--gold)) 10%, transparent), transparent 70%),
+    var(--surface);
+}
+
+.vipTeaser:hover {
+  border-color: color-mix(in oklab, var(--vip-accent, var(--gold)) 65%, var(--line));
+}
+
+.vipTeaserIcon {
+  background: color-mix(in oklab, var(--vip-accent, var(--gold)) 16%, transparent) !important;
+  color: var(--vip-accent, var(--gold)) !important;
+}
+
+.vipTeaser b {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.6rem;
+}
+
+.vipTeaser b em {
+  font-style: normal;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vipBonusNote {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-block: 0.55rem 0;
+  padding: 0.24rem 0.45rem;
+  border: 1px solid color-mix(in oklab, var(--vip-accent, var(--gold)) 38%, var(--line));
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--vip-accent, var(--gold)) 8%, transparent);
+  color: var(--vip-accent, var(--gold));
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}

@@ -53,6 +53,7 @@ test('нормализация чинит мусор и объясняет, чт
     dailyBonus: -100,
     welcomeBonus: 'abc',
     casePriceOverrides: { good: 250, bad: -4, wow: 'x' },
+    vipBoost: 9,
     referralPercent: 999,
   });
   assert.equal(config.targetRtp, 1.05);
@@ -66,6 +67,7 @@ test('нормализация чинит мусор и объясняет, чт
   assert.equal(config.dailyBonus, 0);
   assert.equal(config.welcomeBonus, DEFAULT_ECONOMY.welcomeBonus);
   assert.deepEqual(config.casePriceOverrides, { good: 250 });
+  assert.equal(config.vipBoost, 2);
   assert.equal(config.referralPercent, 20);
   assert.ok(warnings.length > 0);
 });

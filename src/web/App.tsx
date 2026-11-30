@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Backpack, Bell, Boxes, ChevronDown, Flame, Gamepad2, Layers, LogIn, Plus, Search, ShieldCheck, Swords, Trophy, X } from 'lucide-react';
+import { Backpack, Bell, Boxes, ChevronDown, Crown, Flame, Gamepad2, Layers, LogIn, Plus, Search, ShieldCheck, Swords, Trophy, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api, ApiError } from './lib/api.ts';
@@ -24,6 +24,7 @@ const HowItWorks = lazy(() => import('./pages/HowItWorks.tsx').then((module) => 
 const Upgrade = lazy(() => import('./pages/Upgrade.tsx').then((module) => ({ default: module.Upgrade })));
 const Bonus = lazy(() => import('./pages/Bonus.tsx').then((module) => ({ default: module.Bonus })));
 const Rewards = lazy(() => import('./pages/Rewards.tsx').then((module) => ({ default: module.Rewards })));
+const Vip = lazy(() => import('./pages/Vip.tsx').then((module) => ({ default: module.Vip })));
 const Admin = lazy(() => import('./pages/Admin.tsx').then((module) => ({ default: module.Admin })));
 const Deposit = lazy(() => import('./pages/Deposit.tsx').then((module) => ({ default: module.Deposit })));
 const Legal = lazy(() => import('./pages/Legal.tsx').then((module) => ({ default: module.Legal })));
@@ -104,6 +105,7 @@ function Header() {
     { to: '/contract', label: 'Раскладки', group: 'Играть' },
     { to: '/bonus', label: 'Бонусы', group: 'Играть' },
     { to: '/rewards', label: 'Награды и квесты', group: 'Играть' },
+    { to: '/vip', label: 'VIP-клуб', group: 'Играть' },
     { to: '/race', label: 'Гонка недели', group: 'Играть' },
     { to: '/top', label: 'Топ дропов', group: 'Смотреть' },
     { to: '/inventory', label: 'Инвентарь', group: 'Смотреть' },
@@ -184,6 +186,21 @@ function Header() {
         <div className="headerActions">
           {user ? (
             <>
+              {user.vip && user.vip.tier.id !== 'starter' && (
+                <Link
+                  to="/vip"
+                  className="vipHeaderChip"
+                  title={
+                    user.vip.next
+                      ? `VIP ${user.vip.tier.name}: до ${user.vip.next.name} — ${money(user.vip.toNext)}`
+                      : `VIP ${user.vip.tier.name}: максимальный статус`
+                  }
+                  style={{ ['--vip-accent' as string]: user.vip.tier.color }}
+                >
+                  <Crown size={12} aria-hidden="true" />
+                  <span>{user.vip.tier.name}</span>
+                </Link>
+              )}
               <span className="headerBalance" title="Баланс">
                 <DropGlyph size={13} />
                 {money(balance)}
@@ -522,6 +539,7 @@ function Footer() {
               <Link to="/battles">Баттлы</Link>
               <Link to="/top">Топ дропов</Link>
               <Link to="/bonus">Бонусы</Link>
+              <Link to="/vip">VIP-клуб</Link>
               <Link to="/how">Как открыть</Link>
               <Link to="/fair">Проверка честности</Link>
               <Link to="/guides">Гайды</Link>
@@ -1007,6 +1025,7 @@ function Routes() {
   if (path === '/race') return <Race />;
   if (path === '/bonus') return <Bonus />;
   if (path === '/rewards') return <Rewards />;
+  if (path === '/vip') return <Vip />;
   if (path === '/admin') return <Admin />;
   if (path === '/deposit') return <Deposit />;
   if (path === '/legal') return <Legal />;

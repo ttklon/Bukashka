@@ -306,6 +306,12 @@ export function Home() {
           <p>Доля маржи недели — первым трём игрокам. Фонд растёт в реальном времени.</p>
           <span className="modeCta">Смотреть таблицу</span>
         </Link>
+        <Link className="modeCard modeCardVip" to="/vip">
+          <span className="modeKicker">vip-клуб</span>
+          <b>Статус за пополнения</b>
+          <p>Рейкбек и капля дня растут с каждым уровнем. Без подписки, квестов и сгорающих статусов.</p>
+          <span className="modeCta">Открыть клуб</span>
+        </Link>
       </section>
 
       <section id="catalog" aria-label="Каталог кейсов">

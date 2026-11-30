@@ -282,6 +282,7 @@ async function main() {
     '/upgrade',
     '/contract',
     '/bonus',
+    '/vip',
     '/inventory',
     '/deposit',
     '/fair',
@@ -315,8 +316,9 @@ async function main() {
     sitemap.includes('/guides/kak-proverit-chestnost') &&
       sitemap.includes('/guides/float-iznos-i-cena') &&
       sitemap.includes('/guides/krash-mnozhitel-i-auto-keshaut') &&
-      sitemap.includes('/guides/koleso-shansy-i-rtp'),
-    'четыре статьи и раздел',
+      sitemap.includes('/guides/koleso-shansy-i-rtp') &&
+      sitemap.includes('/guides/vip-klub-status-za-popolneniya'),
+    'пять статей и раздел',
   );
 
   const homeHtml = await (await fetch(`${BASE}/`)).text();
@@ -348,6 +350,30 @@ async function main() {
     'гонка недели',
     race.status === 200 && Boolean(race.data.week?.key) && Array.isArray(race.data.leaders),
     `${race.data.week?.key ?? '—'} · фонд ${race.data.week?.pool ?? 0}`,
+  );
+
+  // VIP-клуб: пять уровней, статус от депозитов и эффективные прибавки
+  const vip = await alice.get<{
+    tier?: { id?: string; name?: string };
+    tiers?: { id?: string; minDeposit?: number }[];
+    rakebackPercent?: number;
+    dailyAmount?: number;
+  }>('/api/me/vip');
+  check(
+    'VIP-клуб: уровни и прибавки',
+    vip.status === 200 &&
+      vip.data.tiers?.length === 5 &&
+      vip.data.tier?.id === 'starter' &&
+      (vip.data.tiers?.[4]?.minDeposit ?? 0) === 50_000 &&
+      (vip.data.dailyAmount ?? 0) >= 150,
+    `${vip.data.tier?.name ?? '—'} · рейкбек ${vip.data.rakebackPercent ?? '?'}% · капля ${vip.data.dailyAmount ?? '?'}`,
+  );
+  const vipPage = await fetch(`${BASE}/vip`);
+  const vipHtml = await vipPage.text();
+  check(
+    'VIP-клуб: страница',
+    vipPage.status === 200 && vipHtml.includes('VIP') && vipHtml.includes('og:title'),
+    `HTTP ${vipPage.status}`,
   );
 
   // Мины: публичная конфигурация и страница
