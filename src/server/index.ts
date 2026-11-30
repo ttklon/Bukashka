@@ -3497,7 +3497,8 @@ const CRASH_RULES = {
 };
 
 function crashElapsed(round: { startedAt: string }, now = Date.now()): number {
-  return Math.max(0, now - new Date(round.startedAt).getTime());
+  const started = new Date(round.startedAt).getTime();
+  return Number.isFinite(started) ? Math.max(0, now - started) : 0;
 }
 
 /** Публичное представление активного раунда: без точки краша и без сида. */

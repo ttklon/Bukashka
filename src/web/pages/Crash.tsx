@@ -113,6 +113,7 @@ export function Crash() {
   const [autoTarget, setAutoTarget] = useState('2');
   const [autoOn, setAutoOn] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [ticks, setTicks] = useState(() => Date.now());
   const offsetRef = useRef(0);
   const autoFiredRef = useRef<string | null>(null);
@@ -134,6 +135,7 @@ export function Crash() {
     try {
       const snapshot = await api.get<CrashSnapshot>('/api/crash');
       applySnapshot(snapshot);
+      setLoadError(false);
       if (snapshot.last) {
         setOutcome((current) =>
           current && current.last.id === snapshot.last?.id
@@ -142,6 +144,7 @@ export function Crash() {
         );
       }
     } catch {
+      setLoadError(true);
       toast('Не удалось загрузить краш', 'error');
     }
   }, [applySnapshot, toast]);
@@ -337,6 +340,15 @@ export function Crash() {
           <ShieldCheck size={15} /> Проверить честность
         </Link>
       </div>
+
+      {loadError && (
+        <div className="noticeBar" role="alert">
+          <span>Раунд не загрузился: проверьте соединение. Активная ставка на сервере не теряется.</span>
+          <button type="button" className="btn btnSm" onClick={() => void load()}>
+            Повторить
+          </button>
+        </div>
+      )}
 
       <div className="crashLayout">
         <section className="panel crashStage" aria-label="Раунд краша">
