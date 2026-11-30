@@ -4297,6 +4297,10 @@ h3 {
   background: var(--gold);
 }
 
+.historyDot.kind-dice {
+  background: var(--sky, #74c0fc);
+}
+
 .historyDot.kind-upgrade {
   background: var(--gold);
 }
@@ -11096,4 +11100,510 @@ a.topRow:hover {
   color: var(--bg);
   background: var(--mint);
   border-color: var(--mint);
+}
+
+/* ─────────────────────────── кости ─────────────────────────── */
+
+.dicePage {
+  display: grid;
+  gap: 1.1rem;
+}
+
+.diceLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 1rem;
+  align-items: start;
+}
+
+.diceStage {
+  padding: 0.9rem;
+}
+
+.diceDirection {
+  display: flex;
+  gap: 0.35rem;
+  padding: 0.25rem;
+  width: fit-content;
+  margin-inline: auto;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--bg) 60%, transparent);
+}
+
+.diceDirection button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.38rem 0.85rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.diceDirection button b {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+.diceDirection button.isOn {
+  color: var(--bg);
+  background: var(--mint);
+}
+
+.diceDirection button.isOn b {
+  opacity: 1;
+}
+
+.diceBoard {
+  position: relative;
+  display: grid;
+  place-items: center;
+  gap: 1rem;
+  min-height: 300px;
+  margin-block: 0.8rem;
+  padding: 1.4rem 1rem 1rem;
+  border-radius: var(--r-lg);
+  border: 1px solid color-mix(in oklab, var(--line) 75%, transparent);
+  background:
+    radial-gradient(70% 80% at 50% 0%, color-mix(in oklab, var(--mint) 9%, transparent), transparent 70%),
+    color-mix(in oklab, var(--bg) 70%, var(--surface));
+  transition: border-color 0.25s;
+}
+
+.diceBoard.isWin {
+  border-color: color-mix(in oklab, var(--mint) 55%, var(--line));
+}
+
+.diceBoard.isLose {
+  border-color: color-mix(in oklab, var(--danger, #ff6b6b) 45%, var(--line));
+}
+
+.diceValue {
+  font-family: var(--fontDisplay, inherit);
+  font-size: clamp(3.6rem, 9vw, 6.6rem);
+  font-weight: 900;
+  line-height: 0.95;
+  letter-spacing: -0.04em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 42px color-mix(in oklab, var(--mint) 22%, transparent);
+}
+
+.diceBoard.isRolling .diceValue {
+  animation: diceShake 0.18s linear infinite;
+  color: var(--mint);
+}
+
+@keyframes diceShake {
+  0% { transform: translate(-1px, 1px) rotate(-0.5deg); }
+  50% { transform: translate(1px, -1px) rotate(0.5deg); }
+  100% { transform: translate(-1px, 1px) rotate(-0.5deg); }
+}
+
+.diceBoard.isWin .diceValue {
+  color: var(--mint);
+}
+
+.diceBoard.isLose .diceValue {
+  color: color-mix(in oklab, var(--danger, #ff6b6b) 85%, var(--text));
+}
+
+.diceRange {
+  width: min(100%, 560px);
+}
+
+.diceRangeTrack {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--surface) 75%, var(--bg));
+  border: 1px solid var(--line);
+  overflow: visible;
+}
+
+.diceRangeWin {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--mint) 60%, transparent), var(--mint));
+  box-shadow: 0 0 18px color-mix(in oklab, var(--mint) 25%, transparent);
+}
+
+.diceMarker {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  width: 3px;
+  height: 26px;
+  border-radius: 2px;
+  background: var(--text);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 10px color-mix(in oklab, var(--text) 60%, transparent);
+}
+
+.diceRangeScale {
+  display: flex;
+  justify-content: space-between;
+  margin-block-start: 0.35rem;
+  font-size: 0.62rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.diceOutcomeLine {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.diceOutcomeLine b {
+  font-size: 0.95rem;
+}
+
+.diceStageFoot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.diceStageFoot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.diceControls {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.diceControls .panel {
+  padding: 0.9rem;
+}
+
+.diceControls h2 {
+  margin: 0 0 0.55rem;
+  font-size: 0.95rem;
+}
+
+.diceChanceHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-block: 0.8rem 0.3rem;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.diceChanceHead b {
+  color: var(--text);
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.diceRangeInput {
+  width: 100%;
+  accent-color: var(--mint);
+  cursor: pointer;
+}
+
+.diceChanceChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-block-start: 0.45rem;
+}
+
+.diceChanceChips .btn.isOn {
+  color: var(--bg);
+  background: var(--mint);
+  border-color: var(--mint);
+}
+
+.dicePreview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+  margin-block: 0.8rem;
+}
+
+.dicePreview div {
+  padding: 0.5rem 0.55rem;
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--bg) 55%, transparent);
+  border: 1px solid var(--line);
+}
+
+.dicePreview span {
+  display: block;
+  font-size: 0.62rem;
+  color: var(--muted);
+}
+
+.dicePreview b {
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.diceRollBtn {
+  min-height: 44px;
+}
+
+.diceSeeds {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-family: var(--fontMono, ui-monospace, monospace);
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.diceFair p {
+  margin: 0.5rem 0 0;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.diceHistory {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-block-start: 0.5rem;
+}
+
+.diceHistory span {
+  padding: 0.15rem 0.35rem;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.diceHistory span.isWin {
+  color: var(--mint);
+  border-color: color-mix(in oklab, var(--mint) 45%, var(--line));
+}
+
+.diceFeedPanel ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diceFeedPanel li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.4rem;
+  align-items: center;
+  padding: 0.3rem 0.35rem;
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--bg) 55%, transparent);
+  font-size: 0.7rem;
+}
+
+.diceRules h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.6rem;
+  font-size: 0.95rem;
+}
+
+.diceRulesGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.diceRulesGrid p {
+  margin: 0;
+  padding: 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--bg) 45%, transparent);
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+@media (max-width: 980px) {
+  .diceLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .diceControls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .diceRulesGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .diceBoard {
+    min-height: 260px;
+  }
+  .diceControls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .diceDirection button {
+    padding-inline: 0.65rem;
+  }
+}
+
+.fairDiceResult {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin-block-start: 0.7rem;
+  font-size: 0.8rem;
+}
+
+.fairDiceResult b {
+  font-size: 1.6rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--mint);
+}
+
+.fairDiceTrack {
+  position: relative;
+  height: 12px;
+  margin-block: 0.55rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in oklab, var(--surface) 75%, var(--bg));
+}
+
+.fairDiceZone {
+  position: absolute;
+  inset-block: -1px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--mint) 70%, transparent);
+}
+
+.fairDiceMarker {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 24px;
+  border-radius: 2px;
+  background: var(--text);
+  transform: translate(-50%, -50%);
+}
+
+/* шапка: второстепенные разделы в одном меню вместо тесной строки */
+.navMore {
+  position: relative;
+}
+
+.navMoreButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border: 0;
+  background: none;
+  font: inherit;
+}
+
+.navMoreButton svg {
+  transition: transform 0.15s var(--ease-snap);
+}
+
+.navMoreButton svg.isOpen {
+  transform: rotate(180deg);
+}
+
+.navMenu {
+  position: absolute;
+  top: calc(100% + 0.45rem);
+  right: 0;
+  z-index: 1200;
+  display: grid;
+  gap: 0.1rem;
+  width: 235px;
+  padding: 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: color-mix(in oklab, var(--surface) 94%, var(--bg));
+  box-shadow: 0 22px 60px rgb(0 0 0 / 0.45);
+}
+
+.navMenuGroup {
+  display: grid;
+  gap: 0.1rem;
+  padding-block-start: 0.25rem;
+}
+
+.navMenuGroup small {
+  padding: 0.2rem 0.55rem;
+  color: var(--muted);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.navMenuItem {
+  padding: 0.48rem 0.55rem;
+  border-radius: var(--r-sm);
+  color: var(--ink-dim);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.navMenuItem:hover,
+.navMenuItem[aria-current='page'] {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--mint) 9%, transparent);
+}
+
+.navMenuItem[aria-current='page']::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-inline-end: 0.4rem;
+  border-radius: 999px;
+  background: var(--mint);
+  vertical-align: middle;
+}
+
+.modeCardMines {
+  border-color: color-mix(in oklab, var(--mint) 28%, var(--line));
+  background:
+    radial-gradient(120% 130% at 100% 0%, color-mix(in oklab, var(--mint) 11%, transparent), transparent 65%),
+    var(--panel);
+}
+
+.modeCardPlinko {
+  border-color: color-mix(in oklab, var(--gold) 28%, var(--line));
+  background:
+    radial-gradient(120% 130% at 100% 0%, color-mix(in oklab, var(--gold) 10%, transparent), transparent 65%),
+    var(--panel);
+}
+
+.modeCardDice {
+  border-color: color-mix(in oklab, #74c0fc 26%, var(--line));
+  background:
+    radial-gradient(120% 130% at 100% 0%, rgb(116 192 252 / 0.1), transparent 65%),
+    var(--panel);
+}
+
+.navMenu > span {
+  display: grid;
+  gap: 0.1rem;
 }

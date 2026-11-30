@@ -270,6 +270,12 @@ export function Home() {
           <p>Три уровня риска, честная монета на каждом шаге и мгновенная выплата.</p>
           <span className="modeCta">Бросить шарик</span>
         </Link>
+        <Link className="modeCard modeCardDice" to="/dice">
+          <span className="modeKicker">кости</span>
+          <b>Шанс и множитель под контролем</b>
+          <p>Выберите, что выпадет — меньше или больше. Низкий шанс платит больше.</p>
+          <span className="modeCta">Бросить кость</span>
+        </Link>
         <Link className="modeCard" to="/bonus">
           <span className="modeKicker">бонусы</span>
           <b>Капля дня</b>

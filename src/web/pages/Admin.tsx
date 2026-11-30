@@ -111,6 +111,7 @@ interface EconomyPayload {
     upgradeRtp: number;
     minesRtp: number;
     plinkoRtp: number;
+    diceRtp: number;
     manualPrices: number;
     giveaways: { rakebackPercent: number; dailyBonus: number; welcomeBonus: number };
   };
@@ -1202,7 +1203,7 @@ export function Admin() {
                   {economyBusy === 'reset' ? 'Сбрасываем…' : 'Сбросить к дефолту'}
                 </button>
                 <span className="adminHint">
-                  апгрейд {economy.summary.upgradeRtp}% · мины {economy.summary.minesRtp}% · плинко {economy.summary.plinkoRtp}% · раскладка {economy.summary.contractRtp}% · рейкбек{' '}
+                  апгрейд {economy.summary.upgradeRtp}% · мины {economy.summary.minesRtp}% · плинко {economy.summary.plinkoRtp}% · кости {economy.summary.diceRtp}% · раскладка {economy.summary.contractRtp}% · рейкбек{' '}
                   {economy.summary.giveaways.rakebackPercent}%
                 </span>
               </div>

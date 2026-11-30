@@ -347,6 +347,17 @@ async function main() {
   const plinkoHtml = await plinkoPage.text();
   check('плинко: страница', plinkoPage.status === 200 && plinkoHtml.includes('Плинко'), `HTTP ${plinkoPage.status}`);
 
+  // Кости: конфигурация и страница
+  const dice = await alice.get<{ config?: { minChance?: number; maxChance?: number; rtp?: number } }>('/api/dice');
+  check(
+    'кости: конфигурация',
+    dice.status === 200 && dice.data.config?.minChance === 2 && dice.data.config?.maxChance === 95 && (dice.data.config?.rtp ?? 0) > 0.9,
+    `шанс ${dice.data.config?.minChance ?? '?'}–${dice.data.config?.maxChance ?? '?'}% · RTP ${Math.round((dice.data.config?.rtp ?? 0) * 100)}%`,
+  );
+  const dicePage = await fetch(`${BASE}/dice`);
+  const diceHtml = await dicePage.text();
+  check('кости: страница', dicePage.status === 200 && diceHtml.includes('Кости'), `HTTP ${dicePage.status}`);
+
   // Выход на всех устройствах
   const logout = await alice.post('/api/me/logout-all');
   const afterLogout = await alice.get('/api/me');

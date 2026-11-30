@@ -4,6 +4,7 @@ import type { CaseDetails, CaseItem } from '../../shared/types.ts';
 import { pickCaseItem, unitFromHex, wearFromFloat } from '../../shared/provable.ts';
 import { contractFactor } from '../../shared/economy.ts';
 import { PLINKO_TABLES, type PlinkoRisk } from '../../shared/plinko.ts';
+import { diceMultiplier, diceThreshold, diceWin, type DiceDirection } from '../../shared/dice.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
@@ -265,6 +266,112 @@ function PlinkoVerifier() {
             ))}
           </div>
           <pre className="codeBlock">roll = {result.roll}{'\n'}слот = {result.slot} · множитель = ×{result.multiplier}</pre>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Кости: тот же HMAC, тот же ролл 0–99,99 и та же граница, что на сервере. */
+function DiceVerifier() {
+  const [serverSeed, setServerSeed] = useState('');
+  const [clientSeed, setClientSeed] = useState('');
+  const [nonce, setNonce] = useState('1');
+  const [stake, setStake] = useState('100');
+  const [chance, setChance] = useState('50');
+  const [direction, setDirection] = useState<DiceDirection>('under');
+  const [hashInput, setHashInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<{
+    roll: number;
+    threshold: number;
+    win: boolean;
+    multiplier: number;
+    hashOk: boolean | null;
+  } | null>(null);
+
+  const verify = async () => {
+    setError('');
+    setResult(null);
+    const seed = serverSeed.trim();
+    const client = clientSeed.trim();
+    const index = Math.round(Number(nonce));
+    const amount = Math.round(Number(stake));
+    const percent = Math.round(Number(chance));
+    if (!seed || !client) return setError('Нужны оба сида: раскрытый серверный и ваш клиентский');
+    if (!Number.isInteger(index) || index < 0) return setError('Nonce — целое число от 0');
+    if (!Number.isFinite(amount) || amount <= 0) return setError('Ставка — положительное число');
+    if (!Number.isInteger(percent) || percent < 2 || percent > 95) return setError('Шанс — целое от 2 до 95 %');
+    setBusy(true);
+    try {
+      const rollHex = await hmacHex(seed, `${client}:${index}:dice:${amount}:${percent}:${direction}`);
+      const unit = parseInt(rollHex.slice(0, 8), 16) / 0x1_0000_0000;
+      const roll = Math.min(99.99, Math.round(unit * 10_000) / 100);
+      const expected = hashInput.trim().toLowerCase();
+      const hashOk = expected ? (await sha256Hex(seed)) === expected : null;
+      setResult({
+        roll,
+        threshold: diceThreshold(direction, percent),
+        win: diceWin(direction, percent, roll),
+        multiplier: diceMultiplier(percent),
+        hashOk,
+      });
+    } catch {
+      setError('Не удалось посчитать — проверьте поля');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel fairVerifier">
+      <h3>Проверить бросок костей</h3>
+      <p className="sectionNote">
+        Ставка, шанс и сторона входят в HMAC-контекст. Браузер повторит ролл и покажет, попал ли он в
+        выигрышную зону.
+      </p>
+      <div className="fairVerifierGrid">
+        <label className="field"><span>Серверный сид</span><input value={serverSeed} onChange={(event) => setServerSeed(event.target.value)} placeholder="раскрытый seed" /></label>
+        <label className="field"><span>Ваш сид</span><input value={clientSeed} onChange={(event) => setClientSeed(event.target.value)} /></label>
+        <label className="field"><span>Nonce</span><input type="number" min="0" value={nonce} onChange={(event) => setNonce(event.target.value)} /></label>
+        <label className="field"><span>Ставка</span><input type="number" min="1" value={stake} onChange={(event) => setStake(event.target.value)} /></label>
+        <label className="field"><span>Шанс, %</span><input type="number" min="2" max="95" value={chance} onChange={(event) => setChance(event.target.value)} /></label>
+        <label className="field">
+          <span>Сторона</span>
+          <select value={direction} onChange={(event) => setDirection(event.target.value as DiceDirection)}>
+            <option value="under">меньше</option>
+            <option value="over">больше</option>
+          </select>
+        </label>
+        <label className="field"><span>Хеш сида (необязательно)</span><input value={hashInput} onChange={(event) => setHashInput(event.target.value)} placeholder="sha256 серверного сида" /></label>
+      </div>
+      <div className="fairVerifierActions">
+        <button className="btn btnPrimary" onClick={() => void verify()} disabled={busy}>
+          {busy ? 'Считаем…' : 'Проверить'}
+        </button>
+        {result && (
+          <span className={result.hashOk === false ? 'fairBad' : 'fairGood'}>
+            {result.hashOk === null ? 'ролл посчитан' : result.hashOk ? 'хеш сида совпал' : 'хеш сида не совпал'}
+          </span>
+        )}
+      </div>
+      {error && <p className="fairBad">{error}</p>}
+      {result && (
+        <>
+          <div className="fairDiceResult">
+            <b>{result.roll.toFixed(2)}</b>
+            <span className={result.win ? 'fairGood' : 'fairBad'}>
+              {result.win ? 'выигрыш' : 'мимо'} · {direction === 'under' ? '<' : '≥'} {result.threshold} · ×{result.multiplier.toFixed(2)}
+            </span>
+          </div>
+          <div className="fairDiceTrack">
+            <span
+              className="fairDiceZone"
+              style={direction === 'under' ? { left: 0, width: `${Number(chance)}%` } : { left: `${100 - Number(chance)}%`, width: `${Number(chance)}%` }}
+            />
+            <span className="fairDiceMarker" style={{ left: `${result.roll}%` }} />
+          </div>
         </>
       )}
     </div>
@@ -903,6 +1010,8 @@ export function Fair() {
       <MinesVerifier />
 
       <PlinkoVerifier />
+
+      <DiceVerifier />
 
       <RollVerifier />
 

@@ -163,6 +163,18 @@ import {
   type PlinkoRisk,
 } from '../shared/plinko.ts';
 import {
+  DICE,
+  DICE_DIRECTIONS,
+  diceMultiplier,
+  dicePayout,
+  diceRoll,
+  diceThreshold,
+  diceWin,
+  normalizeDiceChance,
+  normalizeDiceDirection,
+  type DiceDirection,
+} from '../shared/dice.ts';
+import {
   flushMoneyDays,
   moneyTrackingSince,
   trackHistoryMoney,
@@ -208,6 +220,9 @@ const counters = {
   plinkoGames: 0,
   plinkoWagered: 0,
   plinkoPayout: 0,
+  diceGames: 0,
+  diceWagered: 0,
+  dicePayout: 0,
   retentionBonuses: 0,
   invoicesCreated: 0,
   invoicesPaid: 0,
@@ -786,6 +801,7 @@ app.get('/api/stats', async (req, reply) =>
   upgrade: { edge: economy().upgradeEdge, minChance: UPGRADE_MIN_CHANCE, maxChance: UPGRADE_MAX_CHANCE },
   mines: { edge: economy().minesEdge, rtp: 1 - economy().minesEdge, minStake: MINES.minStake, maxStake: MINES.maxStake },
   plinko: { edge: PLINKO.edge, rtp: 1 - PLINKO.edge, minStake: PLINKO.minStake, maxStake: PLINKO.maxStake, rows: PLINKO.rows },
+  dice: { edge: DICE.edge, rtp: 1 - DICE.edge, minStake: DICE.minStake, maxStake: DICE.maxStake, minChance: DICE.minChance, maxChance: DICE.maxChance },
   depositBonus: { percent: economy().depositBonusPercent, max: economy().depositBonusMax },
   economy: publicEconomy(economy()),
   rewards: {
@@ -3170,6 +3186,134 @@ app.post('/api/plinko', async (req, reply) => {
   return payload;
 });
 
+
+
+/* ─────────────────────────── кости ─────────────────────────── */
+
+interface DiceFeedEntry {
+  id: string;
+  name: string;
+  payout: number;
+  multiplier: number;
+  roll: number;
+  chance: number;
+  direction: DiceDirection;
+  at: string;
+}
+
+const diceStored = getSetting<{ feed?: DiceFeedEntry[] }>('dice_feed');
+let diceFeed: DiceFeedEntry[] = Array.isArray(diceStored?.feed)
+  ? diceStored.feed.filter((entry) => Number(entry?.multiplier) > 1).slice(0, 20)
+  : [];
+
+app.get('/api/dice', async (req) => {
+  const viewer = userBySession(req.cookies?.bubs_sid);
+  return {
+    config: {
+      minStake: DICE.minStake,
+      maxStake: DICE.maxStake,
+      minChance: DICE.minChance,
+      maxChance: DICE.maxChance,
+      directions: DICE_DIRECTIONS,
+      edge: DICE.edge,
+      rtp: 1 - DICE.edge,
+    },
+    multipliers: Array.from({ length: DICE.maxChance - DICE.minChance + 1 }, (_, index) =>
+      diceMultiplier(DICE.minChance + index),
+    ),
+    feed: diceFeed.slice(0, 12),
+    balance: viewer?.balance ?? null,
+  };
+});
+
+app.post('/api/dice', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const body = (req.body ?? {}) as { stake?: unknown; chance?: unknown; direction?: unknown };
+  const stake = Math.round(Number(body.stake));
+  const chance = normalizeDiceChance(body.chance);
+  const direction = normalizeDiceDirection(body.direction);
+  if (!Number.isFinite(stake) || stake < DICE.minStake || stake > DICE.maxStake) {
+    return reply.status(400).send({ error: `Ставка от ${DICE.minStake} до ${DICE.maxStake} капель`, code: 'bad_stake' });
+  }
+  if (chance === null) {
+    return reply.status(400).send({ error: `Шанс от ${DICE.minChance} до ${DICE.maxChance} %`, code: 'bad_chance' });
+  }
+  if (!guardPlay(user, reply, stake)) return;
+  if (limited(user.id, 6, 2000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  if (user.balance < stake) {
+    return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+  }
+
+  const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
+  const idempotencyId = idempotencyKey ? `${user.id}:dice:${idempotencyKey}` : '';
+  if (idempotencyId) {
+    const cached = idempotent.get(idempotencyId);
+    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+  }
+
+  counters.diceGames += 1;
+  user.nonce += 1;
+  const rollHex = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `dice:${stake}:${chance}:${direction}`);
+  const roll = diceRoll(rollHex);
+  const win = diceWin(direction, chance, roll);
+  const multiplier = diceMultiplier(chance);
+  const payout = win ? dicePayout(stake, chance) : 0;
+
+  applyBalance(user, -stake, 'game', `кости: ставка ${chance}% ${direction}`);
+  user.stats.spent += stake;
+  recordWager(user, stake);
+  counters.diceWagered += stake;
+  if (payout > 0) {
+    applyBalance(user, payout, 'game', `кости: выплата ×${multiplier.toFixed(2)}`);
+    user.stats.won += payout;
+    user.stats.best = Math.max(user.stats.best, payout);
+    counters.dicePayout += payout;
+    if (payout > stake) {
+      diceFeed.unshift({
+        id: randomUUID(),
+        name: user.name,
+        payout,
+        multiplier,
+        roll,
+        chance,
+        direction,
+        at: new Date().toISOString(),
+      });
+      diceFeed = diceFeed.slice(0, 20);
+      saveSetting('dice_feed', { feed: diceFeed });
+    }
+  }
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'dice',
+    title: win ? `Кости ×${multiplier.toFixed(2)}` : 'Кости: мимо',
+    value: payout,
+    at: new Date().toISOString(),
+    detail: `ролл ${roll.toFixed(2)} · ${direction === 'under' ? '<' : '≥'} ${diceThreshold(direction, chance)} · nonce ${user.nonce}`,
+  });
+  updateUser(user);
+
+  const payload = {
+    win,
+    stake,
+    roll,
+    threshold: diceThreshold(direction, chance),
+    chance,
+    direction,
+    multiplier,
+    payout,
+    balance: user.balance,
+    nonce: user.nonce,
+    clientSeed: user.clientSeed,
+    serverSeedHash: user.serverSeedHash,
+  };
+  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  return payload;
+});
+
 /* ─────────────────────────── бонусы ─────────────────────────── */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -3679,6 +3823,7 @@ function economyAdminPayload() {
       upgradeRtp: Math.round((1 - cfg.upgradeEdge) * 1000) / 10,
       minesRtp: Math.round((1 - cfg.minesEdge) * 1000) / 10,
       plinkoRtp: Math.round((1 - PLINKO.edge) * 1000) / 10,
+      diceRtp: Math.round((1 - DICE.edge) * 1000) / 10,
       manualPrices: cases.filter((entry) => entry.manual).length,
       // Сколько отдаём сверх ставок бонусами: рейкбек + дневной + средний уровень.
       giveaways: {
@@ -4143,7 +4288,7 @@ app.get('/api/admin/series', async (req, reply) => {
       if (bucket) bucket.newUsers += 1;
     }
     for (const entry of user.history) {
-      if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko'].includes(entry.kind) || entry.value <= 0) continue;
+      if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice'].includes(entry.kind) || entry.value <= 0) continue;
       const bucket = buckets.get(dayKey(entry.at));
       if (bucket) bucket.payout += entry.value;
     }
@@ -4292,6 +4437,9 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_plinko_games_total', 'Дропы плинко', 'counter', [['', counters.plinkoGames]]);
   metric('bubs_plinko_wagered_total', 'Ставки в плинко, капли', 'counter', [['', counters.plinkoWagered]]);
   metric('bubs_plinko_payout_total', 'Выплаты в плинко, капли', 'counter', [['', counters.plinkoPayout]]);
+  metric('bubs_dice_games_total', 'Броски костей', 'counter', [['', counters.diceGames]]);
+  metric('bubs_dice_wagered_total', 'Ставки в костях, капли', 'counter', [['', counters.diceWagered]]);
+  metric('bubs_dice_payout_total', 'Выплаты в костях, капли', 'counter', [['', counters.dicePayout]]);
   metric('bubs_retention_bonuses_total', 'Бонусы за возвращение', 'counter', [['', counters.retentionBonuses]]);
   metric('bubs_battles_open', 'Открытые лобби баттлов', 'gauge', [['', allBattles().filter((battle) => battle.status === 'waiting').length]]);
   metric('bubs_battles_private_open', 'Открытые приватные лобби', 'gauge', [
@@ -4476,6 +4624,7 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
   '/contract': { title: 'Раскладки скинов CS2 — BUBS DROP', description: 'Собери один скин из нескольких: вилка 60–120% от суммы и честный ролл.' },
   '/mines': { title: 'Мины 5×5 — BUBS DROP', description: 'Открывай клетки, забирай выплату в любой момент: честный множитель, RTP 95 % и проверяемый HMAC-ролл.' },
   '/plinko': { title: 'Плинко — BUBS DROP', description: '12 рядов, 13 слотов и три уровня риска: честная монета на каждом шаге, RTP 95 % и выплата сразу.' },
+  '/dice': { title: 'Кости — BUBS DROP', description: 'Один бросок 0–99,99: выберите шанс и сторону, множитель виден до ставки. RTP 95 % и проверяемый HMAC-ролл.' },
   '/top': {
     title: 'Топ дропов CS2 — BUBS DROP',
     description: 'Самые дорогие скины, выбитые на BUBS DROP за сутки, неделю и месяц. Только реальные дропы из инвентарей.',
@@ -4624,6 +4773,7 @@ app.get('/sitemap.xml', async (req, reply) => {
     '/upgrade',
     '/mines',
     '/plinko',
+    '/dice',
     '/contract',
     '/battles',
     '/top',
@@ -4981,7 +5131,7 @@ function trackRaceRefund(userId: string, amount: number) {
 // Каждый предмет, выданный игроку, сразу попадает в недельный GGR и в дневные деньги.
 setHistoryHook((user, entry) => {
   trackHistoryMoney(user.id, entry);
-  if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko'].includes(entry.kind)) return;
+  if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice'].includes(entry.kind)) return;
   if (entry.value > 0) trackRacePayout(entry.value);
 });
 
@@ -5219,7 +5369,7 @@ function moneyWindow(fromMs: number, toMs = Date.now()) {
       else if (entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс') bonuses += entry.amount;
     }
     for (const entry of user.history) {
-      if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko'].includes(entry.kind) || entry.value <= 0) continue;
+      if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice'].includes(entry.kind) || entry.value <= 0) continue;
       const at = new Date(entry.at).getTime();
       if (at >= fromMs && at <= toMs) payout += entry.value;
     }

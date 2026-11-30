@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, Backpack, Bell, Bomb, Boxes, Flame, Layers, LogIn, Plus, Search, ShieldCheck, Swords, Trophy, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeftRight, Backpack, Bell, Bomb, Boxes, ChevronDown, Flame, Layers, LogIn, Plus, Search, ShieldCheck, Swords, Trophy, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api, ApiError } from './lib/api.ts';
@@ -36,6 +36,7 @@ const Top = lazy(() => import('./pages/Top.tsx').then((module) => ({ default: mo
 const Race = lazy(() => import('./pages/Race.tsx').then((module) => ({ default: module.Race })));
 const Mines = lazy(() => import('./pages/Mines.tsx').then((module) => ({ default: module.Mines })));
 const Plinko = lazy(() => import('./pages/Plinko.tsx').then((module) => ({ default: module.Plinko })));
+const Dice = lazy(() => import('./pages/Dice.tsx').then((module) => ({ default: module.Dice })));
 
 function initials(name: string) {
   return name
@@ -51,6 +52,8 @@ function initials(name: string) {
 function Header() {
   const { user, setAuthOpen, setDepositOpen } = useApp();
   const [searchOpen, setSearchOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
   const balance = useCountUp(user?.balance ?? 0);
   const path = usePath();
   const isActive = (to: string) => (to === '/' ? path === '/' || path.startsWith('/case/') : path === to);
@@ -70,6 +73,36 @@ function Header() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  useEffect(() => {
+    setMoreOpen(false);
+  }, [path]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const close = (event: MouseEvent) => {
+      if (moreRef.current && !moreRef.current.contains(event.target as Node)) setMoreOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [moreOpen]);
+
+  const secondaryPaths = [
+    { to: '/contract', label: 'Раскладки', group: 'Играть' },
+    { to: '/bonus', label: 'Бонусы', group: 'Играть' },
+    { to: '/rewards', label: 'Награды и квесты', group: 'Играть' },
+    { to: '/race', label: 'Гонка недели', group: 'Играть' },
+    { to: '/top', label: 'Топ дропов', group: 'Смотреть' },
+    { to: '/inventory', label: 'Инвентарь', group: 'Смотреть' },
+    { to: '/fair', label: 'Честность и проверки', group: 'Смотреть' },
+  ];
 
   return (
     <header className="siteHeader">
@@ -97,30 +130,42 @@ function Header() {
           <Link className="navLink" to="/plinko" aria-current={isActive('/plinko') ? 'page' : undefined}>
             Плинко
           </Link>
-          <Link className="navLink" to="/contract" aria-current={isActive('/contract') ? 'page' : undefined}>
-            Раскладки
+          <Link className="navLink" to="/dice" aria-current={isActive('/dice') ? 'page' : undefined}>
+            Кости
           </Link>
           <Link className="navLink" to="/battles" aria-current={isActive('/battles') ? 'page' : undefined}>
             Баттлы
           </Link>
-          <Link className="navLink" to="/top" aria-current={isActive('/top') ? 'page' : undefined}>
-            Топ
-          </Link>
-          <Link className="navLink" to="/race" aria-current={isActive('/race') ? 'page' : undefined}>
-            Гонка
-          </Link>
-          <Link className="navLink" to="/bonus" aria-current={isActive('/bonus') ? 'page' : undefined}>
-            Бонусы
-          </Link>
-          <Link className="navLink" to="/rewards" aria-current={isActive('/rewards') ? 'page' : undefined}>
-            Награды
-          </Link>
-          <Link className="navLink" to="/inventory" aria-current={isActive('/inventory') ? 'page' : undefined}>
-            Инвентарь
-          </Link>
-          <Link className="navLink" to="/fair" aria-current={isActive('/fair') ? 'page' : undefined}>
-            Честность
-          </Link>
+          <div className="navMore" ref={moreRef}>
+            <button
+              type="button"
+              className="navLink navMoreButton"
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
+              aria-current={secondaryPaths.some((item) => isActive(item.to)) ? 'page' : undefined}
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              Ещё <ChevronDown size={14} aria-hidden="true" className={moreOpen ? 'isOpen' : ''} />
+            </button>
+            {moreOpen && (
+              <div className="navMenu" role="menu" aria-label="Ещё разделы">
+                {secondaryPaths.map((item, index) => (
+                  <span key={item.to} className={item.group !== secondaryPaths[index - 1]?.group ? 'navMenuGroup' : undefined}>
+                    {item.group !== secondaryPaths[index - 1]?.group && <small>{item.group}</small>}
+                    <Link
+                      role="menuitem"
+                      className="navMenuItem"
+                      to={item.to}
+                      aria-current={isActive(item.to) ? 'page' : undefined}
+                      onClick={() => setMoreOpen(false)}
+                    >
+                      {item.label}
+                    </Link>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
         </nav>
 
         <div className="headerActions">
@@ -459,6 +504,7 @@ function Footer() {
               <Link to="/upgrade">Апгрейд</Link>
               <Link to="/mines">Мины</Link>
               <Link to="/plinko">Плинко</Link>
+              <Link to="/dice">Кости</Link>
               <Link to="/contract">Раскладки</Link>
               <Link to="/battles">Баттлы</Link>
               <Link to="/top">Топ дропов</Link>
@@ -933,6 +979,7 @@ function Routes() {
   if (path === '/upgrade') return <Upgrade />;
   if (path === '/mines') return <Mines />;
   if (path === '/plinko') return <Plinko />;
+  if (path === '/dice') return <Dice />;
   if (path === '/contract') return <Contract />;
   if (path === '/battles') return <Battles />;
   if (path === '/top') return <Top />;

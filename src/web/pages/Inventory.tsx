@@ -38,6 +38,7 @@ const KIND_LABEL: Record<HistoryEntry['kind'], string> = {
   battle: 'баттл',
   mines: 'мины',
   plinko: 'плинко',
+  dice: 'кости',
   sale: 'продажа',
   withdraw: 'вывод',
   deposit: 'пополнение',
