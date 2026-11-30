@@ -272,9 +272,19 @@ export function Crash() {
       } else {
         winSound(payload.multiplier >= 10 ? 'Extraordinary' : 'Classified');
         toast(`Забрали ×${payload.multiplier.toFixed(2)}: +${money(payload.payout)}`, 'ok');
+        if (payload.payout > payload.last.stake) {
+          const entry: CrashFeedEntry = {
+            id: payload.last.id,
+            name: user?.name ?? 'Вы',
+            payout: payload.payout,
+            multiplier: payload.multiplier,
+            crashPoint: payload.crashPoint,
+            at: payload.last.at,
+          };
+          setFeed((current) => [entry, ...current.filter((item) => item.id !== entry.id)].slice(0, 12));
+        }
       }
       void refresh();
-      void load();
     } catch (error) {
       if (error instanceof ApiError && error.code === 'no_round') {
         await load();
