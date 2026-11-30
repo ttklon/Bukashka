@@ -278,6 +278,7 @@ async function main() {
   const pages = [
     '/',
     `/case/${cheapest.id}`,
+    '/games',
     '/upgrade',
     '/contract',
     '/bonus',
@@ -288,6 +289,8 @@ async function main() {
     '/guides',
     '/guides/kak-proverit-chestnost',
     '/guides/krash-mnozhitel-i-auto-keshaut',
+    '/guides/koleso-shansy-i-rtp',
+    '/wheel',
     '/crash',
     '/legal',
     '/terms',
@@ -311,8 +314,9 @@ async function main() {
     'гайды в sitemap',
     sitemap.includes('/guides/kak-proverit-chestnost') &&
       sitemap.includes('/guides/float-iznos-i-cena') &&
-      sitemap.includes('/guides/krash-mnozhitel-i-auto-keshaut'),
-    'три статьи и раздел',
+      sitemap.includes('/guides/krash-mnozhitel-i-auto-keshaut') &&
+      sitemap.includes('/guides/koleso-shansy-i-rtp'),
+    'четыре статьи и раздел',
   );
 
   const homeHtml = await (await fetch(`${BASE}/`)).text();
@@ -378,6 +382,46 @@ async function main() {
   const dicePage = await fetch(`${BASE}/dice`);
   const diceHtml = await dicePage.text();
   check('кости: страница', dicePage.status === 200 && diceHtml.includes('Кости'), `HTTP ${dicePage.status}`);
+
+  // Колесо: восемь секторов, RTP 95 %, выплата по сектору и идемпотентность
+  const wheel = await alice.get<{
+    config?: { rtp?: number; segments?: { multiplier: number; weight: number }[] };
+  }>('/api/wheel');
+  const wheelSegments = wheel.data.config?.segments ?? [];
+  check(
+    'колесо: конфигурация',
+    wheel.status === 200 &&
+      wheelSegments.length === 8 &&
+      Math.abs((wheel.data.config?.rtp ?? 0) - 0.95) < 0.005 &&
+      wheelSegments.reduce((sum, segment) => sum + segment.weight, 0) === 10_000,
+    `секторов ${wheelSegments.length} · RTP ${Math.round((wheel.data.config?.rtp ?? 0) * 100)}%`,
+  );
+  const wheelPage = await fetch(`${BASE}/wheel`);
+  const wheelHtml = await wheelPage.text();
+  check('колесо: страница', wheelPage.status === 200 && wheelHtml.includes('Колесо'), `HTTP ${wheelPage.status}`);
+  const wheelBefore = await me(alice);
+  const wheelKey = { 'Idempotency-Key': `smoke-wheel-${Date.now()}` };
+  const wheelSpin = await alice.post<{ index?: number; multiplier?: number; payout?: number; stake?: number; balance?: number }>(
+    '/api/wheel/spin',
+    { stake: 100 },
+    wheelKey,
+  );
+  const expectedWheel = wheelSegments[wheelSpin.data.index ?? -1];
+  check(
+    'колесо: спин и выплата по сектору',
+    wheelSpin.status === 200 &&
+      wheelSpin.data.stake === 100 &&
+      Boolean(expectedWheel) &&
+      wheelSpin.data.multiplier === expectedWheel.multiplier &&
+      wheelSpin.data.balance === wheelBefore.balance - 100 + (wheelSpin.data.payout ?? 0),
+    `сектор ${(wheelSpin.data.index ?? 0) + 1} · ×${wheelSpin.data.multiplier ?? '?'} · выплата ${wheelSpin.data.payout ?? 0}`,
+  );
+  const wheelRetry = await alice.post<{ payout?: number; balance?: number }>('/api/wheel/spin', { stake: 100 }, wheelKey);
+  check(
+    'колесо: повтор ключа не списывает дважды',
+    wheelRetry.status === 200 && wheelRetry.data.balance === wheelSpin.data.balance && wheelRetry.data.payout === wheelSpin.data.payout,
+    `баланс ${wheelRetry.data.balance ?? '?'}`,
+  );
 
   // Краш: раунд, скрытая точка, кэшаут и отсутствие утечки в /api/me
   const crashConfig = await alice.get<{ config?: { minStake?: number; rtp?: number; maxMultiplier?: number } }>('/api/crash');

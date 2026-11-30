@@ -1921,7 +1921,7 @@ h3 {
     bottom: 0;
     z-index: 50;
     display: grid;
-    grid-template-columns: repeat(7, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     padding: 0.35rem 0.3rem calc(0.35rem + env(safe-area-inset-bottom));
     background: color-mix(in oklab, var(--bg) 94%, transparent);
     border-top: 1px solid var(--line);
@@ -12470,5 +12470,629 @@ a.topRow:hover {
   .crashLiveDot,
   .crashCashout {
     animation: none;
+  }
+}
+
+/* ─────────────────────────── колесо ─────────────────────────── */
+
+.wheelPage {
+  --wheel-size: clamp(290px, 38vw, 455px);
+}
+
+.wheelLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 1rem;
+  align-items: start;
+}
+
+.wheelStage {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 0.9rem;
+  padding: clamp(1rem, 2.5vw, 1.8rem);
+  background:
+    radial-gradient(74% 68% at 50% 38%, color-mix(in oklab, var(--pink) 9%, transparent), transparent 68%),
+    linear-gradient(180deg, #121419, #0e1014);
+  overflow: hidden;
+}
+
+.wheelStage::before {
+  content: '';
+  position: absolute;
+  inset-inline: 12%;
+  top: 6%;
+  aspect-ratio: 2 / 1;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in oklab, var(--pink) 16%, transparent), transparent);
+  filter: blur(36px);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.wheelFrame {
+  position: relative;
+  width: var(--wheel-size);
+  max-width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  padding: 11px;
+  background: conic-gradient(from 210deg, #333840, #111318 30%, #2c3038 55%, #0d0f13 78%, #343941);
+  box-shadow:
+    0 30px 70px rgb(0 0 0 / 0.55),
+    0 0 0 1px rgb(255 255 255 / 0.08),
+    inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  isolation: isolate;
+}
+
+.wheelFrame::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  border: 1px dashed rgb(255 255 255 / 0.1);
+  pointer-events: none;
+}
+
+.wheelDisc {
+  position: absolute;
+  inset: 11px;
+  border-radius: 50%;
+  overflow: hidden;
+  will-change: transform;
+  box-shadow:
+    inset 0 0 45px rgb(0 0 0 / 0.5),
+    inset 0 0 0 1px rgb(255 255 255 / 0.1);
+}
+
+.wheelDisc::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, transparent 0 53%, rgb(0 0 0 / 0.24) 78%, rgb(0 0 0 / 0.55) 100%),
+    radial-gradient(circle at 34% 26%, rgb(255 255 255 / 0.13), transparent 30%);
+  pointer-events: none;
+}
+
+.wheelTicks {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: repeating-conic-gradient(
+    from 0deg,
+    transparent 0 2.6deg,
+    rgb(255 255 255 / 0.16) 2.6deg 3deg
+  );
+  mask: radial-gradient(circle, transparent 0 90%, #000 90% 100%);
+  -webkit-mask: radial-gradient(circle, transparent 0 90%, #000 90% 100%);
+  pointer-events: none;
+}
+
+.wheelLabel {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  font-family: var(--fontDisplay);
+  font-size: clamp(0.82rem, 1.5vw, 1.15rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.55);
+  transition: color 0.2s var(--ease-snap), scale 0.2s var(--ease-snap);
+}
+
+.wheelLabel.isHit {
+  scale: 1.12;
+  text-shadow: 0 0 14px currentColor;
+}
+
+.wheelPointer {
+  position: absolute;
+  z-index: 6;
+  top: -13px;
+  left: 50%;
+  width: 0;
+  height: 0;
+  border-inline: 12px solid transparent;
+  border-top: 25px solid var(--pink);
+  transform: translateX(-50%);
+  filter: drop-shadow(0 5px 10px rgb(0 0 0 / 0.65)) drop-shadow(0 0 8px color-mix(in oklab, var(--pink) 60%, transparent));
+}
+
+.wheelHub {
+  position: absolute;
+  z-index: 5;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 1px;
+  width: clamp(62px, 10vw, 82px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  color: var(--ink);
+  background: radial-gradient(circle at 35% 28%, #2b3039, #101217 70%);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  box-shadow:
+    0 8px 24px rgb(0 0 0 / 0.65),
+    inset 0 0 0 5px rgb(0 0 0 / 0.25);
+  transform: translate(-50%, -50%);
+  font-family: var(--fontDisplay);
+  font-size: 0.55rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.wheelHub svg {
+  color: var(--pink);
+}
+
+.wheelDisc.isSpinning {
+  filter: saturate(1.08);
+}
+
+.wheelDisc.isWin {
+  box-shadow:
+    inset 0 0 45px rgb(0 0 0 / 0.5),
+    inset 0 0 0 1px rgb(255 255 255 / 0.14),
+    0 0 0 4px color-mix(in oklab, var(--mint) 30%, transparent);
+}
+
+.wheelDisc.isLose {
+  box-shadow:
+    inset 0 0 45px rgb(0 0 0 / 0.5),
+    inset 0 0 0 1px rgb(255 255 255 / 0.1),
+    0 0 0 4px color-mix(in oklab, var(--line) 80%, transparent);
+}
+
+.wheelOutcome {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  min-height: 34px;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.wheelOutcome b {
+  font-family: var(--fontDisplay);
+  font-size: clamp(1.35rem, 3vw, 2rem);
+  letter-spacing: -0.04em;
+}
+
+.wheelLegend {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.35rem;
+  width: 100%;
+}
+
+.wheelLegendItem {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 0.4rem;
+  align-items: center;
+  padding: 0.38rem 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--bg) 48%, transparent);
+  transition: border-color 0.2s var(--ease-snap), background-color 0.2s var(--ease-snap);
+}
+
+.wheelLegendItem.isHit {
+  border-color: color-mix(in oklab, var(--mint) 55%, var(--line));
+  background: color-mix(in oklab, var(--mint) 8%, var(--bg));
+}
+
+.wheelLegendItem i {
+  grid-row: span 2;
+  width: 9px;
+  height: 22px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+}
+
+.wheelLegendItem b {
+  font-size: 0.73rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.wheelLegendItem em {
+  font-size: 0.62rem;
+  font-style: normal;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wheelStageFoot {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  width: 100%;
+  padding-block-start: 0.65rem;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.wheelStageFoot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.wheelControls {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.wheelControls .panel {
+  padding: 0.9rem;
+}
+
+.wheelPreview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+  margin-block: 0.8rem;
+}
+
+.wheelPreview div {
+  padding: 0.5rem 0.55rem;
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--bg) 55%, transparent);
+  border: 1px solid var(--line);
+}
+
+.wheelPreview span {
+  display: block;
+  font-size: 0.62rem;
+  color: var(--muted);
+}
+
+.wheelPreview b {
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.wheelSpinBtn {
+  min-height: 46px;
+  font-size: 0.9rem;
+}
+
+.wheelSpinBtn svg {
+  transition: transform 0.8s linear;
+}
+
+.wheelSpinBtn:hover svg {
+  transform: rotate(90deg);
+}
+
+.wheelFinePrint {
+  margin: 0.55rem 0 0;
+  font-size: 0.65rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.wheelRules h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.6rem;
+  font-size: 0.95rem;
+}
+
+.wheelHistory span {
+  min-width: 2.3rem;
+  text-align: center;
+}
+
+.historyDot.kind-wheel {
+  background: #ff9f1c;
+}
+
+.modeCardWheel {
+  border-color: color-mix(in oklab, var(--pink) 30%, var(--line));
+  background:
+    radial-gradient(90% 120% at 100% 0%, color-mix(in oklab, var(--pink) 10%, transparent), transparent 60%),
+    var(--surface);
+}
+
+.modeCardWheel .modeKicker {
+  color: var(--pink);
+}
+
+@media (max-width: 980px) {
+  .wheelLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wheelControls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .wheelControls > .panel:first-child {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 640px) {
+  .wheelPage {
+    --wheel-size: min(78vw, 330px);
+  }
+
+  .wheelStage {
+    padding: 1rem 0.7rem;
+    gap: 0.7rem;
+  }
+
+  .wheelLegend {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .wheelControls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wheelControls > .panel:first-child {
+    grid-column: auto;
+  }
+
+  .wheelLabel {
+    font-size: 0.78rem;
+  }
+
+  .wheelOutcome {
+    min-height: 28px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wheelSpinBtn svg,
+  .wheelLabel {
+    transition: none;
+  }
+}
+
+.wheelFairStrip {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 0.25rem;
+  margin-block-start: 0.55rem;
+}
+
+.wheelFairStrip span {
+  padding: 0.3rem 0.2rem;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  text-align: center;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wheelFairStrip span.isHit {
+  color: var(--ink);
+  border-color: color-mix(in oklab, var(--mint) 55%, var(--line));
+  background: color-mix(in oklab, var(--mint) 10%, transparent);
+}
+
+@media (max-width: 640px) {
+  .wheelFairStrip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* ─────────────────────────── хаб режимов ─────────────────────────── */
+
+.gamesPage .minesHead {
+  margin-block-end: 1rem;
+}
+
+.gamesHero {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 1rem 1.1rem;
+  margin-block-end: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background:
+    radial-gradient(70% 150% at 0% 0%, color-mix(in oklab, var(--pink) 9%, transparent), transparent 62%),
+    var(--surface);
+}
+
+.gamesHeroMark {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  flex: none;
+  border-radius: var(--r-md);
+  color: var(--pink);
+  background: color-mix(in oklab, var(--pink) 10%, var(--bg));
+  border: 1px solid color-mix(in oklab, var(--pink) 30%, var(--line));
+}
+
+.gamesHero b {
+  font-family: var(--fontDisplay);
+  font-size: 1rem;
+  letter-spacing: -0.03em;
+}
+
+.gamesHero p {
+  margin: 0.25rem 0 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+  max-width: 60ch;
+}
+
+.gamesHero .btn {
+  margin-inline-start: auto;
+  flex: none;
+}
+
+.gamesGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.gameHubCard {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto auto 1fr auto;
+  column-gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background:
+    radial-gradient(80% 90% at 100% 0%, color-mix(in oklab, var(--game-accent) 8%, transparent), transparent 60%),
+    var(--surface);
+  transition:
+    border-color 0.2s var(--ease-snap),
+    translate 0.2s var(--ease-snap),
+    background-color 0.2s var(--ease-snap);
+}
+
+.gameHubCard:hover {
+  border-color: color-mix(in oklab, var(--game-accent) 45%, var(--line));
+  translate: 0 -2px;
+}
+
+.gameHubCard:focus-visible {
+  outline: 2px solid var(--pink);
+  outline-offset: 3px;
+}
+
+.gameHubIcon {
+  grid-row: 1 / span 2;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-sm);
+  color: var(--game-accent);
+  background: color-mix(in oklab, var(--game-accent) 11%, var(--bg));
+  border: 1px solid color-mix(in oklab, var(--game-accent) 25%, var(--line));
+}
+
+.gameHubKicker {
+  align-self: end;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--game-accent);
+}
+
+.gameHubCard > b {
+  align-self: start;
+  margin-block-start: 0.1rem;
+  font-family: var(--fontDisplay);
+  font-size: 1.15rem;
+  letter-spacing: -0.04em;
+}
+
+.gameHubCard p {
+  grid-column: 1 / -1;
+  margin: 0.65rem 0 0;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.gameHubMeta {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin-block-start: 0.8rem;
+  padding-block-start: 0.65rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.gameHubMeta em {
+  font-style: normal;
+  font-size: 0.62rem;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.gameHubMeta i {
+  margin-inline-start: auto;
+  font-style: normal;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--game-accent);
+}
+
+.gamesFoot {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  justify-content: space-between;
+  margin-block-start: 1rem;
+}
+
+.gamesFoot p {
+  margin: 0.3rem 0 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+  max-width: 72ch;
+}
+
+.gamesFoot h2 {
+  margin: 0.1rem 0 0;
+  font-size: 1.05rem;
+}
+
+@media (max-width: 980px) {
+  .gamesGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .gamesGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gamesHero {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .gamesHero .btn {
+    width: 100%;
+    margin-inline-start: 0;
+  }
+
+  .gamesFoot {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, Backpack, Bell, Bomb, Boxes, ChevronDown, Flame, Layers, LogIn, Plus, Rocket, Search, ShieldCheck, Swords, Trophy, X } from 'lucide-react';
+import { Backpack, Bell, Boxes, ChevronDown, Flame, Gamepad2, Layers, LogIn, Plus, Search, ShieldCheck, Swords, Trophy, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api, ApiError } from './lib/api.ts';
@@ -38,6 +38,8 @@ const Mines = lazy(() => import('./pages/Mines.tsx').then((module) => ({ default
 const Plinko = lazy(() => import('./pages/Plinko.tsx').then((module) => ({ default: module.Plinko })));
 const Dice = lazy(() => import('./pages/Dice.tsx').then((module) => ({ default: module.Dice })));
 const Crash = lazy(() => import('./pages/Crash.tsx').then((module) => ({ default: module.Crash })));
+const Wheel = lazy(() => import('./pages/Wheel.tsx').then((module) => ({ default: module.Wheel })));
+const Games = lazy(() => import('./pages/Games.tsx').then((module) => ({ default: module.Games })));
 const Guides = lazy(() => import('./pages/Guides.tsx').then((module) => ({ default: module.Guides })));
 const GuidePage = lazy(() => import('./pages/GuidePage.tsx').then((module) => ({ default: module.GuidePage })));
 
@@ -98,6 +100,7 @@ function Header() {
   }, [moreOpen]);
 
   const secondaryPaths = [
+    { to: '/games', label: 'Все режимы', group: 'Играть' },
     { to: '/contract', label: 'Раскладки', group: 'Играть' },
     { to: '/bonus', label: 'Бонусы', group: 'Играть' },
     { to: '/rewards', label: 'Награды и квесты', group: 'Играть' },
@@ -136,6 +139,9 @@ function Header() {
           </Link>
           <Link className="navLink" to="/dice" aria-current={isActive('/dice') ? 'page' : undefined}>
             Кости
+          </Link>
+          <Link className="navLink" to="/wheel" aria-current={isActive('/wheel') ? 'page' : undefined}>
+            Колесо
           </Link>
           <Link className="navLink" to="/crash" aria-current={isActive('/crash') ? 'page' : undefined}>
             Краш
@@ -465,9 +471,7 @@ function TabBar() {
   const path = usePath();
   const items = [
     { to: '/', label: 'Кейсы', icon: <Boxes size={18} /> },
-    { to: '/upgrade', label: 'Апгрейд', icon: <ArrowLeftRight size={18} /> },
-    { to: '/mines', label: 'Мины', icon: <Bomb size={18} /> },
-    { to: '/crash', label: 'Краш', icon: <Rocket size={18} /> },
+    { to: '/games', label: 'Игры', icon: <Gamepad2 size={18} /> },
     { to: '/battles', label: 'Баттлы', icon: <Swords size={18} /> },
     { to: '/inventory', label: 'Склад', icon: <Backpack size={18} /> },
     { to: '/rewards', label: 'Награды', icon: <Trophy size={18} /> },
@@ -990,11 +994,13 @@ function Routes() {
   if (caseMatch) return <CasePage id={decodeURIComponent(caseMatch[1])} />;
   if (dropMatch) return <Drop id={decodeURIComponent(dropMatch[1])} />;
   if (battleMatch) return <Battle id={decodeURIComponent(battleMatch[1])} />;
+  if (path === '/games') return <Games />;
   if (path === '/upgrade') return <Upgrade />;
   if (path === '/mines') return <Mines />;
   if (path === '/plinko') return <Plinko />;
   if (path === '/dice') return <Dice />;
   if (path === '/crash') return <Crash />;
+  if (path === '/wheel') return <Wheel />;
   if (path === '/contract') return <Contract />;
   if (path === '/battles') return <Battles />;
   if (path === '/top') return <Top />;

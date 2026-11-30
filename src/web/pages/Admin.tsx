@@ -78,6 +78,7 @@ interface EconomyConfigView {
   plinkoEdge: number;
   diceEdge: number;
   crashEdge: number;
+  wheelEdge: number;
   contractBandLow: number;
   contractBandHigh: number;
   dailyBonus: number;
@@ -116,6 +117,7 @@ interface EconomyPayload {
     plinkoRtp: number;
     diceRtp: number;
     crashRtp: number;
+    wheelRtp: number;
     manualPrices: number;
     giveaways: { rakebackPercent: number; dailyBonus: number; welcomeBonus: number };
   };
@@ -1137,6 +1139,17 @@ export function Admin() {
                   />
                 </label>
                 <label className="field">
+                  <span>Маржа колеса, 0–0,3</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="0.3"
+                    value={economyDraft.wheelEdge}
+                    onChange={(event) => patchEconomy({ wheelEdge: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
                   <span>Раскладка: низ вилки</span>
                   <input
                     type="number"
@@ -1251,7 +1264,7 @@ export function Admin() {
                   {economyBusy === 'reset' ? 'Сбрасываем…' : 'Сбросить к дефолту'}
                 </button>
                 <span className="adminHint">
-                  апгрейд {economy.summary.upgradeRtp}% · мины {economy.summary.minesRtp}% · плинко {economy.summary.plinkoRtp}% · кости {economy.summary.diceRtp}% · краш {economy.summary.crashRtp}% · раскладка {economy.summary.contractRtp}% · рейкбек{' '}
+                  апгрейд {economy.summary.upgradeRtp}% · мины {economy.summary.minesRtp}% · плинко {economy.summary.plinkoRtp}% · кости {economy.summary.diceRtp}% · краш {economy.summary.crashRtp}% · колесо {economy.summary.wheelRtp}% · раскладка {economy.summary.contractRtp}% · рейкбек{' '}
                   {economy.summary.giveaways.rakebackPercent}%
                 </span>
               </div>

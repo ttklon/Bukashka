@@ -137,7 +137,7 @@ export interface WithdrawalRequest {
 
 export interface HistoryEntry {
   id: string;
-  kind: 'open' | 'upgrade' | 'contract' | 'sale' | 'bonus' | 'withdraw' | 'deposit' | 'battle' | 'mines' | 'plinko' | 'dice' | 'crash';
+  kind: 'open' | 'upgrade' | 'contract' | 'sale' | 'bonus' | 'withdraw' | 'deposit' | 'battle' | 'mines' | 'plinko' | 'dice' | 'crash' | 'wheel';
   title: string;
   item?: Item;
   value: number;

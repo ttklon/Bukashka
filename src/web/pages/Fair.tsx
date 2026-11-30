@@ -6,6 +6,7 @@ import { contractFactor } from '../../shared/economy.ts';
 import { PLINKO_TABLES, plinkoMultiplier, type PlinkoRisk } from '../../shared/plinko.ts';
 import { diceMultiplier, diceThreshold, diceWin, type DiceDirection } from '../../shared/dice.ts';
 import { CRASH, crashPointFromHex } from '../../shared/crash.ts';
+import { wheelChance, wheelIndex, wheelSegments } from '../../shared/wheel.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
@@ -375,6 +376,101 @@ function DiceVerifier({ edge }: { edge: number }) {
               style={direction === 'under' ? { left: 0, width: `${Number(chance)}%` } : { left: `${100 - Number(chance)}%`, width: `${Number(chance)}%` }}
             />
             <span className="fairDiceMarker" style={{ left: `${result.roll}%` }} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+
+/** Колесо: тот же HMAC, тот же взвешенный выбор сектора и та же маржа. */
+function WheelVerifier({ edge }: { edge: number }) {
+  const [serverSeed, setServerSeed] = useState('');
+  const [clientSeed, setClientSeed] = useState('');
+  const [nonce, setNonce] = useState('1');
+  const [stake, setStake] = useState('100');
+  const [hashInput, setHashInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<{
+    index: number;
+    multiplier: number;
+    chance: number;
+    roll: string;
+    hashOk: boolean | null;
+  } | null>(null);
+
+  const verify = async () => {
+    setError('');
+    setResult(null);
+    const seed = serverSeed.trim();
+    const client = clientSeed.trim();
+    const index = Math.round(Number(nonce));
+    const amount = Math.round(Number(stake));
+    if (!seed || !client) return setError('Нужны оба сида: раскрытый серверный и ваш клиентский');
+    if (!Number.isInteger(index) || index < 0) return setError('Nonce — целое число от 0');
+    if (!Number.isFinite(amount) || amount <= 0) return setError('Ставка — положительное число');
+    setBusy(true);
+    try {
+      const rollHex = await hmacHex(seed, `${client}:${index}:wheel:${amount}`);
+      const segments = wheelSegments(edge);
+      const selected = wheelIndex(rollHex, segments);
+      const expected = hashInput.trim().toLowerCase();
+      const hashOk = expected ? (await sha256Hex(seed)) === expected : null;
+      setResult({
+        index: selected,
+        multiplier: segments[selected]?.multiplier ?? 0,
+        chance: wheelChance(segments[selected]),
+        roll: rollHex,
+        hashOk,
+      });
+    } catch {
+      setError('Не удалось посчитать — проверьте поля');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel fairVerifier">
+      <h3>Проверить спин колеса</h3>
+      <p className="sectionNote">
+        Ставка и nonce входят в HMAC-контекст. Браузер раскладывает первые 8 символов ролла по весам секторов и
+        показывает, какой множитель выпал.
+      </p>
+      <div className="fairVerifierGrid">
+        <label className="field"><span>Серверный сид</span><input value={serverSeed} onChange={(event) => setServerSeed(event.target.value)} placeholder="раскрытый seed" /></label>
+        <label className="field"><span>Ваш сид</span><input value={clientSeed} onChange={(event) => setClientSeed(event.target.value)} /></label>
+        <label className="field"><span>Nonce</span><input type="number" min="0" value={nonce} onChange={(event) => setNonce(event.target.value)} /></label>
+        <label className="field"><span>Ставка</span><input type="number" min="1" value={stake} onChange={(event) => setStake(event.target.value)} /></label>
+        <label className="field"><span>Хеш сида (необязательно)</span><input value={hashInput} onChange={(event) => setHashInput(event.target.value)} placeholder="sha256 серверного сида" /></label>
+      </div>
+      <div className="fairVerifierActions">
+        <button className="btn btnPrimary" onClick={() => void verify()} disabled={busy}>
+          {busy ? 'Считаем…' : 'Проверить'}
+        </button>
+        {result && (
+          <span className={result.hashOk === false ? 'fairBad' : 'fairGood'}>
+            {result.hashOk === null ? 'сектор посчитан' : result.hashOk ? 'хеш сида совпал' : 'хеш сида не совпал'}
+          </span>
+        )}
+      </div>
+      {error && <p className="fairBad">{error}</p>}
+      {result && (
+        <>
+          <div className="fairDiceResult">
+            <b>{result.multiplier > 0 ? `×${result.multiplier.toFixed(2)}` : 'мимо'}</b>
+            <span className={result.multiplier > 0 ? 'fairGood' : 'fairBad'}>
+              сектор {result.index + 1} · шанс {result.chance}% · HMAC {result.roll.slice(0, 12)}…
+            </span>
+          </div>
+          <div className="wheelFairStrip" aria-hidden="true">
+            {wheelSegments(edge).map((segment, index) => (
+              <span key={index} className={index === result.index ? 'isHit' : ''}>
+                {segment.multiplier > 0 ? `×${segment.multiplier.toFixed(2)}` : '0'}
+              </span>
+            ))}
           </div>
         </>
       )}
@@ -1084,6 +1180,8 @@ export function Fair() {
       <PlinkoVerifier edge={economy.plinkoEdge} />
 
       <DiceVerifier edge={economy.diceEdge} />
+
+      <WheelVerifier edge={economy.wheelEdge} />
 
       <CrashVerifier edge={economy.crashEdge} />
 

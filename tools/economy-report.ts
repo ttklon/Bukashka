@@ -38,6 +38,10 @@ const fromEnv: Partial<EconomyConfig> = {
   ...(env.ECONOMY_TARGET_RTP ? { targetRtp: Number(env.ECONOMY_TARGET_RTP) } : {}),
   ...(env.SELLBACK_RATE ? { sellbackRate: Number(env.SELLBACK_RATE) } : {}),
   ...(env.UPGRADE_EDGE ? { upgradeEdge: Number(env.UPGRADE_EDGE) } : {}),
+  ...(env.PLINKO_EDGE ? { plinkoEdge: Number(env.PLINKO_EDGE) } : {}),
+  ...(env.DICE_EDGE ? { diceEdge: Number(env.DICE_EDGE) } : {}),
+  ...(env.CRASH_EDGE ? { crashEdge: Number(env.CRASH_EDGE) } : {}),
+  ...(env.WHEEL_EDGE ? { wheelEdge: Number(env.WHEEL_EDGE) } : {}),
   ...(env.RAKEBACK_PERCENT ? { rakebackPercent: Number(env.RAKEBACK_PERCENT) } : {}),
 };
 
@@ -88,6 +92,10 @@ console.log(`  средняя маржа площадки до бонусов: $
 console.log('\nДругие режимы');
 console.log(`  апгрейд: ${(upgradeRtp * 100).toFixed(1)}% (комиссия ${(config.upgradeEdge * 100).toFixed(1)}%)`);
 console.log(`  мины: ${((1 - config.minesEdge) * 100).toFixed(1)}% (маржа ${(config.minesEdge * 100).toFixed(1)}%)`);
+console.log(`  плинко: ${((1 - config.plinkoEdge) * 100).toFixed(1)}% (маржа ${(config.plinkoEdge * 100).toFixed(1)}%)`);
+console.log(`  кости: ${((1 - config.diceEdge) * 100).toFixed(1)}% (маржа ${(config.diceEdge * 100).toFixed(1)}%)`);
+console.log(`  колесо: ${((1 - config.wheelEdge) * 100).toFixed(1)}% (маржа ${(config.wheelEdge * 100).toFixed(1)}%)`);
+console.log(`  краш: ${((1 - config.crashEdge) * 100).toFixed(1)}% (маржа ${(config.crashEdge * 100).toFixed(1)}%)`);
 console.log(
   `  раскладка: ${(contract * 100).toFixed(1)}% (вилка ${(config.contractBandLow * 100).toFixed(0)}–${(config.contractBandHigh * 100).toFixed(0)}%)`,
 );

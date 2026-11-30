@@ -32,6 +32,8 @@ export interface EconomyConfig {
   diceEdge: number;
   /** Маржа краша: P(краш ≥ m) ≈ (1 − edge) / m. */
   crashEdge: number;
+  /** Маржа колеса: выплаты масштабируются, ширины секторов не меняются. */
+  wheelEdge: number;
   /** Вилка раскладки: средний возврат = (low + high) / 2. */
   contractBandLow: number;
   contractBandHigh: number;
@@ -65,6 +67,7 @@ export const DEFAULT_ECONOMY: EconomyConfig = {
   plinkoEdge: 0.05,
   diceEdge: 0.05,
   crashEdge: 0.05,
+  wheelEdge: 0.05,
   contractBandLow: 0.6,
   contractBandHigh: 1.2,
   dailyBonus: 150,
@@ -133,6 +136,7 @@ export function normalizeEconomyConfig(
     plinkoEdge: clamp(Number(pick('plinkoEdge')), 0, 0.3, fallback.plinkoEdge),
     diceEdge: clamp(Number(pick('diceEdge')), 0, 0.3, fallback.diceEdge),
     crashEdge: clamp(Number(pick('crashEdge')), 0, 0.3, fallback.crashEdge),
+    wheelEdge: clamp(Number(pick('wheelEdge')), 0, 0.3, fallback.wheelEdge),
     contractBandLow: low,
     contractBandHigh: Math.max(low + 0.05, high),
     dailyBonus: Math.round(clamp(Number(pick('dailyBonus')), 0, 5000, fallback.dailyBonus)),
@@ -201,6 +205,7 @@ export function publicEconomy(config: EconomyConfig) {
     plinkoEdge: config.plinkoEdge,
     diceEdge: config.diceEdge,
     crashEdge: config.crashEdge,
+    wheelEdge: config.wheelEdge,
     contractBandLow: config.contractBandLow,
     contractBandHigh: config.contractBandHigh,
     contractRtp: contractRtp(config),

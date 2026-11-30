@@ -98,7 +98,7 @@ export function trackLedgerMoney(userId: string, entry: LedgerEntry) {
 
 export function trackHistoryMoney(userId: string, entry: HistoryEntry) {
   if (!entry || entry.value <= 0) return;
-  if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice', 'crash'].includes(entry.kind)) return;
+  if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice', 'wheel', 'crash'].includes(entry.kind)) return;
   const bucket = day(entry.at);
   bucket.users[userId] = true;
   bucket.payout += entry.value;

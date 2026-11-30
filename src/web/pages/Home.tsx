@@ -282,6 +282,12 @@ export function Home() {
           <p>Авто-кэшаут, график и раскрытие сида после раунда. Прогноз честности в один клик.</p>
           <span className="modeCta">В раунд</span>
         </Link>
+        <Link className="modeCard modeCardWheel" to="/wheel">
+          <span className="modeKicker">колесо</span>
+          <b>Восемь секторов, один спин</b>
+          <p>Ширина сектора — это шанс. От «мимо» до ×10, выплата сразу и проверяемый HMAC-ролл.</p>
+          <span className="modeCta">Крутить</span>
+        </Link>
         <Link className="modeCard" to="/bonus">
           <span className="modeKicker">бонусы</span>
           <b>Капля дня</b>
