@@ -35,13 +35,46 @@ function CaseCard({ item, wide }: { item: CaseSummary; wide: boolean }) {
   );
 }
 
+function stateFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const sort = params.get('sort');
+  return {
+    query: params.get('q') ?? '',
+    sort: (SORTS.some((item) => item.key === sort) ? sort : 'popular') as Sort,
+    minPrice: params.get('min') ?? '',
+    maxPrice: params.get('max') ?? '',
+  };
+}
+
 export function Home() {
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<Sort>('popular');
-  const [minPrice, setMinPrice] = useState('');
-  const [maxPrice, setMaxPrice] = useState('');
+  const [filters, setFilters] = useState(stateFromUrl);
+  const { query, sort, minPrice, maxPrice } = filters;
+  const setQuery = (value: string) => setFilters((prev) => ({ ...prev, query: value }));
+  const setSort = (value: Sort) => setFilters((prev) => ({ ...prev, sort: value }));
+  const setMinPrice = (value: string) => setFilters((prev) => ({ ...prev, minPrice: value }));
+  const setMaxPrice = (value: string) => setFilters((prev) => ({ ...prev, maxPrice: value }));
+
+  // Фильтры живут в адресе: ссылку на подборку можно отправить другу, назад/вперёд работают.
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set('q', query.trim());
+    if (sort !== 'popular') params.set('sort', sort);
+    if (minPrice) params.set('min', minPrice);
+    if (maxPrice) params.set('max', maxPrice);
+    const search = params.toString();
+    if (window.location.pathname !== '/') return;
+    if (window.location.search !== (search ? `?${search}` : '')) {
+      window.history.replaceState({}, '', `/${search ? `?${search}` : ''}`);
+    }
+  }, [query, sort, minPrice, maxPrice]);
+
+  useEffect(() => {
+    const onPop = () => setFilters(stateFromUrl());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -72,12 +105,7 @@ export function Home() {
   }, [cases, query, sort, minPrice, maxPrice]);
 
   const totalItems = cases.reduce((sum, item) => sum + item.items, 0);
-  const reset = () => {
-    setQuery('');
-    setMinPrice('');
-    setMaxPrice('');
-    setSort('popular');
-  };
+  const reset = () => setFilters({ query: '', sort: 'popular', minPrice: '', maxPrice: '' });
 
   return (
     <div className="container page home">

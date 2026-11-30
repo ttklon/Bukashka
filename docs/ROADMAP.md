@@ -52,6 +52,10 @@
 | CSRF-проверка Origin, HSTS, COOP, frame-ancestors | `src/server` | готово |
 | Воронка, деньги и график 14 дней в админке | `/admin`, `/api/admin/series` | готово |
 | CSV-выгрузки леджера и выводов для бухгалтерии | `/api/admin/export-*.csv` | готово |
+| Пошаговое вскрытие баттлов и публичная страница `/battle/:id` | `/battles`, `/battle/:id` | готово |
+| SSE между репликами через Redis pub/sub с откатом в память | `src/server/{redis,pubsub}.ts` | готово |
+| Сессии между репликами: чтение из Postgres и инвалидация по pub/sub | `src/server/{store,index}.ts` | готово |
+| Сквозной смоук API в CI | `tools/smoke.ts`, `.github/workflows/ci.yml` | готово |
 
 Оценка того, что осталось до «можно включать реальные деньги»: **190–260 часов** (6–8 недель при 30–35 ч/нед).
 
