@@ -5,15 +5,19 @@ import { api, ApiError } from '../lib/api.ts';
 import { money, RARITY_RU, RARITY_TINT, shortName } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
+import { useEconomy } from '../lib/economy.ts';
 import { Coins } from '../components/Coins.tsx';
 
 const MIN_ITEMS = 3;
 const MAX_ITEMS = 10;
-const BAND_LOW = 0.6;
-const BAND_HIGH = 1.2;
+const BAND_SCALE = 1.4;
 
 export function Contract() {
   const { user, refresh, toast, setAuthOpen } = useApp();
+  const economy = useEconomy();
+  const BAND_LOW = economy.contractBandLow;
+  const BAND_HIGH = economy.contractBandHigh;
+  const BAND_MEAN = economy.contractRtp;
   const [stake, setStake] = useState<InventoryItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ContractResult | null>(null);
@@ -75,7 +79,7 @@ export function Contract() {
           <h1>Собрать один предмет из нескольких</h1>
           <p>
             Кладёте от {MIN_ITEMS} до {MAX_ITEMS} предметов — получаете один из каталога. Стоимость результата
-            выбирается в вилке {Math.round(BAND_LOW * 100)}–{Math.round(BAND_HIGH * 100)}% от суммы, в среднем 90%:
+            выбирается в вилке {Math.round(BAND_LOW * 100)}–{Math.round(BAND_HIGH * 100)}% от суммы, в среднем {Math.round(BAND_MEAN * 100)}%:
             эта разница и есть маржа площадки.
           </p>
         </div>
@@ -169,16 +173,16 @@ export function Contract() {
             <div className="bandTrack">
               <span
                 className="bandRange"
-                style={{ left: `${(BAND_LOW / 1.4) * 100}%`, width: `${((BAND_HIGH - BAND_LOW) / 1.4) * 100}%` }}
+                style={{ left: `${(BAND_LOW / BAND_SCALE) * 100}%`, width: `${((BAND_HIGH - BAND_LOW) / BAND_SCALE) * 100}%` }}
               />
-              <span className="bandMean" style={{ left: `${(0.9 / 1.4) * 100}%` }} />
+              <span className="bandMean" style={{ left: `${(BAND_MEAN / BAND_SCALE) * 100}%` }} />
             </div>
             <div className="bandLabels">
-              <span style={{ left: `${(BAND_LOW / 1.4) * 100}%` }}>{Math.round(BAND_LOW * 100)}%</span>
-              <span className="bandMeanLabel" style={{ left: `${(0.9 / 1.4) * 100}%` }}>
-                в среднем 90%
+              <span style={{ left: `${(BAND_LOW / BAND_SCALE) * 100}%` }}>{Math.round(BAND_LOW * 100)}%</span>
+              <span className="bandMeanLabel" style={{ left: `${(BAND_MEAN / BAND_SCALE) * 100}%` }}>
+                в среднем {Math.round(BAND_MEAN * 100)}%
               </span>
-              <span style={{ left: `${(BAND_HIGH / 1.4) * 100}%` }}>{Math.round(BAND_HIGH * 100)}%</span>
+              <span style={{ left: `${(BAND_HIGH / BAND_SCALE) * 100}%` }}>{Math.round(BAND_HIGH * 100)}%</span>
             </div>
           </div>
 
@@ -217,7 +221,7 @@ export function Contract() {
           </h2>
           <ol className="upgradeSteps">
             <li>Выбранные предметы списываются из инвентаря в момент сборки.</li>
-            <li>Сервер бросает roll и переводит его в долю от суммы: 60–120%.</li>
+            <li>Сервер бросает roll и переводит его в долю от суммы: {Math.round(BAND_LOW * 100)}–{Math.round(BAND_HIGH * 100)}%.</li>
             <li>Из каталога берётся предмет с ближайшей ценой к этой доле.</li>
             <li>Результат сразу попадает в инвентарь: его можно продать или вывести.</li>
           </ol>

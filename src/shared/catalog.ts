@@ -177,12 +177,24 @@ const cases: CaseRecord[] = raw.cases
 
 const caseMap = new Map(cases.map((c) => [c.id, c]));
 
-export function toSummary(c: CaseRecord): CaseSummary {
+/**
+ * Цену кейса можно переопределить на лету: экономика настраивается из админки,
+ * а каталог остаётся неизменным снимком Steam. Резолвер получает базовую цену и EV.
+ */
+export type CasePriceResolver = (id: string, basePrice: number, ev: number) => number;
+
+function priceWith(resolver: CasePriceResolver | undefined, c: CaseRecord): number {
+  if (!resolver) return c.price;
+  const price = Math.round(resolver(c.id, c.price, c.ev));
+  return Number.isFinite(price) && price > 0 ? price : c.price;
+}
+
+export function toSummary(c: CaseRecord, resolver?: CasePriceResolver): CaseSummary {
   return {
     id: c.id,
     name: c.name,
     image: c.image,
-    price: c.price,
+    price: priceWith(resolver, c),
     items: c.contents.length,
     released: c.released,
     accent: c.accent,
@@ -190,20 +202,40 @@ export function toSummary(c: CaseRecord): CaseSummary {
   };
 }
 
-export function listCases(): CaseSummary[] {
-  return cases.map(toSummary);
+export function listCases(resolver?: CasePriceResolver): CaseSummary[] {
+  return cases.map((c) => toSummary(c, resolver));
 }
 
-export function getCase(id: string): CaseDetails | null {
+export function getCase(id: string, resolver?: CasePriceResolver): CaseDetails | null {
   const found = caseMap.get(id);
   if (!found) return null;
+  const price = priceWith(resolver, found);
   return {
-    ...toSummary(found),
+    ...toSummary(found, resolver),
     contents: found.contents,
     odds: found.odds,
     ev: Math.round(found.ev),
-    houseEdge: Math.round((1 - found.price / found.ev) * 1000) / 10,
+    houseEdge: Math.round((1 - found.ev / price) * 1000) / 10,
   };
+}
+
+/** Экономика всех кейсов для админки: базовая цена, EV и содержимое. */
+export function caseEconomy(): {
+  id: string;
+  name: string;
+  basePrice: number;
+  ev: number;
+  items: number;
+  topPrice: number;
+}[] {
+  return cases.map((c) => ({
+    id: c.id,
+    name: c.name,
+    basePrice: c.price,
+    ev: Math.round(c.ev * 100) / 100,
+    items: c.contents.length,
+    topPrice: c.topItem.price,
+  }));
 }
 
 export function rawCase(id: string) {

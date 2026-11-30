@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, Backpack, Bell, Boxes, Flame, Gift, Layers, LogIn, Plus, Search, ShieldCheck, Swords, X } from 'lucide-react';
+import { ArrowLeftRight, Backpack, Bell, Boxes, Flame, Layers, LogIn, Plus, Search, ShieldCheck, Swords, Trophy, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api, ApiError } from './lib/api.ts';
@@ -22,6 +22,7 @@ const Fair = lazy(() => import('./pages/Fair.tsx').then((module) => ({ default: 
 const HowItWorks = lazy(() => import('./pages/HowItWorks.tsx').then((module) => ({ default: module.HowItWorks })));
 const Upgrade = lazy(() => import('./pages/Upgrade.tsx').then((module) => ({ default: module.Upgrade })));
 const Bonus = lazy(() => import('./pages/Bonus.tsx').then((module) => ({ default: module.Bonus })));
+const Rewards = lazy(() => import('./pages/Rewards.tsx').then((module) => ({ default: module.Rewards })));
 const Admin = lazy(() => import('./pages/Admin.tsx').then((module) => ({ default: module.Admin })));
 const Deposit = lazy(() => import('./pages/Deposit.tsx').then((module) => ({ default: module.Deposit })));
 const Legal = lazy(() => import('./pages/Legal.tsx').then((module) => ({ default: module.Legal })));
@@ -97,6 +98,9 @@ function Header() {
           </Link>
           <Link className="navLink" to="/bonus" aria-current={isActive('/bonus') ? 'page' : undefined}>
             Бонусы
+          </Link>
+          <Link className="navLink" to="/rewards" aria-current={isActive('/rewards') ? 'page' : undefined}>
+            Награды
           </Link>
           <Link className="navLink" to="/inventory" aria-current={isActive('/inventory') ? 'page' : undefined}>
             Инвентарь
@@ -400,7 +404,7 @@ function TabBar() {
     { to: '/contract', label: 'Раскладки', icon: <Layers size={18} /> },
     { to: '/battles', label: 'Баттлы', icon: <Swords size={18} /> },
     { to: '/inventory', label: 'Инвентарь', icon: <Backpack size={18} /> },
-    { to: '/bonus', label: 'Бонусы', icon: <Gift size={18} /> },
+    { to: '/rewards', label: 'Награды', icon: <Trophy size={18} /> },
   ];
   return (
     <nav className="tabbar" aria-label="Навигация по разделам">
@@ -916,6 +920,7 @@ function Routes() {
   if (path === '/battles') return <Battles />;
   if (path === '/top') return <Top />;
   if (path === '/bonus') return <Bonus />;
+  if (path === '/rewards') return <Rewards />;
   if (path === '/admin') return <Admin />;
   if (path === '/deposit') return <Deposit />;
   if (path === '/legal') return <Legal />;

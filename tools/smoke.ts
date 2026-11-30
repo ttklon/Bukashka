@@ -80,6 +80,7 @@ interface UserPayload {
     balance: number;
     inventory: InventoryItem[];
     history: { kind: string; title: string }[];
+    ageConfirmedAt?: string | null;
   };
 }
 interface BattleView {
@@ -110,7 +111,8 @@ async function login(name: string): Promise<{ client: Client; user: UserPayload[
   if (reply.status !== 200) throw new Error(`dev-вход ${reply.status}: ${JSON.stringify(reply.data)}`);
   const age = await client.post('/api/me/age', { adult: true });
   if (age.status !== 200) throw new Error(`подтверждение 18+ ${age.status}`);
-  return { client, user: reply.data.user };
+  // Возвращаем профиль уже после подтверждения: баланс с приветственным бонусом и флаг 18+.
+  return { client, user: await me(client) };
 }
 
 async function me(client: Client): Promise<UserPayload['user']> {
@@ -143,7 +145,11 @@ async function main() {
   if (!cheapest) throw new Error('каталог пуст');
 
   const { client: alice, user: aliceStart } = await login('Смоук Алиса');
-  check('вход и 18+', aliceStart.balance === 5000, `баланс ${aliceStart.balance}`);
+  check(
+    'вход и 18+',
+    aliceStart.balance >= 5000 && Boolean(aliceStart.ageConfirmedAt),
+    `баланс ${aliceStart.balance}`,
+  );
 
   // Открытие и продажа
   const open = await alice.post<{ item: InventoryItem; balance: number }>(`/api/cases/${cheapest.id}/open`, {});
@@ -152,7 +158,7 @@ async function main() {
     'открытие кейса',
     open.status === 200 &&
       Boolean(open.data.item?.item?.name) &&
-      afterOpen.balance === 5000 - cheapest.price &&
+      afterOpen.balance === aliceStart.balance - cheapest.price &&
       afterOpen.inventory.length === 1,
     `${open.data.item?.item?.name ?? '—'} · баланс ${afterOpen.balance}`,
   );
@@ -242,7 +248,7 @@ async function main() {
   const battleCreated = await alice.post<{ battle: BattleView }>('/api/battles', { caseId: cheapest.id, seats: 2 });
   if (battleCreated.status !== 200) throw new Error(`создание баттла ${battleCreated.status}`);
   const battleId = battleCreated.data.battle.id;
-  const { client: bob } = await login('Смоук Боря');
+  const { client: bob, user: bobStart } = await login('Смоук Боря');
   const joined = await bob.post<{ battle: BattleView }>(`/api/battles/${battleId}/join`);
   const bobAfterJoin = await me(bob);
   const finished = await waitBattle(alice, battleId);
@@ -256,7 +262,7 @@ async function main() {
       Boolean(finished.winnerName) &&
       Boolean(finished.seed) &&
       totalItems >= 2 &&
-      bobAfterJoin.balance < 5000,
+      bobAfterJoin.balance === bobStart.balance - cheapest.price,
     `${finished.winnerName} · банк ${totalItems} скина`,
   );
 

@@ -1,0 +1,196 @@
+/**
+ * Настройки экономики, которые владелец меняет без пересборки и без правок кода.
+ *
+ * Принцип прежний: никаких скрытых коэффициентов. Всё, что здесь задаётся, влияет
+ * на публичные цены и шансы, показывается в `/api/stats`, в карточке кейса и в
+ * правилах. Меняется только то, о чём игрок может прочитать до ставки.
+ *
+ * Главный рычаг — `targetRtp`: цена кейса = стоимость содержимого / целевой возврат.
+ * RTP 0,94 значит, что в среднем игроку возвращается 94 капли с каждой сотни,
+ * а 6 остаются площадке до бонусов и рейкбека.
+ */
+
+export type CasePriceMode = 'catalog' | 'target-rtp';
+
+export interface EconomyConfig {
+  version: 1;
+  /** catalog — цены из data/catalog.json, target-rtp — пересчёт от EV кейса. */
+  casePriceMode: CasePriceMode;
+  /** Целевой возврат кейсов: 0,90 = площадка оставляет 10 % оборота. */
+  targetRtp: number;
+  /** Ручные цены конкретных кейсов; приоритетнее режима и каталога. */
+  casePriceOverrides: Record<string, number>;
+  /** Доля цены предмета при продаже на баланс (было жёстко 0,9). */
+  sellbackRate: number;
+  /** Комиссия апгрейда, которую вычитаем из честного шанса. */
+  upgradeEdge: number;
+  /** Вилка раскладки: средний возврат = (low + high) / 2. */
+  contractBandLow: number;
+  contractBandHigh: number;
+  /** Ежедневная капля. */
+  dailyBonus: number;
+  /** Приветственный бонус новому профилю; 0 — выключен. */
+  welcomeBonus: number;
+  /** Бонус к первому пополнению. */
+  depositBonusPercent: number;
+  depositBonusMax: number;
+  /** Рейкбек с оборота за неделю, в процентах от ставок. */
+  rakebackPercent: number;
+  /** Награда за каждый новый уровень, капель. */
+  levelReward: number;
+  /** Партнёрская программа: процент с первого депозита приглашённого. */
+  referralPercent: number;
+  /** Второй уровень: процент тому, кто пригласил пригласившего. */
+  referralL2Percent: number;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export const DEFAULT_ECONOMY: EconomyConfig = {
+  version: 1,
+  casePriceMode: 'target-rtp',
+  targetRtp: 0.94,
+  casePriceOverrides: {},
+  sellbackRate: 0.9,
+  upgradeEdge: 0.05,
+  contractBandLow: 0.6,
+  contractBandHigh: 1.2,
+  dailyBonus: 150,
+  welcomeBonus: 300,
+  depositBonusPercent: 10,
+  depositBonusMax: 5000,
+  rakebackPercent: 0.5,
+  levelReward: 100,
+  referralPercent: 5,
+  referralL2Percent: 2,
+  updatedAt: null,
+  updatedBy: null,
+};
+
+const clamp = (value: number, min: number, max: number, fallback: number) => {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+};
+
+const percent = (value: unknown, fallback: number, min = 0, max = 50) =>
+  clamp(Number(value), min, max, fallback);
+
+/**
+ * Приводит произвольный JSON к валидной конфигурации. Никогда не бросает:
+ * испорченный файл настроек не должен ронять сайт — берём безопасный дефолт
+ * и сообщаем об этом вызывающему через `warnings`.
+ */
+export function normalizeEconomyConfig(
+  raw: unknown,
+  fallback: EconomyConfig = DEFAULT_ECONOMY,
+): { config: EconomyConfig; warnings: string[] } {
+  const warnings: string[] = [];
+  const source = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const pick = (key: keyof EconomyConfig) => source[key];
+
+  const mode = pick('casePriceMode');
+  const casePriceMode: CasePriceMode = mode === 'catalog' || mode === 'target-rtp' ? mode : fallback.casePriceMode;
+  if (mode !== undefined && mode !== casePriceMode) warnings.push('casePriceMode: ожидалось catalog или target-rtp');
+
+  const targetRtp = clamp(Number(pick('targetRtp')), 0.8, 1.05, fallback.targetRtp);
+  if (pick('targetRtp') !== undefined && Number(pick('targetRtp')) !== targetRtp) {
+    warnings.push('targetRtp: допустимо 0,80–1,05');
+  }
+
+  const overrides: Record<string, number> = {};
+  const rawOverrides = pick('casePriceOverrides');
+  if (rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides)) {
+    for (const [id, value] of Object.entries(rawOverrides as Record<string, unknown>)) {
+      const price = Math.round(Number(value));
+      if (!id || !Number.isFinite(price) || price <= 0) continue;
+      overrides[id] = Math.min(1_000_000, Math.max(5, price));
+    }
+  }
+
+  const low = clamp(Number(pick('contractBandLow')), 0.5, 0.95, fallback.contractBandLow);
+  const high = clamp(Number(pick('contractBandHigh')), 1, 1.4, fallback.contractBandHigh);
+
+  const config: EconomyConfig = {
+    version: 1,
+    casePriceMode,
+    targetRtp,
+    casePriceOverrides: overrides,
+    sellbackRate: clamp(Number(pick('sellbackRate')), 0.5, 1, fallback.sellbackRate),
+    upgradeEdge: clamp(Number(pick('upgradeEdge')), 0, 0.3, fallback.upgradeEdge),
+    contractBandLow: low,
+    contractBandHigh: Math.max(low + 0.05, high),
+    dailyBonus: Math.round(clamp(Number(pick('dailyBonus')), 0, 5000, fallback.dailyBonus)),
+    welcomeBonus: Math.round(clamp(Number(pick('welcomeBonus')), 0, 20000, fallback.welcomeBonus)),
+    depositBonusPercent: percent(pick('depositBonusPercent'), fallback.depositBonusPercent),
+    depositBonusMax: Math.round(clamp(Number(pick('depositBonusMax')), 0, 200000, fallback.depositBonusMax)),
+    rakebackPercent: percent(pick('rakebackPercent'), fallback.rakebackPercent, 0, 5),
+    levelReward: Math.round(clamp(Number(pick('levelReward')), 0, 2000, fallback.levelReward)),
+    referralPercent: percent(pick('referralPercent'), fallback.referralPercent, 0, 20),
+    referralL2Percent: percent(pick('referralL2Percent'), fallback.referralL2Percent, 0, 10),
+    updatedAt: typeof pick('updatedAt') === 'string' ? String(pick('updatedAt')) : fallback.updatedAt,
+    updatedBy: typeof pick('updatedBy') === 'string' ? String(pick('updatedBy')) : fallback.updatedBy,
+  };
+
+  if (config.contractBandHigh < config.contractBandLow + 0.05) {
+    warnings.push('вилка раскладки перевёрнута — верх поднят до нижней границы + 5 %');
+  }
+  return { config, warnings };
+}
+
+/**
+ * Цена кейса по правилам владельца. Округляем до 5 капель, чтобы в интерфейсе
+ * не появлялись цены вида 137,3, и не опускаемся ниже 25.
+ */
+export function casePriceOf(
+  caseId: string,
+  catalogPrice: number,
+  ev: number,
+  config: EconomyConfig,
+): number {
+  const manual = config.casePriceOverrides[caseId];
+  if (Number.isFinite(manual) && manual > 0) return Math.max(5, Math.round(manual));
+  if (config.casePriceMode === 'target-rtp' && ev > 0) {
+    return Math.max(25, Math.round(ev / Math.max(0.8, config.targetRtp) / 5) * 5);
+  }
+  return catalogPrice;
+}
+
+/** Фактический возврат кейса при текущей цене: EV / цена. */
+export function caseRtp(ev: number, price: number): number {
+  if (!(price > 0)) return 0;
+  return ev / price;
+}
+
+/** Маржа площадки на кейсе, в процентах. */
+export function caseMargin(ev: number, price: number): number {
+  return Math.round((1 - caseRtp(ev, price)) * 1000) / 10;
+}
+
+/** Средний возврат раскладки — вилка симметрична, поэтому среднее арифметическое. */
+export function contractRtp(config: EconomyConfig): number {
+  return (config.contractBandLow + config.contractBandHigh) / 2;
+}
+
+/**
+ * Публичная часть настроек: только то, что игрок должен знать до ставки.
+ * Служебные поля (кто и когда менял) наружу не отдаём.
+ */
+export function publicEconomy(config: EconomyConfig) {
+  return {
+    casePriceMode: config.casePriceMode,
+    targetRtp: config.targetRtp,
+    sellbackRate: config.sellbackRate,
+    upgradeEdge: config.upgradeEdge,
+    contractBandLow: config.contractBandLow,
+    contractBandHigh: config.contractBandHigh,
+    contractRtp: contractRtp(config),
+    dailyBonus: config.dailyBonus,
+    welcomeBonus: config.welcomeBonus,
+    depositBonusPercent: config.depositBonusPercent,
+    depositBonusMax: config.depositBonusMax,
+    rakebackPercent: config.rakebackPercent,
+    levelReward: config.levelReward,
+    referralPercent: config.referralPercent,
+    referralL2Percent: config.referralL2Percent,
+  };
+}

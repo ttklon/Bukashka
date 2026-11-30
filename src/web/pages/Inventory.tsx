@@ -6,6 +6,7 @@ import { money, RARITY_RU, RARITY_TINT, shortName, WEAR_RU, floatText } from '..
 import { Coins } from '../components/Coins.tsx';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
+import { useEconomy } from '../lib/economy.ts';
 
 const WEAR_CODE: Record<string, string> = {
   'Factory New': 'FN',
@@ -94,6 +95,7 @@ function when(iso: string) {
 
 export function Inventory() {
   const { user, loading, setUser, setAuthOpen, toast, setDepositOpen, refresh } = useApp();
+  const economy = useEconomy();
   const [busy, setBusy] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('all');
   const [tradeUrl, setTradeUrl] = useState('');
@@ -123,7 +125,7 @@ export function Inventory() {
     () => (user?.inventory ?? []).filter((entry) => picked.has(entry.uid)),
     [user, picked],
   );
-  const pickedAmount = pickedEntries.reduce((sum, entry) => sum + Math.floor(entry.item.price * 0.9), 0);
+  const pickedAmount = pickedEntries.reduce((sum, entry) => sum + Math.floor(entry.item.price * economy.sellbackRate), 0);
 
   const togglePick = (uid: string) => {
     setPicked((current) => {
@@ -350,7 +352,7 @@ export function Inventory() {
         balance: payload.balance,
         inventory: user.inventory.filter((entry) => entry.uid !== uid),
       });
-      toast(`+${money(Math.floor(price * 0.9))} капель на баланс`, 'ok');
+      toast(`+${money(Math.floor(price * economy.sellbackRate))} капель на баланс`, 'ok');
       void refresh();
     } catch (error) {
       toast(
@@ -595,7 +597,7 @@ export function Inventory() {
         <div>
           <h2 className="sectionTitle">Предметы</h2>
           <p className="sectionNote">
-            {totals.count} шт. · лучший {money(totals.best)} капель · продажа на баланс за 90% цены рынка
+            {totals.count} шт. · лучший {money(totals.best)} капель · продажа на баланс за {Math.round(economy.sellbackRate * 100)}% цены рынка
           </p>
         </div>
         <div className="invHeadActions">
@@ -666,11 +668,11 @@ export function Inventory() {
                     <Coins className="invPrice" value={entry.item.price} size={11} />
                     <button
                       className="btn btnSm btnGreen"
-                      title={`Продать за ${money(Math.floor(entry.item.price * 0.9))} капель`}
+                      title={`Продать за ${money(Math.floor(entry.item.price * economy.sellbackRate))} капель`}
                       onClick={() => void sell(entry.uid, entry.item.price)}
                       disabled={busy === entry.uid}
                     >
-                      {busy === entry.uid ? '…' : `Продать +${money(Math.floor(entry.item.price * 0.9))}`}
+                      {busy === entry.uid ? '…' : `Продать +${money(Math.floor(entry.item.price * economy.sellbackRate))}`}
                     </button>
                   </div>
                   <button className="btn btnSm invWithdrawBtn" onClick={() => openWithdraw(entry)}>
@@ -688,7 +690,7 @@ export function Inventory() {
           <span className="invBulkSummary">
             {picked.size > 0
               ? `${picked.size} шт. · +${money(pickedAmount)} капель`
-              : 'Отметьте предметы — продадим за 90% цены рынка'}
+              : `Отметьте предметы — продадим за ${Math.round(economy.sellbackRate * 100)}% цены рынка`}
           </span>
           <div className="invBulkActions">
             <button

@@ -182,6 +182,32 @@ export interface User {
   kyc: KycState;
   /** Подтверждение 18+ при первом действии с деньгами; null — ещё не подтверждено. */
   ageConfirmedAt: string | null;
+  /** Опыт за оборот; уровень считается из него, а не хранится отдельно. */
+  xp: number;
+  /** Сколько уровней уже оплачено наградой — защита от повторного начисления. */
+  rewardedLevel: number;
+  quests: QuestState;
+  rakeback: RakebackState;
+  /** Когда выдан приветственный бонус; null — профиль создан до включения бонуса. */
+  welcomeBonusAt: string | null;
+}
+
+/** Ежедневные квесты: прогресс живёт в профиле и сбрасывается по UTC. */
+export interface QuestState {
+  /** YYYY-MM-DD. */
+  date: string;
+  /** Накопленные значения по метрикам: opens, wagered, bestDrop и т.д. */
+  counters: Record<string, number>;
+  /** id выполненных и уже оплаченных квестов за этот день. */
+  claimed: string[];
+}
+
+/** Недельный рейкбек: процент от оборота, начисляется раз в ISO-неделю. */
+export interface RakebackState {
+  /** YYYY-Www. */
+  week: string;
+  wagered: number;
+  claimed: boolean;
 }
 
 export interface NotificationItem {

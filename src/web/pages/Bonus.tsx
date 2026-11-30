@@ -19,7 +19,9 @@ interface ReferralState {
   earned: number;
   invited: number;
   credited: number;
+  level2: number;
   percent: number;
+  l2Percent: number;
 }
 
 export function Bonus() {
@@ -227,8 +229,9 @@ export function Bonus() {
                   <h2 className="sectionTitle">Пригласи друга</h2>
                 </div>
                 <p className="sectionNote">
-                  Вы получаете {referral.percent}% от первого пополнения приглашённого, но не больше 5 000 капель.
-                  Бонус начисляется по факту оплаты и виден в леджере.
+                  Вы получаете {referral.percent}% от первого пополнения приглашённого и ещё {referral.l2Percent}% —
+                  с пополнений второго уровня. Бонус начисляется по факту оплаты и виден в леджере. Подробная
+                  статистика — на странице «Награды».
                 </p>
               </div>
               <div className="referralCard">
@@ -247,6 +250,10 @@ export function Bonus() {
                   <div>
                     <dt>пополнили</dt>
                     <dd>{referral.credited}</dd>
+                  </div>
+                  <div>
+                    <dt>2-й уровень</dt>
+                    <dd>{referral.level2}</dd>
                   </div>
                   <div>
                     <dt>заработано</dt>

@@ -4,6 +4,8 @@ import type { AuditEntry, SkinDeposit, Ticket, WithdrawalRequest } from '../../s
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
+import { publicEconomy, type EconomyConfig } from '../../shared/economy-config.ts';
+import { resetEconomyCache } from '../lib/economy.ts';
 
 const TOKEN_KEY = 'bubs:admin-token';
 const CODE_KEY = 'bubs:admin-code';
@@ -54,13 +56,62 @@ interface SeriesPoint {
   deposits: number;
   newUsers: number;
   active: number;
+  bonuses: number;
+  payout: number;
   ggr: number;
+  net: number;
 }
 
 interface SeriesPayload {
   days: number;
   series: SeriesPoint[];
-  totals: { stakes: number; sales: number; deposits: number; newUsers: number; ggr: number };
+  totals: { stakes: number; sales: number; deposits: number; newUsers: number; ggr: number; bonuses: number; net: number };
+}
+
+interface EconomyConfigView {
+  casePriceMode: 'catalog' | 'target-rtp';
+  targetRtp: number;
+  casePriceOverrides: Record<string, number>;
+  sellbackRate: number;
+  upgradeEdge: number;
+  contractBandLow: number;
+  contractBandHigh: number;
+  dailyBonus: number;
+  welcomeBonus: number;
+  depositBonusPercent: number;
+  depositBonusMax: number;
+  rakebackPercent: number;
+  levelReward: number;
+  referralPercent: number;
+  referralL2Percent: number;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+interface EconomyCase {
+  id: string;
+  name: string;
+  basePrice: number;
+  ev: number;
+  price: number;
+  rtp: number;
+  margin: number;
+  manual: boolean;
+}
+
+interface EconomyPayload {
+  config: EconomyConfigView;
+  cases: EconomyCase[];
+  summary: {
+    cases: number;
+    avgRtp: number;
+    avgMargin: number;
+    contractRtp: number;
+    upgradeRtp: number;
+    manualPrices: number;
+    giveaways: { rakebackPercent: number; dailyBonus: number; welcomeBonus: number };
+  };
+  warnings?: string[];
 }
 
 type AdminWithdrawal = WithdrawalRequest & { userId: string; userName: string; userBlocked: boolean };
@@ -83,6 +134,8 @@ interface Overview {
     kycPending: number;
     won: number;
     deposits: number;
+    bonusCost: number;
+    netRevenue: number;
     funnel: { registered: number; deposited: number; played: number; withdrew: number };
     multiIp: number;
   };
@@ -149,6 +202,9 @@ export function Admin() {
   const [promoExpires, setPromoExpires] = useState('');
   const [promoBusy, setPromoBusy] = useState(false);
   const [sessionsBusy, setSessionsBusy] = useState(false);
+  const [economy, setEconomy] = useState<EconomyPayload | null>(null);
+  const [economyDraft, setEconomyDraft] = useState<EconomyConfigView | null>(null);
+  const [economyBusy, setEconomyBusy] = useState<'save' | 'reset' | null>(null);
 
   const fail = useCallback(
     (error: unknown) => {
@@ -196,7 +252,7 @@ export function Admin() {
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list, queue, skinQueue, ticketQueue, chart, promoList] = await Promise.all([
+        const [head, list, queue, skinQueue, ticketQueue, chart, promoList, economyData] = await Promise.all([
           api.get<Overview>('/api/admin/overview', adminHeaders(key)),
           api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, adminHeaders(key)),
           api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', adminHeaders(key)),
@@ -204,6 +260,7 @@ export function Admin() {
           api.get<{ tickets: AdminTicket[] }>('/api/admin/tickets', adminHeaders(key)),
           api.get<SeriesPayload>('/api/admin/series?days=14', adminHeaders(key)),
           api.get<{ promos: AdminPromo[] }>('/api/admin/promos', adminHeaders(key)),
+          api.get<EconomyPayload>('/api/admin/economy', adminHeaders(key)),
         ]);
         setOverview(head);
         setUsers(list.users);
@@ -212,6 +269,8 @@ export function Admin() {
         setTickets(ticketQueue.tickets);
         setSeries(chart);
         setPromos(promoList.promos);
+        setEconomy(economyData);
+        setEconomyDraft(economyData.config);
         setSelected((current) => {
           if (!current) return current;
           const fresh = list.users.find((user) => user.id === current.id);
@@ -228,6 +287,46 @@ export function Admin() {
     if (token) void load(token, query);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  const patchEconomy = (patch: Partial<EconomyConfigView>) => {
+    setEconomyDraft((current) => (current ? { ...current, ...patch } : current));
+  };
+
+  const saveEconomy = async () => {
+    if (!token || !economyDraft) return;
+    setEconomyBusy('save');
+    try {
+      const data = await api.put<EconomyPayload>(
+        '/api/admin/economy',
+        { config: economyDraft },
+        adminHeaders(token),
+      );
+      setEconomy(data);
+      setEconomyDraft(data.config);
+      resetEconomyCache(publicEconomy({ ...data.config, version: 1 } as EconomyConfig));
+      toast(`Экономика обновлена: средний RTP ${data.summary.avgRtp}%`, 'ok');
+    } catch (error) {
+      fail(error);
+    } finally {
+      setEconomyBusy(null);
+    }
+  };
+
+  const resetEconomy = async () => {
+    if (!token) return;
+    setEconomyBusy('reset');
+    try {
+      const data = await api.post<EconomyPayload>('/api/admin/economy/reset', {}, adminHeaders(token));
+      setEconomy(data);
+      setEconomyDraft(data.config);
+      resetEconomyCache(publicEconomy({ ...data.config, version: 1 } as EconomyConfig));
+      toast('Настройки экономики сброшены к значениям по умолчанию', 'ok');
+    } catch (error) {
+      fail(error);
+    } finally {
+      setEconomyBusy(null);
+    }
+  };
 
   const createPromoCode = async () => {
     if (!token) return;
@@ -583,6 +682,234 @@ export function Admin() {
             </div>
           </div>
 
+          {economy && economyDraft && (
+            <section className="panel adminEconomy" aria-label="Экономика площадки">
+              <div className="historyHead">
+                <h2>Экономика площадки</h2>
+                <span className="historyHint">
+                  средний RTP кейсов {economy.summary.avgRtp}% · маржа {economy.summary.avgMargin}% · ручных цен{' '}
+                  {economy.summary.manualPrices}
+                </span>
+              </div>
+              <p className="adminHint">
+                Цена кейса в режиме «целевой RTP» = стоимость содержимого ÷ RTP. Всё, что здесь меняется, сразу видно
+                игрокам в каталоге и на странице честности, поэтому значения должны совпадать с опубликованными
+                правилами.
+              </p>
+              <div className="economyGrid">
+                <label className="field">
+                  <span>Режим цены кейса</span>
+                  <select
+                    value={economyDraft.casePriceMode}
+                    onChange={(event) =>
+                      patchEconomy({ casePriceMode: event.target.value === 'catalog' ? 'catalog' : 'target-rtp' })
+                    }
+                  >
+                    <option value="target-rtp">целевой RTP (рекомендуется)</option>
+                    <option value="catalog">цены из каталога</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Целевой RTP кейсов, 0–1</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.8"
+                    max="1.05"
+                    value={economyDraft.targetRtp}
+                    onChange={(event) => patchEconomy({ targetRtp: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Доля продажи предмета, 0–1</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.5"
+                    max="1"
+                    value={economyDraft.sellbackRate}
+                    onChange={(event) => patchEconomy({ sellbackRate: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Комиссия апгрейда, 0–0,3</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="0.3"
+                    value={economyDraft.upgradeEdge}
+                    onChange={(event) => patchEconomy({ upgradeEdge: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Раскладка: низ вилки</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0.5"
+                    max="0.95"
+                    value={economyDraft.contractBandLow}
+                    onChange={(event) => patchEconomy({ contractBandLow: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Раскладка: верх вилки</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="1"
+                    max="1.4"
+                    value={economyDraft.contractBandHigh}
+                    onChange={(event) => patchEconomy({ contractBandHigh: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Капля дня</span>
+                  <input
+                    type="number"
+                    step="10"
+                    min="0"
+                    value={economyDraft.dailyBonus}
+                    onChange={(event) => patchEconomy({ dailyBonus: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Приветственный бонус</span>
+                  <input
+                    type="number"
+                    step="50"
+                    min="0"
+                    value={economyDraft.welcomeBonus}
+                    onChange={(event) => patchEconomy({ welcomeBonus: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Бонус к депозиту, %</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    max="50"
+                    value={economyDraft.depositBonusPercent}
+                    onChange={(event) => patchEconomy({ depositBonusPercent: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Потолок бонуса к депозиту</span>
+                  <input
+                    type="number"
+                    step="100"
+                    min="0"
+                    value={economyDraft.depositBonusMax}
+                    onChange={(event) => patchEconomy({ depositBonusMax: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Рейкбек с оборота, %</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="5"
+                    value={economyDraft.rakebackPercent}
+                    onChange={(event) => patchEconomy({ rakebackPercent: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Награда за уровень</span>
+                  <input
+                    type="number"
+                    step="10"
+                    min="0"
+                    value={economyDraft.levelReward}
+                    onChange={(event) => patchEconomy({ levelReward: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Реферал 1-го уровня, %</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    max="20"
+                    value={economyDraft.referralPercent}
+                    onChange={(event) => patchEconomy({ referralPercent: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
+                  <span>Реферал 2-го уровня, %</span>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    max="10"
+                    value={economyDraft.referralL2Percent}
+                    onChange={(event) => patchEconomy({ referralL2Percent: Number(event.target.value) })}
+                  />
+                </label>
+              </div>
+              <div className="economyActions">
+                <button className="btn btnGreen" onClick={() => void saveEconomy()} disabled={economyBusy !== null}>
+                  {economyBusy === 'save' ? 'Сохраняем…' : 'Сохранить и применить'}
+                </button>
+                <button className="btn" onClick={() => void resetEconomy()} disabled={economyBusy !== null}>
+                  {economyBusy === 'reset' ? 'Сбрасываем…' : 'Сбросить к дефолту'}
+                </button>
+                <span className="adminHint">
+                  апгрейд {economy.summary.upgradeRtp}% · раскладка {economy.summary.contractRtp}% · рейкбек{' '}
+                  {economy.summary.giveaways.rakebackPercent}%
+                </span>
+              </div>
+              <div className="inviteTableWrap">
+                <table className="inviteTable economyTable">
+                  <thead>
+                    <tr>
+                      <th>Кейс</th>
+                      <th>EV</th>
+                      <th>Цена</th>
+                      <th>RTP</th>
+                      <th>Маржа</th>
+                      <th>Цена</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {economy.cases
+                      .slice()
+                      .sort((a, b) => a.rtp - b.rtp)
+                      .slice(0, 14)
+                      .map((entry) => (
+                        <tr key={entry.id}>
+                          <td>{entry.name}</td>
+                          <td>{money(entry.ev)}</td>
+                          <td>{money(entry.price)}</td>
+                          <td>{entry.rtp}%</td>
+                          <td>{entry.margin}%</td>
+                          <td>
+                            <input
+                              className="economyPrice"
+                              type="number"
+                              min="5"
+                              step="5"
+                              placeholder={String(entry.price)}
+                              value={economyDraft.casePriceOverrides[entry.id] ?? ''}
+                              onChange={(event) => {
+                                const raw = event.target.value.trim();
+                                const next = { ...economyDraft.casePriceOverrides };
+                                if (!raw) delete next[entry.id];
+                                else next[entry.id] = Number(raw);
+                                patchEconomy({ casePriceOverrides: next });
+                              }}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
           {series && (
             <div className="panel adminChart">
               <div className="historyHead">
@@ -599,7 +926,7 @@ export function Admin() {
                     <div
                       className="chartCol"
                       key={point.date}
-                      title={`${point.date}: ставки ${money(point.stakes)}, продажи ${money(point.sales)}, игроков ${point.active}, новых ${point.newUsers}`}
+                      title={`${point.date}: ставки ${money(point.stakes)}, выдано скинами ${money(point.payout)}, бонусы ${money(point.bonuses)}, чистыми ${money(point.net)}, игроков ${point.active}, новых ${point.newUsers}`}
                     >
                       <span className="chartBar">
                         <i style={{ height: `${height}%` }} />
@@ -613,7 +940,10 @@ export function Admin() {
                 <span>
                   <i className="chartSwatch" /> ставки за день
                 </span>
-                <span>маржa {money(series.totals.ggr)} за период · наведите на столбик</span>
+                <span>
+                  маржа {money(series.totals.ggr)} · бонусы −{money(series.totals.bonuses)} · чистыми{' '}
+                  <b className={series.totals.net >= 0 ? 'moneyPlus' : 'moneyMinus'}>{money(series.totals.net)}</b> за период
+                </span>
               </div>
             </div>
           )}
@@ -657,6 +987,16 @@ export function Admin() {
                 <dt>Маржа (ставки − выдача)</dt>
                 <dd className={overview.totals.spent - overview.totals.won >= 0 ? 'moneyPlus' : 'moneyMinus'}>
                   {money(overview.totals.spent - overview.totals.won)}
+                </dd>
+              </div>
+              <div>
+                <dt>Бонусы и акции</dt>
+                <dd className="moneyMinus">−{money(overview.totals.bonusCost)}</dd>
+              </div>
+              <div>
+                <dt>Чистая маржа после бонусов</dt>
+                <dd className={overview.totals.netRevenue >= 0 ? 'moneyPlus' : 'moneyMinus'}>
+                  {money(overview.totals.netRevenue)}
                 </dd>
               </div>
               <div>

@@ -15,6 +15,7 @@ import type {
   User,
 } from '../shared/types.ts';
 import { newClientSeed, newServerSeed, hash256 } from '../shared/rng.ts';
+import { emptyQuestState, emptyRakebackState } from '../shared/rewards.ts';
 import { normalizePromoCode } from '../shared/promos.ts';
 import {
   createBackend,
@@ -44,6 +45,7 @@ const emptyState: Persisted = {
   tickets: [],
   battles: [],
   promos: [],
+  settings: {},
 };
 
 /** Состояние из старой версии могло не знать про поля профиля — добиваем дефолтами. */
@@ -93,6 +95,11 @@ function normalizeUser(raw: User): User {
     lastIp: raw.lastIp ?? raw.regIp ?? null,
     kyc: raw.kyc ?? { status: 'none' },
     ageConfirmedAt: raw.ageConfirmedAt ?? null,
+    xp: Math.max(0, Math.round(raw.xp ?? 0)),
+    rewardedLevel: Math.max(1, Math.round(raw.rewardedLevel ?? 1)),
+    quests: raw.quests ?? emptyQuestState(),
+    rakeback: raw.rakeback ?? emptyRakebackState(),
+    welcomeBonusAt: raw.welcomeBonusAt ?? null,
   };
 }
 
@@ -136,6 +143,7 @@ function normalizeState(parsed: Partial<Persisted> | null): Persisted {
       active: promo.active ?? true,
       expiresAt: promo.expiresAt ?? null,
     })),
+    settings: parsed.settings ?? {},
     deposits: (parsed.deposits ?? []).map((deposit) => ({
       ...deposit,
       items: deposit.items ?? [],
@@ -165,6 +173,8 @@ const deposits = new Map<string, SkinDeposit>(state.deposits.slice(-1000).map((d
 const tickets = new Map<string, Ticket>((state.tickets ?? []).slice(-2000).map((ticket) => [ticket.id, ticket]));
 const promos = new Map<string, PromoCode>((state.promos ?? []).map((promo) => [promo.id, promo]));
 const battles = new Map<string, Battle>((state.battles ?? []).slice(-500).map((battle) => [battle.id, battle]));
+/** Настройки владельца. Читаются на старте, пишутся только через админку. */
+const settings = new Map<string, unknown>(Object.entries(state.settings ?? {}));
 
 let flushTimer: NodeJS.Timeout | null = null;
 let flushing = false;
@@ -184,6 +194,7 @@ function snapshot(): Persisted {
     deposits: [...deposits.values()].slice(-1000),
     tickets: [...tickets.values()].slice(-2000),
     battles: [...battles.values()].slice(-500),
+    settings: Object.fromEntries(settings),
   };
 }
 
@@ -295,6 +306,11 @@ export function createUser(input: {
     lastIp: input.regIp ?? null,
     kyc: { status: 'none' },
     ageConfirmedAt: null,
+    xp: 0,
+    rewardedLevel: 1,
+    quests: emptyQuestState(),
+    rakeback: emptyRakebackState(),
+    welcomeBonusAt: null,
   };
   // Стартовый баланс (dev-вход) — тоже операция леджера, иначе сверка не сойдётся.
   const initial = Math.round(input.balance ?? 0);
@@ -801,11 +817,12 @@ export function inventoryItemByUid(uid: string): { user: User; item: InventoryIt
   return null;
 }
 
-export function sellItem(user: User, uid: string): InventoryItem | null {
+export function sellItem(user: User, uid: string, rate = 0.9): InventoryItem | null {
   const index = user.inventory.findIndex((i) => i.uid === uid);
   if (index < 0) return null;
   const [item] = user.inventory.splice(index, 1);
-  applyBalance(user, Math.round(item.item.price * 0.9), 'sale', `продажа: ${item.item.name}`);
+  const share = Math.min(1, Math.max(0.5, Number(rate) || 0.9));
+  applyBalance(user, Math.round(item.item.price * share), 'sale', `продажа: ${item.item.name}`);
   updateUser(user);
   return item;
 }
@@ -844,6 +861,24 @@ export function applyBalance(
   });
   flush();
   return entry;
+}
+
+/* ─────────────────────────── настройки владельца ─────────────────────────── */
+
+/**
+ * Документ настроек по ключу. Возвращаем копию: случайная мутация объекта
+ * в роуте не должна менять состояние до явного `saveSetting`.
+ */
+export function getSetting<T>(key: string): T | null {
+  if (!settings.has(key)) return null;
+  return structuredClone(settings.get(key)) as T;
+}
+
+/** Запоминает настройку и ставит её в очередь записи (JSON-файл или Postgres). */
+export function saveSetting(key: string, value: unknown): void {
+  settings.set(key, structuredClone(value));
+  dirty.settings.add(key);
+  flush();
 }
 
 export interface LedgerMismatch {

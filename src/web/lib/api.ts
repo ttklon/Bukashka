@@ -31,4 +31,6 @@ export const api = {
   get: <T>(path: string, headers?: Record<string, string>) => request<T>(path, { headers }),
   post: <T>(path: string, body?: unknown, headers?: Record<string, string>) =>
     request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body), headers }),
+  put: <T>(path: string, body?: unknown, headers?: Record<string, string>) =>
+    request<T>(path, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body), headers }),
 };

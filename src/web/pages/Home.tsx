@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { Check, Gift, Search, Sparkles, X } from 'lucide-react';
 import type { CaseSummary } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { DropGlyph } from '../components/Coins.tsx';
+import { useApp } from '../state.tsx';
+import { useEconomy } from '../lib/economy.ts';
 
 type Sort = 'popular' | 'cheap' | 'rich' | 'new';
 
@@ -46,7 +48,64 @@ function stateFromUrl() {
   };
 }
 
+/**
+ * Первые шаги нового игрока: 18+, бонус, первый кейс, инвентарь. Полоса исчезает
+ * сама после прохождения или по кнопке; состояние «скрыто» хранится локально,
+ * а прогресс считается по серверным полям профиля, а не по кликам в браузере.
+ */
+function Onboarding() {
+  const { user } = useApp();
+  const [hidden, setHidden] = useState(() =>
+    Boolean(user && localStorage.getItem(`bubs:onboarding:${user.id}`) === 'done'),
+  );
+  if (!user || hidden) return null;
+
+  const steps = [
+    { label: 'Подтвердить 18+', done: Boolean(user.ageConfirmedAt), to: null },
+    { label: 'Забрать каплю дня', done: Boolean(user.dailyClaimedAt), to: '/bonus' },
+    { label: 'Открыть первый кейс', done: user.stats.opened > 0, to: '/' },
+    { label: 'Заглянуть в инвентарь', done: user.inventory.length > 0, to: '/inventory' },
+  ];
+  const done = steps.filter((step) => step.done).length;
+  if (done === steps.length) return null;
+
+  const dismiss = () => {
+    localStorage.setItem(`bubs:onboarding:${user.id}`, 'done');
+    setHidden(true);
+  };
+
+  return (
+    <section className="onboard" aria-label="Первые шаги">
+      <div className="onboardHead">
+        <span className="onboardIcon" aria-hidden="true">
+          <Sparkles size={16} />
+        </span>
+        <div>
+          <b>Старт: {done} из {steps.length}</b>
+          <span>Четыре шага — и вы в игре. Ничего не сгорает, бонусы остаются на балансе.</span>
+        </div>
+        <button className="iconBtn" onClick={dismiss} aria-label="Скрыть подсказку">
+          <X size={15} />
+        </button>
+      </div>
+      <ol className="onboardSteps">
+        {steps.map((step) => (
+          <li key={step.label} className={step.done ? 'isDone' : undefined}>
+            <span aria-hidden="true">{step.done ? <Check size={13} /> : <Gift size={13} />}</span>
+            {step.to && !step.done ? (
+              <Link to={step.to}>{step.label}</Link>
+            ) : (
+              <span>{step.label}</span>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 export function Home() {
+  const economy = useEconomy();
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState(stateFromUrl);
@@ -109,6 +168,7 @@ export function Home() {
 
   return (
     <div className="container page home">
+      <Onboarding />
       <section className="banner" aria-labelledby="catalog-title">
         <div className="bannerCopy">
           <span className="bannerTag">Counter-Strike 2</span>
@@ -284,7 +344,7 @@ export function Home() {
             <span className="stepNum">03</span>
             <h3>Забираете или продаёте</h3>
             <p>
-              Скин остаётся в инвентаре или уходит на баланс за 90% цены. Вывод в Steam подключим вместе с
+              Скин остаётся в инвентаре или уходит на баланс за {Math.round(economy.sellbackRate * 100)}% цены. Вывод в Steam подключим вместе с
               трейд-ботом.
             </p>
           </article>

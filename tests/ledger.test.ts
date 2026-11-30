@@ -82,9 +82,17 @@ test('Postgres: баланс и строка леджера пишутся од�
   const pg = db.adapters.createPg();
   const backend = createPostgresBackend(new pg.Pool() as unknown as Connectable);
 
-  const user = (JSON.parse(readFileSync('var/state.json', 'utf8')) as Persisted).users[0];
-  assert.ok(user, 'в var/state.json должен быть хотя бы один профиль');
-  user.balance = 900;
+  // Профиль собираем прямо в тесте: он не должен зависеть от файла состояния,
+  // который появляется только после первого запуска сервера.
+  const user = {
+    id: 'pg-user',
+    name: 'PG',
+    balance: 900,
+    inventory: [],
+    history: [],
+    ledger: [],
+    stats: { opened: 0, spent: 0, won: 0, best: 0, upgrades: 0, contracts: 0 },
+  } as unknown as Persisted['users'][number];
   const snapshot: Persisted = { ...emptySnapshot, users: [user] };
   const dirty = emptyDirty();
   dirty.users.add(user.id);

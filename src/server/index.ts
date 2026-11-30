@@ -27,6 +27,7 @@ import type {
 import {
   canonicalItem,
   caseCount,
+  caseEconomy,
   drawItem,
   findTarget,
   getCase,
@@ -42,8 +43,26 @@ import {
 } from '../shared/catalog.ts';
 import { CURRENCY } from '../shared/currency.ts';
 import {
-  CONTRACT_BAND_HIGH,
-  CONTRACT_BAND_LOW,
+  DEFAULT_ECONOMY,
+  caseMargin,
+  casePriceOf,
+  normalizeEconomyConfig,
+  publicEconomy,
+  type EconomyConfig,
+} from '../shared/economy-config.ts';
+import {
+  accrueWager,
+  ensureDailyQuests,
+  ensureWeeklyRakeback,
+  levelProgress,
+  questViews,
+  questsOfDay,
+  rakebackAmount,
+  rakebackOf,
+  trackQuest,
+  type QuestMetric,
+} from '../shared/rewards.ts';
+import {
   contractFactor,
   UPGRADE_MAX_CHANCE,
   UPGRADE_MIN_CHANCE,
@@ -107,6 +126,8 @@ import {
   reconcileLedger,
   revokeUserSessions,
   rotateSeed,
+  saveSetting,
+  getSetting,
   secretOf,
   sellItem,
   sessionCount,
@@ -124,8 +145,7 @@ import { totpSecretFrom, verifyTotp } from './totp.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const STEAM_OPENID_BASE = (process.env.STEAM_OPENID_BASE ?? 'https://steamcommunity.com').replace(/\/+$/, '');
-const DEPOSIT_BONUS_PERCENT = Math.max(0, Math.min(50, Number(process.env.DEPOSIT_BONUS_PERCENT ?? 10)));
-const DEPOSIT_BONUS_MAX = Math.max(0, Number(process.env.DEPOSIT_BONUS_MAX ?? 5000));
+/* Депозитный бонус и остальные деньги читаются из настроек экономики ниже. */
 const METRICS_TOKEN = process.env.METRICS_TOKEN ?? '';
 const WEBHOOK_IPS = parseAllowlist(process.env.YOOKASSA_WEBHOOK_IPS ?? '');
 const WEBHOOK_UA = process.env.YOOKASSA_WEBHOOK_UA ?? '';
@@ -148,6 +168,11 @@ const counters = {
   tickets: 0,
   battles: 0,
   limitBlocks: { dailySpend: 0, dailyLoss: 0, selfExclusion: 0 },
+  questClaims: 0,
+  rakebackClaims: 0,
+  welcomeBonuses: 0,
+  levelRewards: 0,
+  economyUpdates: 0,
   webhookRejected: { ip_not_allowed: 0, user_agent_missing: 0, user_agent_mismatch: 0 } as Record<string, number>,
   ageBlocks: 0,
   providerErrors: {} as Record<string, number>,
@@ -161,8 +186,111 @@ const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
 const SESSION_COOKIE = 'bubs_sid';
 const REF_COOKIE = 'bubs_ref';
 const TRADE_URL_RE = /^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/;
-const UPGRADE_EDGE = Math.min(0.3, Math.max(0, Number(process.env.UPGRADE_EDGE ?? 0.05)));
 const DEV = process.env.NODE_ENV !== 'production';
+
+/* ─────────────────────────── экономика владельца ─────────────────────────── */
+
+/**
+ * Настройки лежат в хранилище (ключ `economy`) и правятся из админки.
+ * Переменные окружения задают только стартовые значения на пустой базе:
+ * после первого сохранения источником истины становится админка.
+ */
+function economyFromEnv(): Partial<EconomyConfig> {
+  const env = process.env;
+  const partial: Partial<EconomyConfig> = {};
+  if (env.ECONOMY_CASE_MODE === 'catalog' || env.ECONOMY_CASE_MODE === 'target-rtp') {
+    partial.casePriceMode = env.ECONOMY_CASE_MODE;
+  }
+  if (env.ECONOMY_TARGET_RTP) partial.targetRtp = Number(env.ECONOMY_TARGET_RTP);
+  if (env.SELLBACK_RATE) partial.sellbackRate = Number(env.SELLBACK_RATE);
+  if (env.UPGRADE_EDGE) partial.upgradeEdge = Number(env.UPGRADE_EDGE);
+  if (env.DAILY_BONUS) partial.dailyBonus = Number(env.DAILY_BONUS);
+  if (env.WELCOME_BONUS) partial.welcomeBonus = Number(env.WELCOME_BONUS);
+  if (env.DEPOSIT_BONUS_PERCENT) partial.depositBonusPercent = Number(env.DEPOSIT_BONUS_PERCENT);
+  if (env.DEPOSIT_BONUS_MAX) partial.depositBonusMax = Number(env.DEPOSIT_BONUS_MAX);
+  if (env.RAKEBACK_PERCENT) partial.rakebackPercent = Number(env.RAKEBACK_PERCENT);
+  if (env.LEVEL_REWARD) partial.levelReward = Number(env.LEVEL_REWARD);
+  if (env.REFERRAL_PERCENT) partial.referralPercent = Number(env.REFERRAL_PERCENT);
+  if (env.REFERRAL_L2_PERCENT) partial.referralL2Percent = Number(env.REFERRAL_L2_PERCENT);
+  return partial;
+}
+
+const storedEconomy = getSetting<EconomyConfig>('economy');
+const economyInit = normalizeEconomyConfig(storedEconomy ?? { ...DEFAULT_ECONOMY, ...economyFromEnv() });
+let economyConfig: EconomyConfig = economyInit.config;
+for (const warning of economyInit.warnings) console.warn('[economy]', warning);
+
+/** Текущие настройки. Все денежные формулы читают их на каждый запрос. */
+function economy(): EconomyConfig {
+  return economyConfig;
+}
+
+/** Резолвер цены для каталога: админка меняет цену — каталог отдаёт её сразу. */
+function priceResolver(id: string, basePrice: number, ev: number): number {
+  return casePriceOf(id, basePrice, ev, economyConfig);
+}
+
+function effectiveCasePrice(record: { id: string; price: number; ev: number }): number {
+  return priceResolver(record.id, record.price, record.ev);
+}
+
+/** Оборот: XP, недельный рейкбек и награда за уровни. Вызывать до updateUser. */
+function recordWager(user: User, amount: number) {
+  const wager = Math.max(0, Math.round(Number(amount) || 0));
+  if (wager <= 0) return;
+  const result = accrueWager(user, wager);
+  if (result.level > user.rewardedLevel) {
+    const gained = result.level - user.rewardedLevel;
+    user.rewardedLevel = result.level;
+    const reward = economy().levelReward * gained;
+    if (reward > 0) {
+      counters.levelRewards += 1;
+      applyBalance(user, reward, 'bonus', `награда за уровень ${result.level}`);
+      addHistory(user, {
+        id: randomUUID(),
+        kind: 'bonus',
+        title: `Новый уровень ${result.level}`,
+        value: reward,
+        at: new Date().toISOString(),
+        detail: `награда за ${gained} ур.`,
+      });
+      notify(user, {
+        kind: 'bonus',
+        title: `Уровень ${result.level}: +${reward} капель`,
+        body: 'Награда зачислена на баланс',
+      });
+    }
+  }
+}
+
+/** Действие для ежедневного квеста: не пишет в хранилище, это делает вызывающий. */
+function trackAction(user: User, metric: QuestMetric, amount = 1) {
+  user.quests = trackQuest(user.quests, metric, amount);
+}
+
+/** Приветственный бонус: один раз на профиль, только через леджер. */
+function grantWelcomeBonus(user: User) {
+  const amount = economy().welcomeBonus;
+  if (user.welcomeBonusAt || amount <= 0) return;
+  user.welcomeBonusAt = new Date().toISOString();
+  counters.welcomeBonuses += 1;
+  applyBalance(user, amount, 'bonus', 'приветственный бонус');
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'bonus',
+    title: `Приветственный бонус +${amount}`,
+    value: amount,
+    at: user.welcomeBonusAt,
+    detail: 'за регистрацию',
+  });
+  notify(user, {
+    kind: 'bonus',
+    title: `Добро пожаловать: +${amount} капель`,
+    body: 'Бонус уже на балансе — можно открыть первый кейс',
+  });
+  updateUser(user);
+}
+
 
 const app = Fastify({
   logger: { level: process.env.LOG_LEVEL ?? 'info' },
@@ -344,8 +472,14 @@ function requireUser(
   return user;
 }
 
-function publicUser(user: User): Omit<User, 'serverSeedHash'> & { serverSeedHash: string } {
-  return { ...user, avatar: user.avatar };
+/**
+ * Отдаём профиль без служебных сетевых полей: IP регистрации и последнего входа
+ * не нужны браузеру и не должны утекать в JSON даже владельцу аккаунта.
+ * serverSeedHash остаётся: он и так публичен по замыслу provably fair.
+ */
+function publicUser(user: User) {
+  const { regIp: _regIp, lastIp: _lastIp, ...visible } = user;
+  return visible;
 }
 
 /**
@@ -372,8 +506,7 @@ app.post('/api/auth/dev', async (req, reply) => {
   });
   user.lastIp = req.ip;
   updateUser(user);
-  user.lastIp = req.ip;
-  updateUser(user);
+  grantWelcomeBonus(user);
   const token = createSession(user.id);
   // Сессия должна лежать в общей БД до ответа: на неё может прийти запрос на другую реплику.
   await flushNow();
@@ -487,6 +620,7 @@ app.get('/auth/steam/callback', async (req, reply) => {
       target: `${user.name} (${steamId})`,
       detail: 'вход через Steam OpenID',
     });
+    grantWelcomeBonus(user);
   }
 
   const apiKey = process.env.STEAM_API_KEY;
@@ -569,7 +703,7 @@ function sendCached(
 
 app.get('/api/cases', async (req, reply) => {
   const { q, sort } = req.query as { q?: string; sort?: string };
-  let cases = listCases();
+  let cases = listCases(priceResolver);
   if (q) {
     const needle = q.toLowerCase();
     cases = cases.filter((c) => c.name.toLowerCase().includes(needle));
@@ -583,7 +717,7 @@ app.get('/api/cases', async (req, reply) => {
 
 app.get('/api/cases/:id', async (req, reply) => {
   const { id } = req.params as { id: string };
-  const found: CaseDetails | null = getCase(id);
+  const found: CaseDetails | null = getCase(id, priceResolver);
   if (!found) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
   return sendCached(req, reply, found, 300);
 });
@@ -596,8 +730,15 @@ app.get('/api/stats', async (req, reply) =>
   uptime: Math.round(process.uptime()),
   prices: priceSource,
   currency: CURRENCY,
-  upgrade: { edge: UPGRADE_EDGE, minChance: UPGRADE_MIN_CHANCE, maxChance: UPGRADE_MAX_CHANCE },
-  depositBonus: { percent: DEPOSIT_BONUS_PERCENT, max: DEPOSIT_BONUS_MAX },
+  upgrade: { edge: economy().upgradeEdge, minChance: UPGRADE_MIN_CHANCE, maxChance: UPGRADE_MAX_CHANCE },
+  depositBonus: { percent: economy().depositBonusPercent, max: economy().depositBonusMax },
+  economy: publicEconomy(economy()),
+  rewards: {
+    rakebackPercent: economy().rakebackPercent,
+    levelReward: economy().levelReward,
+    questsPerDay: 3,
+  },
+  referral: { percent: economy().referralPercent, l2Percent: economy().referralL2Percent },
   payments: { provider: 'yookassa', configured: paymentsConfigured(), currency: 'RUB', min: 100, max: 50_000 },
   steam: { login: Boolean(process.env.STEAM_REALM), deposits: true, apiKey: Boolean(process.env.STEAM_API_KEY) },
   devLogin: DEV_LOGIN,
@@ -728,14 +869,132 @@ app.post('/api/referral/track', async (req, reply) => {
 app.get('/api/me/referral', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
-  const invited = allUsers().filter((entry) => entry.referredBy === user.id).length;
-  const credited = allUsers().filter((entry) => entry.referredBy === user.id && entry.referralCredited).length;
+  const everyone = allUsers();
+  const invitedUsers = everyone.filter((entry) => entry.referredBy === user.id);
+  const invitedIds = new Set(invitedUsers.map((entry) => entry.id));
+  const level2 = everyone.filter((entry) => entry.referredBy && invitedIds.has(entry.referredBy)).length;
+  const cfg = economy();
   return {
     code: user.refCode,
     earned: user.referralEarned,
-    invited,
-    credited,
-    percent: 5,
+    invited: invitedUsers.length,
+    credited: invitedUsers.filter((entry) => entry.referralCredited).length,
+    level2,
+    percent: cfg.referralPercent,
+    l2Percent: cfg.referralL2Percent,
+    // Список приглашённых без приватных данных: имя, дата, депозит и статус бонуса.
+    invitees: invitedUsers
+      .slice()
+      .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
+      .slice(0, 24)
+      .map((entry) => ({
+        id: entry.id.slice(0, 8),
+        name: entry.name,
+        joinedAt: entry.createdAt,
+        deposited: entry.depositedTotal,
+        credited: entry.referralCredited,
+        level: levelProgress(entry.xp).level,
+      })),
+  };
+});
+
+/* ─────────────────────────── прогресс, квесты, рейкбек ─────────────────────────── */
+
+/** One-shot для страницы наград: уровень, три квеста дня и недельный рейкбек. */
+app.get('/api/me/rewards', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const now = new Date();
+  const before = `${user.quests.date}|${user.rakeback.week}`;
+  user.quests = ensureDailyQuests(user.quests, now);
+  user.rakeback = ensureWeeklyRakeback(user.rakeback, now);
+  if (`${user.quests.date}|${user.rakeback.week}` !== before) updateUser(user);
+  const cfg = economy();
+  return {
+    level: levelProgress(user.xp),
+    quests: questViews(user.quests, user.rewardedLevel, now),
+    rakeback: rakebackOf(user.rakeback, cfg.rakebackPercent, now),
+    config: {
+      rakebackPercent: cfg.rakebackPercent,
+      levelReward: cfg.levelReward,
+      welcomeBonus: cfg.welcomeBonus,
+      questsPerDay: 3,
+    },
+    balance: user.balance,
+  };
+});
+
+app.post('/api/me/quests/claim', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (limited(`quest:${user.id}`, 20, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const { id } = (req.body ?? {}) as { id?: string };
+  const now = new Date();
+  user.quests = ensureDailyQuests(user.quests, now);
+  const quest = questsOfDay(user.quests.date).find((entry) => entry.id === id);
+  if (!quest) return reply.status(404).send({ error: 'Такого квеста сегодня нет', code: 'quest_not_found' });
+  if (user.quests.claimed.includes(quest.id)) {
+    return reply.status(409).send({ error: 'Награда уже получена', code: 'already_claimed' });
+  }
+  const progress = Math.round(user.quests.counters[quest.metric] ?? 0);
+  if (progress < quest.target) {
+    return reply.status(400).send({ error: 'Квест ещё не выполнен', code: 'quest_incomplete' });
+  }
+  user.quests.claimed.push(quest.id);
+  counters.questClaims += 1;
+  applyBalance(user, quest.reward, 'bonus', `квест: ${quest.id}`);
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'bonus',
+    title: `Квест выполнен: ${quest.title}`,
+    value: quest.reward,
+    at: now.toISOString(),
+    detail: 'ежедневный квест',
+  });
+  notify(user, { kind: 'bonus', title: `Квест: +${quest.reward} капель`, body: quest.title });
+  updateUser(user);
+  return {
+    balance: user.balance,
+    reward: quest.reward,
+    quests: questViews(user.quests, user.rewardedLevel, now),
+  };
+});
+
+/** Рейкбек за ISO-неделю: процент от оборота, один раз в неделю. */
+app.post('/api/me/rakeback/claim', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (limited(`rakeback:${user.id}`, 10, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const now = new Date();
+  user.rakeback = ensureWeeklyRakeback(user.rakeback, now);
+  if (user.rakeback.claimed) {
+    return reply.status(409).send({ error: 'Рейкбек за эту неделю уже получен', code: 'already_claimed' });
+  }
+  const amount = rakebackAmount(user.rakeback.wagered, economy().rakebackPercent);
+  if (amount < 1) {
+    return reply.status(400).send({ error: 'Пока нечего получать: нужен оборот за неделю', code: 'rakeback_empty' });
+  }
+  user.rakeback.claimed = true;
+  counters.rakebackClaims += 1;
+  applyBalance(user, amount, 'bonus', 'рейкбек за неделю');
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'bonus',
+    title: `Рейкбек за неделю +${amount}`,
+    value: amount,
+    at: now.toISOString(),
+    detail: `${economy().rakebackPercent}% от оборота ${user.rakeback.wagered}`,
+  });
+  notify(user, { kind: 'bonus', title: `Рейкбек +${amount} капель`, body: 'Начислен за оборот этой недели' });
+  updateUser(user);
+  return {
+    balance: user.balance,
+    amount,
+    rakeback: rakebackOf(user.rakeback, economy().rakebackPercent, now),
   };
 });
 
@@ -998,8 +1257,9 @@ function settleInvoice(invoiceId: string) {
     at: invoice.paidAt,
     detail: `${invoice.provider} · счёт ${invoice.id.slice(0, 8)}`,
   });
-  if (!user.depositBonusUsed && DEPOSIT_BONUS_PERCENT > 0) {
-    const bonus = Math.min(DEPOSIT_BONUS_MAX, Math.round((invoice.amount * DEPOSIT_BONUS_PERCENT) / 100));
+  const cfg = economy();
+  if (!user.depositBonusUsed && cfg.depositBonusPercent > 0) {
+    const bonus = Math.min(cfg.depositBonusMax, Math.round((invoice.amount * cfg.depositBonusPercent) / 100));
     if (bonus > 0) {
       applyBalance(user, bonus, 'bonus', 'бонус к первому пополнению', invoice.id);
       addHistory(user, {
@@ -1008,17 +1268,17 @@ function settleInvoice(invoiceId: string) {
         title: `Бонус к первому пополнению +${bonus}`,
         value: bonus,
         at: new Date().toISOString(),
-        detail: `${DEPOSIT_BONUS_PERCENT}% от ${invoice.amount} ₽`,
+        detail: `${cfg.depositBonusPercent}% от ${invoice.amount} ₽`,
       });
-      notify(user, { kind: 'bonus', title: `Бонус к пополнению +${bonus}`, body: `${DEPOSIT_BONUS_PERCENT}% от первого платежа` });
+      notify(user, { kind: 'bonus', title: `Бонус к пополнению +${bonus}`, body: `${cfg.depositBonusPercent}% от первого платежа` });
     }
     user.depositBonusUsed = true;
   }
   if (!user.referralCredited && user.referredBy && invoice.amount >= 500) {
     const referrer = userById(user.referredBy);
     user.referralCredited = true;
-    if (referrer && referrer.id !== user.id) {
-      const bonus = Math.round(invoice.amount * 0.05);
+    if (referrer && referrer.id !== user.id && cfg.referralPercent > 0) {
+      const bonus = Math.round((invoice.amount * cfg.referralPercent) / 100);
       applyBalance(referrer, bonus, 'referral', `реферал ${user.refCode}`, invoice.id);
       referrer.referralEarned += bonus;
       addHistory(referrer, {
@@ -1027,7 +1287,7 @@ function settleInvoice(invoiceId: string) {
         title: 'Реферальный бонус',
         value: bonus,
         at: new Date().toISOString(),
-        detail: `5% от первого пополнения ${user.refCode}`,
+        detail: `${cfg.referralPercent}% от первого пополнения ${user.refCode}`,
       });
       notify(referrer, {
         kind: 'referral',
@@ -1035,6 +1295,30 @@ function settleInvoice(invoiceId: string) {
         body: `${user.name} пополнил баланс на ${invoice.amount} ₽`,
       });
       updateUser(referrer);
+
+      // Второй уровень: небольшой процент тому, кто привёл самого партнёра.
+      const grand = referrer.referredBy ? userById(referrer.referredBy) : null;
+      if (grand && grand.id !== referrer.id && grand.id !== user.id && cfg.referralL2Percent > 0) {
+        const bonus2 = Math.round((invoice.amount * cfg.referralL2Percent) / 100);
+        if (bonus2 > 0) {
+          applyBalance(grand, bonus2, 'referral', `реферал 2-го уровня ${user.refCode}`, invoice.id);
+          grand.referralEarned += bonus2;
+          addHistory(grand, {
+            id: randomUUID(),
+            kind: 'bonus',
+            title: 'Партнёрский бонус 2-го уровня',
+            value: bonus2,
+            at: new Date().toISOString(),
+            detail: `${cfg.referralL2Percent}% от пополнения партнёра`,
+          });
+          notify(grand, {
+            kind: 'referral',
+            title: `Партнёрский бонус +${bonus2}`,
+            body: `Пополнение в вашей сети на ${invoice.amount} ₽`,
+          });
+          updateUser(grand);
+        }
+      }
     }
   }
   notify(user, {
@@ -1446,14 +1730,15 @@ app.post('/api/cases/:id/open', async (req, reply) => {
     if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
   }
 
-  if (!guardPlay(user, reply, record.price)) return;
+  const price = effectiveCasePrice(record);
+  if (!guardPlay(user, reply, price)) return;
 
-  if (user.balance < record.price) {
+  if (user.balance < price) {
     return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
   }
 
-  applyBalance(user, -record.price, 'purchase', `кейс: ${record.name}`);
-  user.stats.spent += record.price;
+  applyBalance(user, -price, 'purchase', `кейс: ${record.name}`);
+  user.stats.spent += price;
   user.nonce += 1;
 
   const serverSeed = secretOf(user.id);
@@ -1472,6 +1757,9 @@ app.post('/api/cases/:id/open', async (req, reply) => {
   user.stats.opened += 1;
   user.stats.won += prize.price;
   user.stats.best = Math.max(user.stats.best, prize.price);
+  recordWager(user, price);
+  trackAction(user, 'opens', 1);
+  trackAction(user, 'bestDrop', prize.price);
   addHistory(user, {
     id: inventoryItem.uid,
     kind: 'open',
@@ -1516,7 +1804,8 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
   const record = rawCase(id);
   if (!record) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
   const count = Math.max(1, Math.min(5, Math.round(Number((req.body as { count?: number } | null)?.count) || 1)));
-  const total = record.price * count;
+  const price = effectiveCasePrice(record);
+  const total = price * count;
   if (limited(user.id)) return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
   if (!guardPlay(user, reply, total)) return;
   if (user.balance < total) {
@@ -1524,9 +1813,10 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
   }
 
   const items: OpenResult[] = [];
+  let bestPrize = 0;
   for (let index = 0; index < count; index += 1) {
-    applyBalance(user, -record.price, 'purchase', `кейс: ${record.name}`);
-    user.stats.spent += record.price;
+    applyBalance(user, -price, 'purchase', `кейс: ${record.name}`);
+    user.stats.spent += price;
     user.nonce += 1;
     const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, record.id);
     const prize = drawItem(record, roll, hexToUnit(roll, 2));
@@ -1541,6 +1831,7 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
     user.stats.opened += 1;
     user.stats.won += prize.price;
     user.stats.best = Math.max(user.stats.best, prize.price);
+    bestPrize = Math.max(bestPrize, prize.price);
     addHistory(user, {
       id: inventoryItem.uid,
       kind: 'open',
@@ -1571,6 +1862,10 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
       roll,
     });
   }
+  recordWager(user, total);
+  trackAction(user, 'opens', count);
+  trackAction(user, 'bestDrop', bestPrize);
+  if (count > 1) trackAction(user, 'multiOpens', 1);
   updateUser(user);
   for (const entry of items) entry.balance = user.balance;
   return { items, balance: user.balance, spent: total, nonce: user.nonce };
@@ -1617,7 +1912,7 @@ app.post('/api/contract', async (req, reply) => {
   const stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
   user.nonce += 1;
   const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `contract:${stakeValue}`);
-  const factor = contractFactor(hexToUnit(roll, 0), CONTRACT_BAND_LOW, CONTRACT_BAND_HIGH);
+  const factor = contractFactor(hexToUnit(roll, 0), economy().contractBandLow, economy().contractBandHigh);
   const targetPrice = Math.max(1, Math.round(stakeValue * factor));
   const target = nearestTarget(targetPrice);
   if (!target) return reply.status(503).send({ error: 'Каталог пуст', code: 'empty' });
@@ -1636,6 +1931,8 @@ app.post('/api/contract', async (req, reply) => {
   user.stats.won += target.price;
   user.stats.best = Math.max(user.stats.best, target.price);
 
+  trackAction(user, 'contracts', 1);
+  trackAction(user, 'bestDrop', target.price);
   addHistory(user, {
     id: randomUUID(),
     kind: 'contract',
@@ -1676,8 +1973,10 @@ app.post('/api/inventory/:uid/sell', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
   const { uid } = req.params as { uid: string };
-  const sold = sellItem(user, uid);
+  const sold = sellItem(user, uid, economy().sellbackRate);
   if (!sold) return reply.status(404).send({ error: 'Предмет не найден', code: 'not_found' });
+  trackAction(user, 'sales', 1);
+  updateUser(user);
   return { balance: user.balance, sold };
 });
 
@@ -1702,7 +2001,7 @@ app.post('/api/inventory/sell-batch', async (req, reply) => {
     const index = user.inventory.findIndex((entry) => entry.uid === uid);
     if (index < 0) continue;
     const [entry] = user.inventory.splice(index, 1);
-    const gain = Math.round(entry.item.price * 0.9);
+    const gain = Math.round(entry.item.price * economy().sellbackRate);
     applyBalance(user, gain, 'sale', `продажа: ${entry.item.name}`);
     soldUids.push(entry.uid);
     names.push(entry.item.name);
@@ -1711,6 +2010,7 @@ app.post('/api/inventory/sell-batch', async (req, reply) => {
   if (soldUids.length === 0) {
     return reply.status(404).send({ error: 'Предметы не найдены в инвентаре', code: 'not_found' });
   }
+  trackAction(user, 'sales', soldUids.length);
   addHistory(user, {
     id: randomUUID(),
     kind: 'sale',
@@ -2176,13 +2476,16 @@ app.post('/api/battles', async (req, reply) => {
   if (openOwn.length >= BATTLE_OPEN_LIMIT) {
     return reply.status(409).send({ error: 'У вас уже 3 открытых лобби', code: 'too_many_battles' });
   }
-  if (!guardPlay(user, reply, record.price)) return;
-  if (user.balance < record.price) {
+  const price = effectiveCasePrice(record);
+  if (!guardPlay(user, reply, price)) return;
+  if (user.balance < price) {
     return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
   }
 
-  applyBalance(user, -record.price, 'battle', `баттл: ${record.name}`);
-  user.stats.spent += record.price;
+  applyBalance(user, -price, 'battle', `баттл: ${record.name}`);
+  user.stats.spent += price;
+  recordWager(user, price);
+  trackAction(user, 'battles', 1);
   updateUser(user);
 
   const battle: Battle = {
@@ -2190,7 +2493,7 @@ app.post('/api/battles', async (req, reply) => {
     caseId: record.id,
     caseName: record.name,
     caseImage: record.image,
-    price: record.price,
+    price,
     seats,
     status: 'waiting',
     players: [{ userId: user.id, name: user.name, avatar: user.avatar, value: 0 }],
@@ -2231,6 +2534,8 @@ function joinBattle(user: User, battle: Battle, reply: FastifyReply) {
 
   applyBalance(user, -battle.price, 'battle', `баттл: ${battle.caseName}`);
   user.stats.spent += battle.price;
+  recordWager(user, battle.price);
+  trackAction(user, 'battles', 1);
   updateUser(user);
   battle.players.push({ userId: user.id, name: user.name, avatar: user.avatar, value: 0 });
   saveBattle(battle);
@@ -2341,7 +2646,7 @@ app.post('/api/upgrade', async (req, reply) => {
   if (!target) return reply.status(404).send({ error: 'Целевой предмет не найден', code: 'not_found' });
 
   const stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
-  const chance = upgradeChance(stakeValue, target.price, UPGRADE_EDGE);
+  const chance = upgradeChance(stakeValue, target.price, economy().upgradeEdge);
   if (chance === null) {
     return reply.status(400).send({ error: 'Цель слишком дорогая для этого набора', code: 'chance_too_low' });
   }
@@ -2371,6 +2676,8 @@ app.post('/api/upgrade', async (req, reply) => {
     user.stats.best = Math.max(user.stats.best, target.price);
   }
 
+  trackAction(user, 'upgrades', 1);
+  if (won) trackAction(user, 'bestDrop', target.price);
   addHistory(user, {
     id: randomUUID(),
     kind: 'upgrade',
@@ -2413,7 +2720,6 @@ app.post('/api/upgrade', async (req, reply) => {
 
 /* ─────────────────────────── бонусы ─────────────────────────── */
 
-const DAILY_AMOUNT = 150;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function nextDailyAt(user: User): string {
@@ -2428,7 +2734,7 @@ app.get('/api/bonus', async (req, reply) => {
   return {
     dailyAvailable: Date.now() >= new Date(next).getTime(),
     nextDailyAt: next,
-    dailyAmount: DAILY_AMOUNT,
+    dailyAmount: economy().dailyBonus,
     promos: user.promos,
   };
 });
@@ -2441,17 +2747,21 @@ app.post('/api/bonus/daily', async (req, reply) => {
   if (Date.now() < new Date(next).getTime()) {
     return reply.status(409).send({ error: 'Бонус уже получен сегодня', code: 'already_claimed' });
   }
-  applyBalance(user, DAILY_AMOUNT, 'bonus', 'капля дня');
+  const amount = economy().dailyBonus;
+  if (amount <= 0) {
+    return reply.status(409).send({ error: 'Ежедневный бонус сейчас выключен', code: 'bonus_disabled' });
+  }
+  applyBalance(user, amount, 'bonus', 'капля дня');
   user.dailyClaimedAt = new Date().toISOString();
   addHistory(user, {
     id: randomUUID(),
     kind: 'bonus',
     title: 'Ежедневный бонус',
-    value: DAILY_AMOUNT,
+    value: amount,
     at: new Date().toISOString(),
   });
   updateUser(user);
-  return { balance: user.balance, amount: DAILY_AMOUNT, nextDailyAt: nextDailyAt(user) };
+  return { balance: user.balance, amount, nextDailyAt: nextDailyAt(user) };
 });
 
 app.post('/api/bonus/promo', async (req, reply) => {
@@ -2519,6 +2829,37 @@ app.post('/api/me/trade-url', async (req, reply) => {
 });
 
 /* ─────────────────────────── честность ─────────────────────────── */
+
+/**
+ * Публичная статистика честности: сколько открытий, ставок и выданных предметов,
+ * какой фактический возврат. Считается по тем же оценкам цен, что видит игрок.
+ * Персональных данных нет — только агрегаты.
+ */
+app.get('/api/fair/stats', async (req, reply) => {
+  const everyone = allUsers();
+  const opens = everyone.reduce((sum, user) => sum + user.stats.opened, 0);
+  const wagered = everyone.reduce((sum, user) => sum + user.stats.spent, 0);
+  const won = everyone.reduce((sum, user) => sum + user.stats.won, 0);
+  const inventoryValue = everyone.reduce(
+    (sum, user) => sum + user.inventory.reduce((inner, entry) => inner + entry.item.price, 0),
+    0,
+  );
+  const biggest = everyone.reduce((best, user) => Math.max(best, user.stats.best), 0);
+  return sendCached(req, reply, {
+    generatedAt: new Date().toISOString(),
+    opens,
+    wagered,
+    won,
+    // Публичный RTP показываем только на выборке от 100 открытий: на десяти роллах он шумит и пугает.
+    rtp: opens >= 100 && wagered > 0 ? Math.round((won / wagered) * 1000) / 10 : null,
+    users: everyone.length,
+    players: everyone.filter((user) => user.stats.opened > 0).length,
+    inventoryValue,
+    biggest,
+    prices: priceSource,
+    economy: publicEconomy(economy()),
+  }, 60);
+});
 
 app.get('/api/fair', async (req, reply) => {
   const user = requireUser(req, reply);
@@ -2776,6 +3117,9 @@ function adminView(user: User, everyone: User[] = allUsers()) {
     inventory: user.inventory.length,
     inventoryValue: user.inventory.reduce((sum, entry) => sum + entry.item.price, 0),
     stats: user.stats,
+    xp: user.xp,
+    level: levelProgress(user.xp).level,
+    rakeback: rakebackOf(user.rakeback, economy().rakebackPercent),
     promos: user.promos,
     sessions: userSessionsCount(user.id),
     nonce: user.nonce,
@@ -2794,6 +3138,17 @@ function adminView(user: User, everyone: User[] = allUsers()) {
 app.get('/api/admin/overview', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const users = allUsers();
+  const spentTotal = users.reduce((sum, user) => sum + user.stats.spent, 0);
+  const wonTotal = users.reduce((sum, user) => sum + user.stats.won, 0);
+  const bonusCost = users.reduce(
+    (sum, user) =>
+      sum +
+      user.ledger
+        // «Стартовый баланс» — это dev-вход, а не маркетинговый расход: в P&L его не считаем.
+        .filter((entry) => entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс')
+        .reduce((inner, entry) => inner + entry.amount, 0),
+    0,
+  );
   return {
     totals: {
       users: users.length,
@@ -2806,9 +3161,12 @@ app.get('/api/admin/overview', async (req, reply) => {
       ),
       opened: users.reduce((sum, user) => sum + user.stats.opened, 0),
       upgrades: users.reduce((sum, user) => sum + user.stats.upgrades, 0),
-      spent: users.reduce((sum, user) => sum + user.stats.spent, 0),
-      won: users.reduce((sum, user) => sum + user.stats.won, 0),
+      spent: spentTotal,
+      won: wonTotal,
       deposits: users.reduce((sum, user) => sum + user.depositedTotal, 0),
+      bonusCost,
+      /** Маржа после выдачи скинов и всех бонусов — то, что реально остаётся до расходов на вывод. */
+      netRevenue: spentTotal - wonTotal - bonusCost,
       funnel: {
         registered: users.length,
         deposited: users.filter((user) => user.depositedTotal > 0).length,
@@ -2836,6 +3194,145 @@ app.get('/api/admin/overview', async (req, reply) => {
     audit: auditSnapshot(20),
     feed: feedSnapshot(8),
   };
+});
+
+/* ─────────────────────────── экономика в админке ─────────────────────────── */
+
+/** Сводка для панели: настройки + фактический RTP каждого кейса после применения. */
+function economyAdminPayload() {
+  const cfg = economy();
+  const cases = caseEconomy().map((entry) => {
+    const price = priceResolver(entry.id, entry.basePrice, entry.ev);
+    return {
+      id: entry.id,
+      name: entry.name,
+      basePrice: entry.basePrice,
+      ev: Math.round(entry.ev * 100) / 100,
+      price,
+      rtp: Math.round((entry.ev / price) * 1000) / 10,
+      margin: caseMargin(entry.ev, price),
+      manual: Number.isFinite(cfg.casePriceOverrides[entry.id]),
+    };
+  });
+  const avgRtp = cases.length ? cases.reduce((sum, entry) => sum + entry.rtp, 0) / cases.length : 0;
+  return {
+    config: cfg,
+    defaults: DEFAULT_ECONOMY,
+    cases,
+    summary: {
+      cases: cases.length,
+      avgRtp: Math.round(avgRtp * 10) / 10,
+      avgMargin: Math.round((100 - avgRtp) * 10) / 10,
+      contractRtp: Math.round(((cfg.contractBandLow + cfg.contractBandHigh) / 2) * 1000) / 10,
+      upgradeRtp: Math.round((1 - cfg.upgradeEdge) * 1000) / 10,
+      manualPrices: cases.filter((entry) => entry.manual).length,
+      // Сколько отдаём сверх ставок бонусами: рейкбек + дневной + средний уровень.
+      giveaways: {
+        rakebackPercent: cfg.rakebackPercent,
+        dailyBonus: cfg.dailyBonus,
+        welcomeBonus: cfg.welcomeBonus,
+      },
+    },
+  };
+}
+
+app.get('/api/admin/economy', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return economyAdminPayload();
+});
+
+/**
+ * Меняет экономику на живом сервере. Всё валидируется: испорченное значение
+ * не должно превратить RTP в 300 % или цену кейса в ноль.
+ */
+/**
+ * Деньги не прощают опечаток: вместо тихого clamp отклоняем конфиг, где число
+ * вне допустимого коридора (например, targetRtp = 90 вместо 0,90).
+ */
+const ECONOMY_RANGES: Record<string, [number, number]> = {
+  targetRtp: [0.8, 1.05],
+  sellbackRate: [0.5, 1],
+  upgradeEdge: [0, 0.3],
+  contractBandLow: [0.5, 0.95],
+  contractBandHigh: [1, 1.4],
+  dailyBonus: [0, 5000],
+  welcomeBonus: [0, 20000],
+  depositBonusPercent: [0, 100],
+  depositBonusMax: [0, 200000],
+  rakebackPercent: [0, 5],
+  levelReward: [0, 2000],
+  referralPercent: [0, 20],
+  referralL2Percent: [0, 10],
+};
+
+function validateEconomyInput(input: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  for (const [key, [min, max]] of Object.entries(ECONOMY_RANGES)) {
+    if (!(key in input) || input[key] === undefined || input[key] === null || input[key] === '') continue;
+    const value = Number(input[key]);
+    if (!Number.isFinite(value)) {
+      problems.push(`${key}: нужно число`);
+      continue;
+    }
+    if (value < min || value > max) problems.push(`${key}: допустимо ${min}–${max}, получено ${value}`);
+  }
+  const low = Number(input.contractBandLow ?? economy().contractBandLow);
+  const high = Number(input.contractBandHigh ?? economy().contractBandHigh);
+  if (Number.isFinite(low) && Number.isFinite(high) && high < low + 0.05) {
+    problems.push('contractBandHigh: верх вилки должен быть минимум на 5 п.п. выше низа');
+  }
+  return problems;
+}
+
+app.put('/api/admin/economy', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { config?: unknown };
+  const incoming = body.config && typeof body.config === 'object' ? body.config : body;
+  const patch = incoming as Record<string, unknown>;
+  const problems = validateEconomyInput(patch);
+  if (problems.length) {
+    return reply.status(400).send({
+      error: `Настройки не сохранены: ${problems.join('; ')}`,
+      code: 'economy_invalid',
+      warnings: problems,
+    });
+  }
+  const merged = { ...economy(), ...patch, updatedAt: new Date().toISOString(), updatedBy: 'admin' };
+  const normalized = normalizeEconomyConfig(merged);
+  if (normalized.warnings.length) {
+    return reply.status(400).send({
+      error: `Настройки не сохранены: ${normalized.warnings.join('; ')}`,
+      code: 'economy_invalid',
+      warnings: normalized.warnings,
+    });
+  }
+  const before = economy();
+  counters.economyUpdates += 1;
+  economyConfig = normalized.config;
+  saveSetting('economy', economyConfig);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'admin',
+    action: 'economy_updated',
+    detail: `режим ${before.casePriceMode}→${economyConfig.casePriceMode}, RTP ${before.targetRtp}→${economyConfig.targetRtp}, продажа ${before.sellbackRate}→${economyConfig.sellbackRate}`,
+  });
+  return { ok: true, warnings: normalized.warnings, ...economyAdminPayload() };
+});
+
+app.post('/api/admin/economy/reset', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const normalized = normalizeEconomyConfig({ ...DEFAULT_ECONOMY, updatedAt: new Date().toISOString(), updatedBy: 'admin' });
+  economyConfig = normalized.config;
+  saveSetting('economy', economyConfig);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'admin',
+    action: 'economy_reset',
+    detail: 'настройки экономики сброшены к значениям по умолчанию',
+  });
+  return { ok: true, ...economyAdminPayload() };
 });
 
 app.get('/api/admin/users', async (req, reply) => {
@@ -3168,17 +3665,32 @@ app.get('/api/admin/series', async (req, reply) => {
   const dayKey = (iso: string) => new Date(iso).toISOString().slice(0, 10);
   const buckets = new Map<
     string,
-    { date: string; stakes: number; sales: number; deposits: number; newUsers: number; active: Set<string> }
+    {
+      date: string;
+      stakes: number;
+      sales: number;
+      deposits: number;
+      bonuses: number;
+      /** Стоимость выданных предметов в день дропа — та же база, что в общей марже. */
+      payout: number;
+      newUsers: number;
+      active: Set<string>;
+    }
   >();
   for (let index = 0; index < days; index += 1) {
     const date = new Date(start.getTime() + index * 86_400_000).toISOString().slice(0, 10);
-    buckets.set(date, { date, stakes: 0, sales: 0, deposits: 0, newUsers: 0, active: new Set() });
+    buckets.set(date, { date, stakes: 0, sales: 0, deposits: 0, bonuses: 0, payout: 0, newUsers: 0, active: new Set() });
   }
 
   for (const user of allUsers()) {
     if (user.createdAt) {
       const bucket = buckets.get(dayKey(user.createdAt));
       if (bucket) bucket.newUsers += 1;
+    }
+    for (const entry of user.history) {
+      if (!['open', 'upgrade', 'contract', 'battle'].includes(entry.kind) || entry.value <= 0) continue;
+      const bucket = buckets.get(dayKey(entry.at));
+      if (bucket) bucket.payout += entry.value;
     }
     for (const entry of user.ledger) {
       const bucket = buckets.get(dayKey(entry.at));
@@ -3190,6 +3702,8 @@ app.get('/api/admin/series', async (req, reply) => {
         bucket.sales += entry.amount;
       } else if (entry.kind === 'deposit' && entry.amount > 0) {
         bucket.deposits += entry.amount;
+      } else if (entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс') {
+        bucket.bonuses += entry.amount;
       }
     }
   }
@@ -3203,7 +3717,11 @@ app.get('/api/admin/series', async (req, reply) => {
       deposits: bucket.deposits,
       newUsers: bucket.newUsers,
       active: bucket.active.size,
-      ggr: Math.max(0, bucket.stakes - bucket.sales),
+      bonuses: bucket.bonuses,
+      payout: bucket.payout,
+      // GGR — до бонусов; net — то, что остаётся площадке после выдачи предметов и бонусов.
+      ggr: bucket.stakes - bucket.payout,
+      net: bucket.stakes - bucket.payout - bucket.bonuses,
     }));
 
   return {
@@ -3215,6 +3733,8 @@ app.get('/api/admin/series', async (req, reply) => {
       deposits: series.reduce((sum, row) => sum + row.deposits, 0),
       newUsers: series.reduce((sum, row) => sum + row.newUsers, 0),
       ggr: series.reduce((sum, row) => sum + row.ggr, 0),
+      bonuses: series.reduce((sum, row) => sum + row.bonuses, 0),
+      net: series.reduce((sum, row) => sum + row.net, 0),
     },
   };
 });
@@ -3340,6 +3860,13 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_store_pending_writes', 'Изменений, ожидающих записи в хранилище', 'gauge', [['', pendingChanges()]]);
   metric('bubs_ledger_pending', 'Строк леджера, ожидающих записи', 'gauge', [['', ledgerPending()]]);
   metric('bubs_age_blocks_total', 'Отказы без подтверждения 18+', 'counter', [['', counters.ageBlocks]]);
+  metric('bubs_welcome_bonuses_total', 'Выданные приветственные бонусы', 'counter', [['', counters.welcomeBonuses]]);
+  metric('bubs_level_rewards_total', 'Выданные награды за уровни', 'counter', [['', counters.levelRewards]]);
+  metric('bubs_quest_claims_total', 'Полученные награды за квесты', 'counter', [['', counters.questClaims]]);
+  metric('bubs_rakeback_claims_total', 'Полученный рейкбек', 'counter', [['', counters.rakebackClaims]]);
+  metric('bubs_economy_updates_total', 'Изменения экономики из админки', 'counter', [['', counters.economyUpdates]]);
+  metric('bubs_economy_target_rtp', 'Целевой RTP кейсов, %', 'gauge', [['', Math.round(economy().targetRtp * 1000) / 10]]);
+  metric('bubs_xp_total', 'Суммарный опыт игроков', 'gauge', [['', users.reduce((sum, user) => sum + user.xp, 0)]]);
   metric('bubs_deposits_pending', 'Заявок на депозит в очереди', 'gauge', [['', allDeposits().filter((deposit) => deposit.status === 'pending').length]]);
   metric('bubs_tickets_open', 'Открытых обращений', 'gauge', [['', allTickets().filter((ticket) => ticket.status !== 'closed').length]]);
   reply.type('text/plain; version=0.0.4; charset=utf-8');
@@ -3479,6 +4006,10 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
     description: 'Баттлы 2–4 игрока: один кейс, победитель забирает все скины. Проверяемый сид и живые лобби.',
   },
   '/bonus': { title: 'Бонусы и промокоды — BUBS DROP', description: 'Ежедневная капля и промокоды на капли для кейсов CS2.' },
+  '/rewards': {
+    title: 'Уровни, квесты и рейкбек — BUBS DROP',
+    description: 'Уровень за оборот, три квеста дня, недельный рейкбек и партнёрская программа — все награды считаются сервером.',
+  },
   '/deposit': { title: 'Пополнение и приём скинов — BUBS DROP', description: 'Пополнение через ЮKassa и приём скинов из Steam-инвентаря.' },
   '/inventory': { title: 'Инвентарь и вывод — BUBS DROP', description: 'Ваши скины, история операций, вывод через Steam-обмен.' },
   '/fair': { title: 'Проверяемая честность — BUBS DROP', description: 'Формула ролла, сиды и nonce: проверьте любой дроп сами.' },
@@ -3612,6 +4143,7 @@ app.get('/sitemap.xml', async (req, reply) => {
     '/battles',
     '/top',
     '/bonus',
+    '/rewards',
     '/deposit',
     '/inventory',
     '/fair',

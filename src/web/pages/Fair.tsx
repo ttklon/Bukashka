@@ -2,22 +2,23 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import type { CaseDetails, CaseItem } from '../../shared/types.ts';
 import { pickCaseItem, unitFromHex, wearFromFloat } from '../../shared/provable.ts';
-import { CONTRACT_BAND_HIGH, CONTRACT_BAND_LOW, contractFactor } from '../../shared/economy.ts';
+import { contractFactor } from '../../shared/economy.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
+import { useEconomy } from '../lib/economy.ts';
 
-const upgradeSnippet = `fairChance = stakeValue / target.price
-chance     = clamp(fairChance * (1 - EDGE), 0.01, 0.9)   // EDGE = 5%
+const upgradeSnippet = (edgePercent: number) => `fairChance = stakeValue / target.price
+chance     = clamp(fairChance * (1 - EDGE), 0.01, 0.9)   // EDGE = ${edgePercent}%
 roll   = HMAC_SHA256(serverSeed, clientSeed + ":" + nonce + ":upgrade:" + targetId)
 u      = int(roll[0..8], 16) / 2^32
 
 u < chance -> желаемый предмет падает в инвентарь
 иначе      -> предметы из набора списываются`;
 
-const contractSnippet = `roll   = HMAC_SHA256(serverSeed, clientSeed + ":" + nonce + ":contract:" + stakeValue)
+const contractSnippet = (lowPercent: number, highPercent: number) => `roll   = HMAC_SHA256(serverSeed, clientSeed + ":" + nonce + ":contract:" + stakeValue)
 u      = int(roll[0..8], 16) / 2^32
-factor = 0.6 + 0.6 * u          // 60–120% от суммы набора, в среднем 90%
+factor = ${(lowPercent / 100).toFixed(2)} + ${((highPercent - lowPercent) / 100).toFixed(2)} * u   // ${lowPercent}–${highPercent}% от суммы набора, в среднем ${Math.round((lowPercent + highPercent) / 2)}%
 price  = round(stakeValue * factor)
 item   = ближайший предмет каталога к price`;
 
@@ -38,6 +39,19 @@ u < 0.9590  -> запрещённое    15,98%
 u < 0.9910  -> засекреченное   3,20%
 u < 0.9974  -> тайное          0,64%
 u < 1.0000  -> ★ редкое        0,26%`;
+
+interface FairStats {
+  generatedAt: string;
+  opens: number;
+  wagered: number;
+  won: number;
+  rtp: number | null;
+  users: number;
+  players: number;
+  inventoryValue: number;
+  biggest: number;
+  prices: { kind: string; updatedAt: string | null; source: string };
+}
 
 interface FairState {
   serverSeedHash: string;
@@ -214,6 +228,7 @@ function RollVerifier() {
 
 /** Раскладка: один ролл задаёт множитель, цену цели и, значит, ближайший предмет. */
 function ContractVerifier() {
+  const economy = useEconomy();
   const [serverSeed, setServerSeed] = useState('');
   const [clientSeed, setClientSeed] = useState('');
   const [nonce, setNonce] = useState('1');
@@ -242,7 +257,7 @@ function ContractVerifier() {
     try {
       // contract: provableRoll(secret, clientSeed, nonce, `contract:${stakeValue}`)
       const roll = await hmacHex(seed, `${client}:${index}:contract:${stake}`);
-      const factor = contractFactor(unitFromHex(roll, 0), CONTRACT_BAND_LOW, CONTRACT_BAND_HIGH);
+      const factor = contractFactor(unitFromHex(roll, 0), economy.contractBandLow, economy.contractBandHigh);
       const targetPrice = Math.max(1, Math.round(stake * factor));
       let hashOk: boolean | null = null;
       if (expectedHash.trim()) hashOk = (await sha256Hex(seed)) === expectedHash.trim().toLowerCase();
@@ -330,7 +345,7 @@ function ContractVerifier() {
             <div className="verifyItem">
               <div>
                 <b>множитель ×{result.factor.toFixed(3)}</b>
-                <span>вилка {Math.round(CONTRACT_BAND_LOW * 100)}–{Math.round(CONTRACT_BAND_HIGH * 100)}%</span>
+                <span>вилка {Math.round(economy.contractBandLow * 100)}–{Math.round(economy.contractBandHigh * 100)}%</span>
                 <em>цель ≈ {money(result.targetPrice)} ₽</em>
               </div>
             </div>
@@ -507,11 +522,17 @@ function BattleVerifier() {
 }
 
 export function Fair() {
+  const economy = useEconomy();
   const { user, setAuthOpen, toast } = useApp();
   const [fair, setFair] = useState<FairState | null>(null);
+  const [stats, setStats] = useState<FairStats | null>(null);
   const [seedInput, setSeedInput] = useState('');
   const [revealed, setRevealed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void api.get<FairStats>('/api/fair/stats').then(setStats).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -570,6 +591,37 @@ export function Fair() {
         Каждый ролл — HMAC-SHA256 от серверного сида, клиентского сида и nonce. Хеш серверного сида показывается
         заранее, сам сид раскрывается при ротации: так результат нельзя изменить задним числом.
       </p>
+
+      {stats && (
+        <section aria-label="Статистика площадки">
+          <div className="statTiles fairStats">
+            <div className="statTile">
+              <span>Открытий всего</span>
+              <b>{money(stats.opens)}</b>
+            </div>
+            <div className="statTile">
+              <span>Ставок в кейсах</span>
+              <b>{money(stats.wagered)}</b>
+            </div>
+            <div className="statTile">
+              <span>Выдано предметами</span>
+              <b>{money(stats.won)}</b>
+            </div>
+            <div className="statTile">
+              <span>Фактический возврат</span>
+              <b>{stats.rtp === null ? '—' : `${stats.rtp}%`}</b>
+            </div>
+            <div className="statTile">
+              <span>Лучший дроп</span>
+              <b>{money(stats.biggest)}</b>
+            </div>
+          </div>
+          <p className="fairNote">
+            Считается по {money(stats.users)} профилям и {money(stats.players)} играющим; цены предметов —{' '}
+            {stats.prices.kind === 'steam' ? 'снимок Steam Market' : 'оценка по редкости'}. Возврат — это стоимость выданных предметов к ставкам, а не выплаты деньгами: продажа в инвентаре идёт по текущей доле продажи. Процент показывается с 100 открытий — на меньшей выборке он шумит.
+          </p>
+        </section>
+      )}
 
       <div className="fairGrid">
         <div className="panel">
@@ -675,11 +727,11 @@ export function Fair() {
           </p>
         </div>
         <div className="panel">
-          <pre className="codeBlock">{contractSnippet}</pre>
+          <pre className="codeBlock">{contractSnippet(Math.round(economy.contractBandLow * 100), Math.round(economy.contractBandHigh * 100))}</pre>
           <ul className="noteList">
             <li>
               <Check size={15} aria-hidden="true" />
-              Средний возврат — 90% суммы: 10% маржи заложены в саму вилку, а не спрятаны в цене предметов.
+              Средний возврат — {Math.round(economy.contractRtp * 100)}% суммы: остальное заложено в саму вилку, а не спрятано в цене предметов.
             </li>
             <li>
               <Check size={15} aria-hidden="true" />
@@ -698,13 +750,13 @@ export function Fair() {
             </h2>
           </div>
           <p className="sectionNote">
-            Апгрейд не отдельная лотерея: честный шанс выводится из цен рынка, из него вычитается маржа 5% — она и
+            Апгрейд не отдельная лотерея: честный шанс выводится из цен рынка, из него вычитается маржа {Math.round(economy.upgradeEdge * 100)}% — она и
             есть заработок площадки. Исход считается тем же HMAC, контекст <code>upgrade:targetId</code> не даёт
             переиспользовать ролл кейса.
           </p>
         </div>
         <div className="panel">
-          <pre className="codeBlock">{upgradeSnippet}</pre>
+          <pre className="codeBlock">{upgradeSnippet(Math.round(economy.upgradeEdge * 100))}</pre>
           <ul className="noteList">
             <li>
               <Check size={15} aria-hidden="true" />

@@ -1,65 +1,118 @@
 /**
  * Отчёт по экономике: сколько в среднем возвращается игроку в каждом режиме.
- * Считает по тем же данным каталога, что видит сайт. Запуск: `npm run economy`.
+ * Считает по тем же данным каталога, что видит сайт, и по фактическим настройкам
+ * из `var/state.json` (если сервер уже запускался) или переменных окружения.
+ *
+ *   npm run economy
+ *
+ * Для Postgres-инсталляции настройки смотрите в админке: GET /api/admin/economy.
  */
+import { existsSync, readFileSync } from 'node:fs';
 import { listCases, rawCase } from '../src/shared/catalog.ts';
-import { CONTRACT_BAND_HIGH, CONTRACT_BAND_LOW } from '../src/shared/economy.ts';
+import {
+  DEFAULT_ECONOMY,
+  caseMargin,
+  casePriceOf,
+  contractRtp,
+  normalizeEconomyConfig,
+  type EconomyConfig,
+} from '../src/shared/economy-config.ts';
+import { xpForLevel } from '../src/shared/rewards.ts';
 
-const SALE_SHARE = 0.9;
-const UPGRADE_EDGE = Math.min(0.3, Math.max(0, Number(process.env.UPGRADE_EDGE ?? 0.05)));
-const DAILY = 150;
-const DEPOSIT_BONUS = 0.1;
+function settingsFromState(): Partial<EconomyConfig> | null {
+  const path = process.env.STATE_PATH ?? 'var/state.json';
+  if (!existsSync(path)) return null;
+  try {
+    const state = JSON.parse(readFileSync(path, 'utf8')) as { settings?: { economy?: Partial<EconomyConfig> } };
+    return state.settings?.economy ?? null;
+  } catch {
+    return null;
+  }
+}
 
-const rows = listCases().map((summary) => {
+const env = process.env;
+const fromEnv: Partial<EconomyConfig> = {
+  ...(env.ECONOMY_CASE_MODE === 'catalog' || env.ECONOMY_CASE_MODE === 'target-rtp'
+    ? { casePriceMode: env.ECONOMY_CASE_MODE }
+    : {}),
+  ...(env.ECONOMY_TARGET_RTP ? { targetRtp: Number(env.ECONOMY_TARGET_RTP) } : {}),
+  ...(env.SELLBACK_RATE ? { sellbackRate: Number(env.SELLBACK_RATE) } : {}),
+  ...(env.UPGRADE_EDGE ? { upgradeEdge: Number(env.UPGRADE_EDGE) } : {}),
+  ...(env.RAKEBACK_PERCENT ? { rakebackPercent: Number(env.RAKEBACK_PERCENT) } : {}),
+};
+
+const stored = settingsFromState();
+const { config } = normalizeEconomyConfig({ ...DEFAULT_ECONOMY, ...fromEnv, ...(stored ?? {}) });
+const source = stored ? 'из настроек сервера (var/state.json)' : 'значения по умолчанию + env';
+
+const cases = listCases().map((summary) => {
   const record = rawCase(summary.id);
   const ev = record ? record.contents.reduce((sum, item) => sum + item.chance * item.price, 0) : 0;
+  const price = casePriceOf(summary.id, summary.price, ev, config);
   return {
     name: summary.name,
-    price: summary.price,
+    basePrice: summary.price,
+    price,
     ev,
-    openRtp: ev / summary.price,
-    saleRtp: (ev * SALE_SHARE) / summary.price,
+    rtp: price > 0 ? ev / price : 0,
+    margin: caseMargin(ev, price),
   };
 });
 
-rows.sort((a, b) => a.saleRtp - b.saleRtp);
+cases.sort((a, b) => a.rtp - b.rtp);
+const avg = (pick: (row: (typeof cases)[number]) => number) =>
+  cases.reduce((sum, row) => sum + pick(row), 0) / Math.max(1, cases.length);
 
-const avg = (pick: (row: (typeof rows)[number]) => number) => rows.reduce((sum, row) => sum + pick(row), 0) / rows.length;
-const contractRtp = (CONTRACT_BAND_LOW + CONTRACT_BAND_HIGH) / 2;
-const upgradeRtp = 1 - UPGRADE_EDGE;
+const openRtp = avg((row) => row.rtp);
+const saleRtp = avg((row) => row.rtp * config.sellbackRate);
+const upgradeRtp = 1 - config.upgradeEdge;
+const contract = contractRtp(config);
 
-console.log('Кейсы (42): возврат игроку, если он сразу продаёт дроп за 90%');
-for (const row of rows.slice(0, 5)) {
-  console.log(`  низкий  ${row.name.padEnd(32)} цена ${String(row.price).padStart(4)}  EV ${row.ev.toFixed(1).padStart(6)}  возврат ${(row.saleRtp * 100).toFixed(1)}%`);
+console.log(`BUBS DROP · экономика (${source})\n`);
+console.log('Кейсы (42)');
+for (const row of cases.slice(0, 4)) {
+  console.log(
+    `  низкий  ${row.name.padEnd(30)} цена ${String(row.price).padStart(5)}  EV ${row.ev.toFixed(1).padStart(7)}  RTP ${(row.rtp * 100).toFixed(1)}%`,
+  );
 }
-for (const row of rows.slice(-3)) {
-  console.log(`  высокий ${row.name.padEnd(32)} цена ${String(row.price).padStart(4)}  EV ${row.ev.toFixed(1).padStart(6)}  возврат ${(row.saleRtp * 100).toFixed(1)}%`);
+for (const row of cases.slice(-3)) {
+  console.log(
+    `  высокий ${row.name.padEnd(30)} цена ${String(row.price).padStart(5)}  EV ${row.ev.toFixed(1).padStart(7)}  RTP ${(row.rtp * 100).toFixed(1)}%`,
+  );
 }
+console.log(`\n  режим цены: ${config.casePriceMode}, цель RTP ${(config.targetRtp * 100).toFixed(1)}%`);
+console.log(`  средний RTP при открытии: ${(openRtp * 100).toFixed(1)}%`);
+console.log(`  средний RTP после продажи за ${(config.sellbackRate * 100).toFixed(0)}%: ${(saleRtp * 100).toFixed(1)}%`);
+console.log(`  средняя маржа площадки до бонусов: ${(100 - openRtp * 100).toFixed(1)}%`);
 
-const caseRtp = avg((row) => row.saleRtp);
-console.log(`\nСредний возврат кейсов после продажи: ${(caseRtp * 100).toFixed(1)}%`);
-console.log(`  до продажи (EV/цена): ${(avg((row) => row.openRtp) * 100).toFixed(1)}%, продажа забирает ${((1 - SALE_SHARE) * 100).toFixed(0)}%`);
-console.log(`Апгрейд: ${(upgradeRtp * 100).toFixed(1)}% (комиссия ${(UPGRADE_EDGE * 100).toFixed(1)}%)`);
-console.log(`Раскладка: ${(contractRtp * 100).toFixed(1)}% (вилка ${CONTRACT_BAND_LOW * 100}–${CONTRACT_BAND_HIGH * 100}%)`);
-console.log(`\nБонусы сверху: капля дня ${DAILY} и +${(DEPOSIT_BONUS * 100).toFixed(0)}% к первому депозиту`);
+console.log('\nДругие режимы');
+console.log(`  апгрейд: ${(upgradeRtp * 100).toFixed(1)}% (комиссия ${(config.upgradeEdge * 100).toFixed(1)}%)`);
+console.log(
+  `  раскладка: ${(contract * 100).toFixed(1)}% (вилка ${(config.contractBandLow * 100).toFixed(0)}–${(config.contractBandHigh * 100).toFixed(0)}%)`,
+);
+console.log(
+  `  рейкбек: ${config.rakebackPercent}% оборота, капля дня ${config.dailyBonus}, приветственный ${config.welcomeBonus}`,
+);
+console.log(`  уровень 2 наступает на ${xpForLevel(2)} XP, награда за уровень ${config.levelReward}`);
 
 const mix = [
-  { mode: 'кейсы', share: 0.6, rtp: caseRtp },
+  { mode: 'кейсы', share: 0.6, rtp: saleRtp },
   { mode: 'апгрейд', share: 0.25, rtp: upgradeRtp },
-  { mode: 'раскладки', share: 0.15, rtp: contractRtp },
+  { mode: 'раскладки', share: 0.15, rtp: contract },
 ];
-const rtp = mix.reduce((sum, entry) => sum + entry.share * entry.rtp, 0);
-console.log('\nСценарий 60/25/15 (кейсы/апгрейд/раскладки):');
+const blended = mix.reduce((sum, entry) => sum + entry.share * entry.rtp, 0);
+console.log('\nСценарий 60/25/15 (кейсы/апгрейд/раскладки)');
 for (const entry of mix) console.log(`  ${entry.mode.padEnd(10)} доля ${(entry.share * 100).toFixed(0)}%  возврат ${(entry.rtp * 100).toFixed(1)}%`);
-console.log(`  итого RTP ${(rtp * 100).toFixed(1)}%, маржа площадки ${((1 - rtp) * 100).toFixed(1)}% до бонусов`);
+console.log(`  итого RTP ${(blended * 100).toFixed(1)}%, маржа ${((1 - blended) * 100).toFixed(1)}% до бонусов`);
 
-const targets = [0.92, 0.94, 0.96];
-console.log('\nСколько поднять цены кейсов, чтобы выйти на целевой RTP (остальное без изменений):');
-for (const target of targets) {
-  const factor = caseRtp / target;
-  console.log(`  RTP ${(target * 100).toFixed(0)}% → цены ×${factor.toFixed(3)} (+${((factor - 1) * 100).toFixed(1)}%)`);
-}
-console.log('\nИли снизить долю продажи:');
-for (const share of [0.85, 0.8, 0.75]) {
-  console.log(`  продажа ${(share * 100).toFixed(0)}% → возврат кейсов ${(avg((row) => (row.ev * share) / row.price) * 100).toFixed(1)}%`);
-}
+// Рейкбек и уровни — подарки сверху: они повышают возврат, а не маржу.
+const giftRtp = (config.rakebackPercent / 100) * 0.6;
+console.log(
+  `  рейкбек ${config.rakebackPercent}% на долю кейсов добавляет ${(giftRtp * 100).toFixed(2)} п.п. RTP → маржа ${((1 - blended - giftRtp) * 100).toFixed(1)}%`,
+);
+console.log('\nЧто менять, если маржа мала:');
+console.log('  1) targetRtp в админке → ниже (например 0,90);');
+console.log('  2) sellbackRate → ниже (0,85);');
+console.log('  3) upgradeEdge / вилка раскладки;');
+console.log('  4) урезать бонусы: welcomeBonus, dailyBonus, rakebackPercent.');
+console.log('\nИзменить можно без пересборки: /admin → «Экономика площадки».');

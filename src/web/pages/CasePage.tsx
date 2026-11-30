@@ -6,6 +6,7 @@ import { Link, navigate } from '../lib/router.tsx';
 import { dateRu, floatText, money, percent, RARITY_RU, RARITY_TINT, shortName, WEAR_RU } from '../lib/format.ts';
 import { tick, winSound } from '../lib/sound.ts';
 import { useApp } from '../state.tsx';
+import { useEconomy } from '../lib/economy.ts';
 import { Coins, DropGlyph } from '../components/Coins.tsx';
 
 const TIER_ORDER: Rarity[] = ['Extraordinary', 'Covert', 'Classified', 'Restricted', 'Mil-Spec Grade'];
@@ -106,6 +107,7 @@ function OpeningOverlay({
   onClose: () => void;
 }) {
   const { user, setUser, refresh, toast, setDepositOpen, setAuthOpen } = useApp();
+  const economy = useEconomy();
   const [result, setResult] = useState<OpenResult | null>(null);
   const [batch, setBatch] = useState<OpenBatchResult | null>(null);
   const [phase, setPhase] = useState<'spin' | 'result'>(fast ? 'result' : 'spin');
@@ -227,7 +229,7 @@ function OpeningOverlay({
     try {
       const payload = await api.post<{ balance: number }>(`/api/inventory/${result.item.uid}/sell`);
       if (user) setUser({ ...user, balance: payload.balance });
-      toast(`Продано за ${money(Math.round(result.item.item.price * 0.9))} капель`, 'ok');
+      toast(`Продано за ${money(Math.round(result.item.item.price * economy.sellbackRate))} капель`, 'ok');
       void refresh();
       onClose();
     } catch {
@@ -324,7 +326,7 @@ function OpeningOverlay({
                 </div>
                 <div className="resultActions">
                   <button className="btn btnGreen btnSm" onClick={() => void sell()} disabled={busy}>
-                    Продать за {money(Math.round(result.item.item.price * 0.9))}
+                    Продать за {money(Math.round(result.item.item.price * economy.sellbackRate))}
                   </button>
                   <button className="btn btnSm" onClick={onClose} disabled={busy}>
                     Оставить в инвентаре
@@ -386,6 +388,7 @@ function OpeningOverlay({
 /* ─────────────────────────── страница ─────────────────────────── */
 
 export function CasePage({ id }: { id: string }) {
+  const economy = useEconomy();
   const { user, requireUser, setDepositOpen, toast } = useApp();
   const [data, setData] = useState<CaseDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -579,7 +582,7 @@ export function CasePage({ id }: { id: string }) {
         </li>
         <li>
           <Check size={15} aria-hidden="true" />
-          Продажа в один клик: 90% цены сразу на баланс.
+          Продажа в один клик: {Math.round(economy.sellbackRate * 100)}% цены сразу на баланс.
         </li>
         <li>
           <Check size={15} aria-hidden="true" />

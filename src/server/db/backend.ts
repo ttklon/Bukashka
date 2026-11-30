@@ -31,6 +31,8 @@ export interface Persisted {
   tickets: Ticket[];
   battles: Battle[];
   promos: PromoCode[];
+  /** Настройки владельца (экономика, фичефлаги) — один документ на ключ. */
+  settings?: Record<string, unknown>;
 }
 
 export interface DirtyState {
@@ -45,6 +47,7 @@ export interface DirtyState {
   promos: Set<string>;
   feed: Set<string>;
   audit: Set<string>;
+  settings: Set<string>;
 }
 
 export function emptyDirty(): DirtyState {
@@ -60,6 +63,7 @@ export function emptyDirty(): DirtyState {
     promos: new Set(),
     feed: new Set(),
     audit: new Set(),
+    settings: new Set(),
   };
 }
 
@@ -75,7 +79,8 @@ export function dirtyCount(dirty: DirtyState): number {
     dirty.battles.size +
     dirty.promos.size +
     dirty.feed.size +
-    dirty.audit.size
+    dirty.audit.size +
+    dirty.settings.size
   );
 }
 
@@ -285,7 +290,7 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
     kind: 'postgres',
 
     async load() {
-      const [users, sessions, seeds, invoices, deposits, tickets, battles, promos, feed, audit] = await Promise.all([
+      const [users, sessions, seeds, invoices, deposits, tickets, battles, promos, feed, audit, settings] = await Promise.all([
         pool.query('select doc from users'),
         pool.query('select token, user_id, created_at, expires_at from sessions'),
         pool.query('select user_id, seed from server_seeds'),
@@ -296,6 +301,7 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
         pool.query('select doc from promo_codes'),
         pool.query('select doc from feed_events order by created_at desc limit $1', [FEED_LIMIT]),
         pool.query('select doc from audit_log order by created_at desc limit $1', [AUDIT_LIMIT]),
+        pool.query('select key, doc from app_settings'),
       ]);
       return {
         users: users.rows.map((row) => row.doc as User),
@@ -320,6 +326,7 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
         promos: promos.rows.map((row) => row.doc as PromoCode),
         feed: feed.rows.map((row) => row.doc as DropEvent),
         audit: audit.rows.map((row) => row.doc as AuditEntry),
+        settings: Object.fromEntries(settings.rows.map((row) => [String(row.key), row.doc])),
       };
     },
 
@@ -369,6 +376,16 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
         for (const id of dirty.audit) {
           const entry = snapshot.audit.find((item) => item.id === id);
           if (entry) await insertAudit(client, entry);
+        }
+        for (const key of dirty.settings) {
+          const value = snapshot.settings?.[key];
+          if (value !== undefined) {
+            await client.query(
+              `insert into app_settings (key, doc, updated_at) values ($1, $2::jsonb, now())
+               on conflict (key) do update set doc = excluded.doc, updated_at = now()`,
+              [key, JSON.stringify(value)],
+            );
+          }
         }
         for (const row of ledger) {
           await client.query(
