@@ -75,6 +75,14 @@ function normalizeUser(raw: User): User {
       contracts: raw.stats?.contracts ?? 0,
     },
     dailyClaimedAt: raw.dailyClaimedAt ?? null,
+    freeCaseAt: raw.freeCaseAt ?? null,
+    freeCaseWagerBase: Math.max(0, Math.round(Number(raw.freeCaseWagerBase) || 0)),
+    freeCaseLog: Array.isArray(raw.freeCaseLog)
+      ? raw.freeCaseLog
+          .filter((entry) => entry && typeof entry.at === 'string')
+          .slice(0, 90)
+          .map((entry) => ({ at: entry.at, value: Math.max(0, Math.round(Number(entry.value) || 0)) }))
+      : [],
     promos: raw.promos ?? [],
     blocked: raw.blocked ?? false,
     withdrawals: raw.withdrawals ?? [],
@@ -292,6 +300,9 @@ export function createUser(input: {
     serverSeedHash: hash256(serverSeed),
     nonce: 0,
     dailyClaimedAt: null,
+    freeCaseAt: null,
+    freeCaseWagerBase: 0,
+    freeCaseLog: [],
     promos: [],
     blocked: false,
     withdrawals: [],

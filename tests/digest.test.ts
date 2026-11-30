@@ -28,6 +28,14 @@ test('дайджест: считает GGR, NET и очередь', () => {
   assert.match(text, /30\.11 · 09:00 UTC/);
 });
 
+test('дайджест: показывает кейс дня только когда были выдачи', () => {
+  const quiet = buildOwnerDigest(base);
+  assert.doesNotMatch(quiet, /кейс дня/);
+
+  const active = buildOwnerDigest({ ...base, freeCaseClaims: 12, freeCaseValue: 1_180 });
+  assert.match(active, /кейс дня 12 · выдано 1\s180/);
+});
+
 test('дайджест: ограничивает алерты и не пропускает мусор', () => {
   const text = buildOwnerDigest({
     ...base,

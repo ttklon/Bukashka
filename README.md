@@ -45,6 +45,9 @@
 - **Приветственный бонус** (`WELCOME_BONUS`, по умолчанию 300) и онбординг на главной: 18+ → бонус → кейс → инвентарь.
 - **Партнёрка 2 уровня**: 5% от первого пополнения приглашённого + 2% тому, кто привёл партнёра; статистика,
   клики по ссылке и список приглашённых на `/rewards`.
+- **Кейс дня** (`/daily`, `GET /api/bonus/free-case`): бесплатный кейс с EV ≈ 100 после депозита от 500
+  и 2 000 оборота после прошлой выдачи, не чаще раза в 24 часа. Гость видит витрину и условия;
+  база, пороги и кулдаун — `FREE_CASE*` в env. Выдачи и стоимость — в автопилоте и дайджесте.
 - Открытие кейса: серверный ролл по HMAC-SHA256, рулетка на 62 слота, тактильный звук на каждом слоте, экран результата.
 - Мультиоткрытие ×2/×3/×5 одной кнопкой: сетка дропов, суммарная стоимость, «продать всё».
 - Валюта «капли»: пополнение рублями 1:1 через ЮKassa, обратного обмена нет — вывести можно только скины.
@@ -139,10 +142,10 @@ npm run loadtest -- --play --users 24 --seconds 10   # открытия кейс
 `DATABASE_URL`, схема накатывается `npm run db:migrate` (идемпотентно, `--dry` для проверки). Подробности —
 [`docs/DEPLOY.md`](docs/DEPLOY.md#хранилище-postgres).
 
-Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/contract` · `/bonus` · `/rewards` · `/vip` · `/partners` · `/inventory` · `/deposit` · `/battles` · `/battle/:id` · `/fair` (проверка ролла в браузере) · `/how` · `/legal` · `/admin`.
+Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/contract` · `/bonus` · `/rewards` · `/vip` · `/partners` · `/daily` · `/inventory` · `/deposit` · `/battles` · `/battle/:id` · `/fair` (проверка ролла в браузере) · `/how` · `/legal` · `/admin`.
 
 API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/api/items`, `/api/items/nearest`,
-`/api/bonus`, `/api/bonus/daily`, `/api/bonus/promo`, `/api/me`, `/api/me/trade-url`, `/api/fair`,
+`/api/bonus`, `/api/bonus/daily`, `/api/bonus/promo`, `/api/bonus/free-case`, `/api/bonus/free-case/open`, `/api/me`, `/api/me/trade-url`, `/api/fair`,
 `/api/withdrawals`, `/api/withdrawals/:id/cancel`, `/api/inventory/:uid/withdraw`, `/api/contract`,
 `/api/cases/:id/open-batch`,
 `/api/wallet/invoices`, `/api/wallet/webhook`, `/api/steam/inventory`, `/api/deposits`,

@@ -15539,3 +15539,624 @@ html[data-motion='reduced'] .vipTierCard.is-current {
     transition: none;
   }
 }
+
+/* ══════════════════════════════════════════════════════════════════
+   Кейс дня
+   Бесплатный кейс как возврат маржи, а не «подарок за вход».
+   Плакатная типографика, один акцент, жёсткие края и никакого стекла.
+   ══════════════════════════════════════════════════════════════════ */
+
+.dailyPage {
+  --daily-accent: var(--mint);
+  --daily-ink: #f2f0e8;
+}
+
+.dailyHero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(300px, 0.96fr);
+  gap: clamp(1.4rem, 1rem + 4vw, 4rem);
+  align-items: center;
+  padding-block: clamp(1.4rem, 1rem + 3vw, 3.2rem) clamp(1.8rem, 1.4rem + 3vw, 3.4rem);
+  border-block-end: 1px solid var(--line);
+}
+
+.dailyHeroCopy h1 {
+  max-width: 10ch;
+  margin-block: 0.85rem 1rem;
+  font-family: var(--font-display);
+  font-size: clamp(2.6rem, 1.5rem + 4vw, 5rem);
+  line-height: 0.9;
+  letter-spacing: -0.06em;
+}
+
+.dailyHeroCopy h1 em {
+  font-style: normal;
+  color: var(--daily-accent);
+}
+
+.dailyHeroCopy > p {
+  max-width: 56ch;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.65;
+}
+
+.dailyHeroMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+  margin-block-start: 1.15rem;
+  color: var(--muted);
+  font-size: 0.67rem;
+}
+
+.dailyHeroMeta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.dailyHeroMeta svg {
+  color: var(--daily-accent);
+}
+
+/* Коробка: собрана из полос и печати, без фотографии чужого кейса. */
+.dailyCrate {
+  position: relative;
+  width: min(100%, 370px);
+  aspect-ratio: 1.18;
+  margin-inline: auto;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  border: 1px solid color-mix(in oklab, var(--daily-accent) 46%, var(--line));
+  background:
+    repeating-linear-gradient(90deg, transparent 0 34px, rgb(0 0 0 / 0.22) 34px 36px),
+    repeating-linear-gradient(0deg, transparent 0 34px, rgb(0 0 0 / 0.22) 34px 36px),
+    linear-gradient(145deg, #171c15, #0b0e0a 64%);
+  clip-path: polygon(0 0, calc(100% - 34px) 0, 100% 34px, 100% 100%, 0 100%);
+  box-shadow:
+    inset 0 0 0 10px rgb(0 0 0 / 0.24),
+    0 36px 70px -46px color-mix(in oklab, var(--daily-accent) 70%, transparent);
+}
+
+.dailyCrate::before,
+.dailyCrate::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.dailyCrate::before {
+  inset: 12% -12% auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--daily-accent), transparent);
+  opacity: 0.55;
+}
+
+.dailyCrate::after {
+  inset: auto -8% 8% auto;
+  width: 46%;
+  height: 46%;
+  background: radial-gradient(circle, color-mix(in oklab, var(--daily-accent) 18%, transparent), transparent 68%);
+  filter: blur(8px);
+}
+
+.dailyCrateStripe {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 14px;
+  background: var(--daily-accent);
+}
+
+.dailyCrateLabel {
+  position: absolute;
+  inset: 0;
+  padding: 1.1rem 1.2rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  font-family: var(--font-display);
+  text-transform: uppercase;
+}
+
+.dailyCrateLabel > span {
+  align-self: flex-end;
+  font-size: 0.54rem;
+  letter-spacing: 0.2em;
+  color: color-mix(in oklab, var(--daily-accent) 80%, var(--ink));
+}
+
+.dailyCrateLabel b {
+  font-size: clamp(4.5rem, 3rem + 6vw, 7.5rem);
+  line-height: 0.7;
+  letter-spacing: -0.09em;
+  color: var(--daily-ink);
+}
+
+.dailyCrateLabel small {
+  font-size: 0.58rem;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+}
+
+.dailyCrateBody {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  margin-block-start: 2.3rem;
+  color: var(--daily-accent);
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  letter-spacing: 0.22em;
+}
+
+.dailyCrateSeal {
+  position: absolute;
+  inset: auto 1rem 1rem auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.36rem 0.55rem;
+  border: 1px solid color-mix(in oklab, var(--daily-accent) 40%, var(--line));
+  color: var(--daily-accent);
+  font-size: 0.61rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+/* Условия */
+
+.dailyGates {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 1px;
+  background: var(--line);
+  border-block-end: 1px solid var(--line);
+}
+
+.dailyGate {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.65rem 0.8rem;
+  align-items: start;
+  padding: 1.05rem 1.1rem;
+  background: var(--bg);
+}
+
+.dailyGateIcon {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.dailyGate.isReady .dailyGateIcon {
+  border-color: color-mix(in oklab, var(--daily-accent) 50%, var(--line));
+  color: var(--daily-accent);
+}
+
+.dailyGate > div {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.dailyGate > div > span:first-child {
+  font-size: 0.56rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.dailyGate b {
+  font-size: 0.9rem;
+  line-height: 1.3;
+}
+
+.dailyGate p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+.dailyGate > .btn {
+  grid-column: 2;
+  justify-self: start;
+  margin-block-start: 0.15rem;
+}
+
+.dailyProgress {
+  display: block;
+  height: 3px;
+  margin-block-start: 0.35rem;
+  background: color-mix(in oklab, var(--line) 70%, transparent);
+}
+
+.dailyProgress i {
+  display: block;
+  height: 100%;
+  background: var(--daily-accent);
+  transition: width 240ms ease-out;
+}
+
+/* Содержимое и действие */
+
+.dailyDesk {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(280px, 0.75fr);
+  gap: clamp(1.2rem, 1rem + 2vw, 2rem);
+  padding-block: clamp(1.6rem, 1.2rem + 3vw, 2.8rem);
+}
+
+.dailyPoolHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding-block-end: 0.8rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.dailyPoolHead h2 {
+  margin-block-start: 0.25rem;
+  font-family: var(--font-display);
+  font-size: clamp(1.4rem, 1.1rem + 1.2vw, 2rem);
+  letter-spacing: -0.04em;
+}
+
+.dailyPoolHint {
+  color: var(--muted);
+  font-size: 0.66rem;
+  letter-spacing: 0.04em;
+}
+
+.dailyTopGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin-block-start: 1px;
+  background: var(--line);
+}
+
+.dailyTopItem {
+  position: relative;
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.75rem 0.75rem 0.8rem;
+  background: color-mix(in oklab, var(--panel) 72%, var(--bg));
+  border-block-start: 2px solid var(--tier, var(--line));
+}
+
+.dailyTopImage {
+  display: grid;
+  place-items: center;
+  height: 78px;
+  color: var(--muted);
+}
+
+.dailyTopImage img {
+  max-width: 100%;
+  max-height: 78px;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 14px rgb(0 0 0 / 0.32));
+}
+
+.dailyTopTier {
+  font-size: 0.54rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tier, var(--muted));
+}
+
+.dailyTopItem b {
+  overflow: hidden;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dailyTopFoot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-block-start: auto;
+}
+
+.dailyTopFoot em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.72rem;
+  color: var(--daily-ink);
+}
+
+.dailyTopFoot small {
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.dailyPoolNote {
+  max-width: 66ch;
+  margin-block-start: 0.8rem;
+  color: var(--muted);
+  font-size: 0.68rem;
+  line-height: 1.55;
+}
+
+.dailyEmpty {
+  display: grid;
+  justify-items: center;
+  gap: 0.35rem;
+  padding: 2.5rem 1rem;
+  border: 1px dashed var(--line);
+  color: var(--muted);
+  text-align: center;
+}
+
+.dailyEmpty b {
+  color: var(--ink);
+  font-size: 0.85rem;
+}
+
+.dailyEmpty p {
+  max-width: 40ch;
+  margin: 0;
+  font-size: 0.72rem;
+}
+
+.dailyAction {
+  align-self: start;
+  position: sticky;
+  top: 86px;
+  display: grid;
+  gap: 0.6rem;
+  padding: 1.2rem 1.15rem 1.05rem;
+  border: 1px solid color-mix(in oklab, var(--daily-accent) 30%, var(--line));
+  background:
+    linear-gradient(160deg, color-mix(in oklab, var(--daily-accent) 7%, transparent), transparent 55%),
+    #0c0f0b;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%);
+}
+
+.dailyActionKicker {
+  font-size: 0.57rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--daily-accent);
+}
+
+.dailyAction h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  letter-spacing: -0.045em;
+}
+
+.dailyAction > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+
+.dailyAction .btnBlock {
+  margin-block-start: 0.25rem;
+}
+
+.dailyActionTimer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.dailyActionFoot {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: color-mix(in oklab, var(--muted) 80%, transparent);
+  font-size: 0.62rem;
+}
+
+.dailyWin {
+  display: grid;
+  gap: 0.45rem;
+  justify-items: start;
+}
+
+.dailyWinImage {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 150px;
+  margin-block: 0.3rem;
+  background:
+    radial-gradient(60% 70% at 50% 60%, color-mix(in oklab, var(--daily-accent) 14%, transparent), transparent 70%),
+    #080a07;
+  border: 1px solid var(--line);
+}
+
+.dailyWinImage img {
+  max-width: 86%;
+  max-height: 132px;
+  object-fit: contain;
+}
+
+.dailyWin h2 {
+  font-size: 1.15rem;
+  line-height: 1.25;
+}
+
+.dailyWin > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.dailyWinActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-block-start: 0.3rem;
+}
+
+.dailyWinNote {
+  color: var(--muted);
+  font-size: 0.64rem;
+  line-height: 1.5;
+}
+
+/* Условия без звёздочек */
+
+.dailyFine {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: clamp(1rem, 0.8rem + 2vw, 2.4rem);
+  padding-block: clamp(1.5rem, 1.2rem + 2vw, 2.2rem);
+  border-block-start: 1px solid var(--line);
+}
+
+.dailyFineMark {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 0.4rem;
+  color: var(--daily-accent);
+}
+
+.dailyFineMark span {
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.dailyFine h2 {
+  margin-block-end: 0.55rem;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  letter-spacing: -0.03em;
+}
+
+.dailyFine ul {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dailyFine li {
+  position: relative;
+  padding-inline-start: 0.95rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.55;
+}
+
+.dailyFine li::before {
+  content: '';
+  position: absolute;
+  inset: 0.52rem auto auto 0;
+  width: 4px;
+  height: 4px;
+  background: var(--daily-accent);
+}
+
+@media (max-width: 980px) {
+  .dailyHero {
+    grid-template-columns: minmax(0, 1fr) minmax(250px, 0.8fr);
+  }
+
+  .dailyDesk {
+    grid-template-columns: 1fr;
+  }
+
+  .dailyAction {
+    position: static;
+  }
+
+  .dailyGates {
+    grid-template-columns: 1fr;
+  }
+
+  .dailyGate {
+    border-block-start: 1px solid var(--line);
+  }
+
+  .dailyGate:first-child {
+    border-block-start: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .dailyHero {
+    grid-template-columns: 1fr;
+  }
+
+  .dailyCrate {
+    width: min(100%, 320px);
+  }
+
+  .dailyTopGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dailyFine {
+    grid-template-columns: 1fr;
+  }
+
+  .dailyFineMark {
+    display: flex;
+    align-items: center;
+  }
+}
+
+@media (max-width: 480px) {
+  .dailyHeroCopy h1 {
+    font-size: clamp(2.5rem, 13vw, 3.4rem);
+  }
+
+  .dailyTopGrid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .dailyTopItem {
+    padding: 0.6rem;
+  }
+
+  .dailyTopImage,
+  .dailyTopImage img {
+    height: 64px;
+    max-height: 64px;
+  }
+
+  .dailyTopItem b {
+    font-size: 0.68rem;
+  }
+}
+
+.modeCardDaily {
+  border-color: color-mix(in oklab, var(--mint) 32%, var(--line));
+  background:
+    repeating-linear-gradient(-45deg, transparent 0 22px, color-mix(in oklab, var(--mint) 2.6%, transparent) 22px 23px),
+    radial-gradient(130% 130% at 0% 0%, color-mix(in oklab, var(--mint) 10%, transparent), transparent 62%),
+    var(--surface);
+}
+
+.modeCardDaily .modeKicker,
+.modeCardDaily .modeCta {
+  color: var(--mint);
+}

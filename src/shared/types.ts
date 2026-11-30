@@ -140,6 +140,8 @@ export interface HistoryEntry {
   id: string;
   kind: 'open' | 'upgrade' | 'contract' | 'sale' | 'bonus' | 'withdraw' | 'deposit' | 'battle' | 'mines' | 'plinko' | 'dice' | 'crash' | 'wheel';
   title: string;
+  /** Кейс-источник для отчётов; 'daily' — бесплатный кейс дня. */
+  caseId?: string;
   item?: Item;
   value: number;
   at: string;
@@ -170,6 +172,12 @@ export interface User {
   serverSeedHash: string;
   nonce: number;
   dailyClaimedAt: string | null;
+  /** Последняя выдача «Кейса дня»; null — ещё не получал. */
+  freeCaseAt?: string | null;
+  /** Снимок stats.spent на момент прошлой выдачи: нужен оборот после неё. */
+  freeCaseWagerBase?: number;
+  /** Журнал выдач кейса дня: переживает продажу предмета и обрезку истории. */
+  freeCaseLog?: { at: string; value: number }[];
   promos: string[];
   blocked: boolean;
   withdrawals: WithdrawalRequest[];

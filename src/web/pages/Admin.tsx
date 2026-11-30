@@ -210,6 +210,13 @@ interface Autopilot {
   automation: { enabled: boolean; battleTtlMinutes: number; priceSyncAuto: boolean; digestHour: number; startedAt: string | null };
   today: AutopilotMoney;
   week: AutopilotMoney;
+  freeCase: {
+    enabled: boolean;
+    claims: number;
+    value: number;
+    rules: { minDeposit: number; minWager: number; cooldownHours: number };
+    baseEv: number;
+  };
   queues: {
     pendingWithdrawals: number;
     oldestWithdrawalHours: number;
@@ -914,6 +921,12 @@ export function Admin() {
             <div>
               <span>Депозиты 7 дней</span>
               <b>{money(autopilot.week.deposits)}</b>
+            </div>
+            <div>
+              <span>Кейс дня сегодня</span>
+              <b>
+                {autopilot.freeCase.claims} · −{money(autopilot.freeCase.value)}
+              </b>
             </div>
           </div>
 

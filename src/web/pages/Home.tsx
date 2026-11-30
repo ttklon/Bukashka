@@ -289,6 +289,12 @@ export function Home() {
           <p>Ширина сектора — это шанс. От «мимо» до ×10, выплата сразу и проверяемый HMAC-ролл.</p>
           <span className="modeCta">Крутить</span>
         </Link>
+        <Link className="modeCard modeCardDaily" to="/daily">
+          <span className="modeKicker">кейс дня</span>
+          <b>Один бесплатный кейс в сутки</b>
+          <p>После депозита и оборота — предмет без списания баланса. EV ограничен, условия видны заранее.</p>
+          <span className="modeCta">Открыть кейс</span>
+        </Link>
         <Link className="modeCard" to="/bonus">
           <span className="modeKicker">бонусы</span>
           <b>Капля дня</b>

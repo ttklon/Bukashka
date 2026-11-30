@@ -12,6 +12,8 @@ export interface OwnerDigestInput {
   newUsers: number;
   active: number;
   partnerPayout: number;
+  freeCaseClaims?: number;
+  freeCaseValue?: number;
   pendingWithdrawals: number;
   oldestWithdrawalHours: number;
   pendingDeposits: number;
@@ -43,9 +45,14 @@ export function buildOwnerDigest(input: OwnerDigestInput): string {
     `ставки ${n(input.stakes)} · выдача ${n(input.payout)}`,
     `бонусы ${n(input.bonuses)} · партнёрам ${n(input.partnerPayout)}`,
     `депозиты ${n(input.deposits)} · новые ${n(input.newUsers)} · активные ${n(input.active)}`,
+  ];
+  if ((input.freeCaseClaims ?? 0) > 0) {
+    lines.push(`кейс дня ${n(input.freeCaseClaims ?? 0)} · выдано ${n(input.freeCaseValue ?? 0)}`);
+  }
+  lines.push(
     '',
     `очередь: вывод ${n(input.pendingWithdrawals)} (${hours(input.oldestWithdrawalHours)} ч) · скины ${n(input.pendingDeposits)} · KYC ${n(input.kycPending)} · тикеты ${n(input.openTickets)}`,
-  ];
+  );
   const alerts = (input.alerts ?? []).map((alert) => String(alert).trim()).filter(Boolean).slice(0, 3);
   if (alerts.length) {
     lines.push('');

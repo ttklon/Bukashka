@@ -286,6 +286,7 @@ async function main() {
     '/bonus',
     '/vip',
     '/partners',
+    '/daily',
     '/inventory',
     '/deposit',
     '/fair',
@@ -426,6 +427,34 @@ async function main() {
     'партнёрка: страница',
     partnerPage.status === 200 && partnerHtml.includes('Партнёрская программа') && partnerHtml.includes('og:title'),
     `HTTP ${partnerPage.status}`,
+  );
+
+  // Кейс дня: витрина открыта, но бесплатный предмет без депозита не выдаётся.
+  const dailyGuest = await new Client().get<{
+    enabled?: boolean;
+    available?: boolean;
+    rules?: { minDeposit?: number; minWager?: number };
+    case?: { top?: unknown[] };
+  }>('/api/bonus/free-case');
+  const dailyPage = await fetch(`${BASE}/daily`);
+  const dailyHtml = await dailyPage.text();
+  check(
+    'кейс дня: витрина и условия',
+    dailyGuest.status === 200 &&
+      dailyGuest.data.enabled === true &&
+      dailyGuest.data.available === false &&
+      (dailyGuest.data.case?.top?.length ?? 0) >= 3 &&
+      (dailyGuest.data.rules?.minDeposit ?? 0) > 0 &&
+      dailyPage.status === 200 &&
+      dailyHtml.includes('Кейс дня'),
+    `${dailyGuest.data.rules?.minDeposit ?? '?'} депозит · ${dailyGuest.data.rules?.minWager ?? '?'} оборот`,
+  );
+  const dailyNoAuth = await new Client().post('/api/bonus/free-case/open', {});
+  const dailyGated = await alice.post<{ code?: string }>('/api/bonus/free-case/open', {});
+  check(
+    'кейс дня: без входа и без депозита закрыт',
+    dailyNoAuth.status === 401 && dailyGated.status === 403 && dailyGated.data.code === 'deposit_required',
+    `${dailyNoAuth.status} / ${dailyGated.status}`,
   );
 
   // Мины: публичная конфигурация и страница

@@ -26,6 +26,7 @@ const Bonus = lazy(() => import('./pages/Bonus.tsx').then((module) => ({ default
 const Rewards = lazy(() => import('./pages/Rewards.tsx').then((module) => ({ default: module.Rewards })));
 const Vip = lazy(() => import('./pages/Vip.tsx').then((module) => ({ default: module.Vip })));
 const Partners = lazy(() => import('./pages/Partners.tsx').then((module) => ({ default: module.Partners })));
+const DailyCase = lazy(() => import('./pages/DailyCase.tsx').then((module) => ({ default: module.DailyCase })));
 const Admin = lazy(() => import('./pages/Admin.tsx').then((module) => ({ default: module.Admin })));
 const Deposit = lazy(() => import('./pages/Deposit.tsx').then((module) => ({ default: module.Deposit })));
 const Legal = lazy(() => import('./pages/Legal.tsx').then((module) => ({ default: module.Legal })));
@@ -108,6 +109,7 @@ function Header() {
     { to: '/rewards', label: 'Награды и квесты', group: 'Играть' },
     { to: '/vip', label: 'VIP-клуб', group: 'Играть' },
     { to: '/race', label: 'Гонка недели', group: 'Играть' },
+    { to: '/daily', label: 'Кейс дня', group: 'Играть' },
     { to: '/partners', label: 'Партнёрам', group: 'Заработать' },
     { to: '/top', label: 'Топ дропов', group: 'Смотреть' },
     { to: '/inventory', label: 'Инвентарь', group: 'Смотреть' },
@@ -550,6 +552,7 @@ function Footer() {
               <span>Аккаунт</span>
               <Link to="/inventory">Инвентарь</Link>
               <Link to="/deposit">Пополнение</Link>
+              <Link to="/daily">Кейс дня</Link>
               <Link to="/partners">Партнёрам</Link>
               <Link to="/fair">Сиды и nonce</Link>
               <Link to="/terms">Соглашение</Link>
@@ -1030,6 +1033,7 @@ function Routes() {
   if (path === '/rewards') return <Rewards />;
   if (path === '/vip') return <Vip />;
   if (path === '/partners') return <Partners />;
+  if (path === '/daily') return <DailyCase />;
   if (path === '/admin') return <Admin />;
   if (path === '/deposit') return <Deposit />;
   if (path === '/legal') return <Legal />;

@@ -39,6 +39,7 @@ import {
   priceSource,
   randomItemOf,
   rawCase,
+  RARITY_COLOR,
   searchTargets,
   skinByMarketHashName,
 } from '../shared/catalog.ts';
@@ -192,6 +193,7 @@ import {
 } from '../shared/crash.ts';
 import { GUIDES, guideBySlug } from '../shared/guides.ts';
 import { buildOwnerDigest } from '../shared/digest.ts';
+import { freeCaseProgress, type FreeCaseRules } from '../shared/free-case.ts';
 import {
   PARTNER_TIERS,
   normalizeReferralSource,
@@ -283,6 +285,8 @@ const counters = {
   questClaims: 0,
   rakebackClaims: 0,
   welcomeBonuses: 0,
+  freeCaseClaims: 0,
+  freeCaseValue: 0,
   levelRewards: 0,
   economyUpdates: 0,
   raceSettlements: 0,
@@ -4105,10 +4109,214 @@ crashSweeper.unref?.();
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/* ─────────────────────────── кейс дня ─────────────────────────── */
+
+/**
+ * Кейс дня — не подарок за вход. Условия держат экономику: депозит отсекает
+ * пустые аккаунты, оборот между выдачами покрывает EV, кулдаун не даёт
+ * превратить его в ежедневную ренту. Числа меняются env без пересборки.
+ */
+const FREE_CASE_ENABLED = process.env.FREE_CASE !== 'off';
+const FREE_CASE_BASE = String(process.env.FREE_CASE_BASE ?? 'crate-4352');
+const FREE_CASE_RULES: FreeCaseRules = {
+  minDeposit: Math.max(0, Math.round(Number(process.env.FREE_CASE_MIN_DEPOSIT ?? 500) || 0)),
+  // 2 000 оборота при RTP 94 % дают ~120 капель маржи — кейс с EV 100 окупается.
+  minWager: Math.max(100, Math.round(Number(process.env.FREE_CASE_MIN_WAGER ?? 2000) || 0)),
+  cooldownHours: Math.max(1, Number(process.env.FREE_CASE_COOLDOWN_HOURS ?? 24) || 24),
+};
+
+function freeCaseWindow(since: number) {
+  let claims = 0;
+  let value = 0;
+  // Отдельный журнал, а не инвентарь или история: предмет могли продать,
+  // а история ограничена 60 записями и вытеснит выдачу у активного игрока.
+  for (const user of allUsers()) {
+    for (const entry of user.freeCaseLog ?? []) {
+      const at = new Date(entry.at).getTime();
+      if (!Number.isFinite(at) || at < since) continue;
+      claims += 1;
+      value += entry.value;
+    }
+  }
+  return { claims, value };
+}
+
+function dailyCaseRecord() {
+  const base = rawCase(FREE_CASE_BASE) ?? rawCase('crate-4352');
+  if (!base) return null;
+  return { ...base, id: 'daily', name: 'Кейс дня', image: '', released: 'daily', accent: '#86df5a' };
+}
+
+function freeCasePayload(user: User | null) {
+  const record = dailyCaseRecord();
+  if (!record) {
+    return { enabled: false, available: false, rules: FREE_CASE_RULES, case: null };
+  }
+  const progress = freeCaseProgress(
+    {
+      claimedAt: user?.freeCaseAt ?? null,
+      wagerBase: user?.freeCaseWagerBase ?? 0,
+      spent: user?.stats.spent ?? 0,
+      depositedTotal: user?.depositedTotal ?? 0,
+    },
+    FREE_CASE_RULES,
+  );
+  const sorted = [...record.contents].sort((a, b) => b.price - a.price);
+  // Витрина показывает разные редкости, а не шесть самых дорогих перчаток:
+  // иначе кейс выглядит как один приз с шестью подписями.
+  const picked: typeof sorted = [];
+  const seenTiers = new Set<string>();
+  for (const entry of sorted) {
+    if (picked.length >= 6) break;
+    if (seenTiers.has(entry.tier)) continue;
+    seenTiers.add(entry.tier);
+    picked.push(entry);
+  }
+  for (const entry of sorted) {
+    if (picked.length >= 6) break;
+    if (!picked.includes(entry)) picked.push(entry);
+  }
+  const top = picked.map((entry) => ({
+    name: entry.skin.name,
+    image: entry.skin.image,
+    price: entry.price,
+    tier: entry.tier,
+    chance: Math.round(entry.chance * 10000) / 100,
+    color: RARITY_COLOR[entry.tier],
+  }));
+  return {
+    enabled: FREE_CASE_ENABLED,
+    available: FREE_CASE_ENABLED && progress.ready,
+    rules: FREE_CASE_RULES,
+    ...progress,
+    case: {
+      name: 'Кейс дня',
+      ev: Math.round(record.ev),
+      items: record.contents.length,
+      top,
+    },
+  };
+}
+
 function nextDailyAt(user: User): string {
   if (!user.dailyClaimedAt) return new Date(0).toISOString();
   return new Date(new Date(user.dailyClaimedAt).getTime() + DAY_MS).toISOString();
 }
+
+app.get('/api/bonus/free-case', async (req) => {
+  // Гостю тоже показываем кейс и условия: это витрина, а не закрытая комната.
+  return freeCasePayload(currentUser(req));
+});
+
+app.post('/api/bonus/free-case/open', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!guardPlay(user, reply, 0)) return;
+  if (!FREE_CASE_ENABLED) {
+    return reply.status(410).send({ error: 'Кейс дня временно выключен', code: 'free_case_disabled' });
+  }
+  if (limited(`free:${user.id}`, 4, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const record = dailyCaseRecord();
+  if (!record) return reply.status(503).send({ error: 'Кейс дня недоступен', code: 'case_unavailable' });
+
+  const progress = freeCaseProgress(
+    {
+      claimedAt: user.freeCaseAt ?? null,
+      wagerBase: user.freeCaseWagerBase ?? 0,
+      spent: user.stats.spent,
+      depositedTotal: user.depositedTotal,
+    },
+    FREE_CASE_RULES,
+  );
+  if (!progress.depositReady) {
+    return reply.status(403).send({
+      error: `Кейс дня открывается после подтверждённого пополнения от ${FREE_CASE_RULES.minDeposit} капель`,
+      code: 'deposit_required',
+      minDeposit: FREE_CASE_RULES.minDeposit,
+      deposited: progress.deposited,
+    });
+  }
+  if (!progress.wagerReady) {
+    return reply.status(403).send({
+      error: `До кейса осталось ${progress.wagerLeft} капель оборота`,
+      code: 'wager_required',
+      minWager: FREE_CASE_RULES.minWager,
+      wagerSince: progress.wagerSince,
+      wagerLeft: progress.wagerLeft,
+    });
+  }
+  if (!progress.cooldownReady) {
+    return reply.status(409).send({
+      error: 'Кейс дня уже получен — возвращайтесь после кулдауна',
+      code: 'already_claimed',
+      nextAt: progress.nextAt,
+    });
+  }
+
+  user.nonce += 1;
+  const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, record.id);
+  const prize = drawItem(record, roll, hexToUnit(roll, 2));
+  const at = new Date().toISOString();
+  const inventoryItem = {
+    uid: randomUUID(),
+    item: prize,
+    caseId: record.id,
+    caseName: record.name,
+    obtainedAt: at,
+  };
+  user.inventory.unshift(inventoryItem);
+  user.freeCaseAt = at;
+  user.freeCaseWagerBase = user.stats.spent;
+  user.freeCaseLog = [{ at, value: prize.price }, ...(user.freeCaseLog ?? [])].slice(0, 90);
+  counters.freeCaseClaims += 1;
+  counters.freeCaseValue += prize.price;
+  addHistory(user, {
+    id: inventoryItem.uid,
+    kind: 'open',
+    title: record.name,
+    item: prize,
+    value: prize.price,
+    at,
+    caseId: 'daily',
+    detail: `nonce ${user.nonce} · бесплатно после оборота`,
+  });
+  notify(user, {
+    kind: 'bonus',
+    title: `Кейс дня: ${prize.name}`,
+    body: `${prize.wear} · ${prize.price} капель · предмет в инвентаре`,
+  });
+  addAudit({
+    id: randomUUID(),
+    at,
+    actor: user.name,
+    action: 'free_case_open',
+    target: user.id.slice(0, 8),
+    detail: `${prize.name} · ${prize.price} капель`,
+  });
+  const drop: DropEvent = {
+    id: inventoryItem.uid,
+    userName: user.name,
+    avatar: user.avatar,
+    item: prize,
+    caseName: record.name,
+    at,
+  };
+  pushFeed(drop);
+  broadcast({ type: 'drop', drop });
+  updateUser(user);
+
+  return {
+    item: inventoryItem,
+    balance: user.balance,
+    roll,
+    nonce: user.nonce,
+    clientSeed: user.clientSeed,
+    serverSeedHash: user.serverSeedHash,
+    freeCase: freeCasePayload(user),
+  };
+});
 
 app.get('/api/bonus', async (req, reply) => {
   const user = requireUser(req, reply);
@@ -5243,6 +5451,8 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_upgrades_total', 'Запросы на апгрейд', 'counter', [['', counters.upgrades]]);
   metric('bubs_contracts_total', 'Раскладки', 'counter', [['', counters.contracts]]);
   metric('bubs_battles_total', 'Проведённые баттлы', 'counter', [['', counters.battles]]);
+  metric('bubs_free_case_claims_total', 'Выдачи кейса дня', 'counter', [['', counters.freeCaseClaims]]);
+  metric('bubs_free_case_value_total', 'Стоимость выданного в кейсе дня, капли', 'counter', [['', counters.freeCaseValue]]);
   metric('bubs_mines_games_total', 'Раунды мины', 'counter', [['', counters.minesGames]]);
   metric('bubs_mines_wagered_total', 'Ставки в минах, капли', 'counter', [['', counters.minesWagered]]);
   metric('bubs_mines_payout_total', 'Выплаты в минах, капли', 'counter', [['', counters.minesPayout]]);
@@ -5476,6 +5686,10 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
     title: 'VIP-клуб — статус за пополнения | BUBS DROP',
     description: 'Пять уровней VIP: прибавка к недельному рейкбеку и капле дня за подтверждённые пополнения. Без подписки и условий по обороту.',
   },
+  '/daily': {
+    title: 'Кейс дня — бесплатный кейс за оборот | BUBS DROP',
+    description: 'Один бесплатный кейс в 24 часа после подтверждённого пополнения и оборота. Ограниченный EV, прозрачные шансы и предмет в инвентаре.',
+  },
   '/partners': {
     title: 'Партнёрская программа — процент с депозита | BUBS DROP',
     description: 'Приводите игроков и получайте 5–10 % с их первого пополнения. UTM-метки, воронка по каналам, автоматические комиссии и второй уровень.',
@@ -5645,6 +5859,7 @@ app.get('/sitemap.xml', async (req, reply) => {
     '/bonus',
     '/rewards',
     '/vip',
+    '/daily',
     '/partners',
     '/deposit',
     '/inventory',
@@ -5835,6 +6050,7 @@ function ownerDigestText(): string {
         .reduce((inner, entry) => inner + entry.amount, 0),
     0,
   );
+  const freeToday = freeCaseWindow(start.getTime());
   const alerts: string[] = [];
   if (!anyPaymentsConfigured()) alerts.push('Оплата не настроена — касса не принимает деньги');
   if (pending.length > 0 && oldestWithdrawalHours >= 2) alerts.push(`Вывод ждёт ${Math.round(oldestWithdrawalHours)} ч`);
@@ -5850,6 +6066,8 @@ function ownerDigestText(): string {
     newUsers: today.newUsers,
     active: today.active,
     partnerPayout,
+    freeCaseClaims: freeToday.claims,
+    freeCaseValue: freeToday.value,
     pendingWithdrawals: pending.length,
     oldestWithdrawalHours,
     pendingDeposits: allDeposits().filter((deposit) => deposit.status === 'pending').length,
@@ -6522,6 +6740,12 @@ app.get('/api/admin/autopilot', async (req, reply) => {
     },
     today,
     week,
+    freeCase: {
+      enabled: FREE_CASE_ENABLED,
+      ...freeCaseWindow(startOfDay.getTime()),
+      rules: FREE_CASE_RULES,
+      baseEv: Math.round(dailyCaseRecord()?.ev ?? 0),
+    },
     queues: {
       pendingWithdrawals: pendingWithdrawals.length,
       oldestWithdrawalHours: Math.round(oldestWithdrawalHours * 10) / 10,
