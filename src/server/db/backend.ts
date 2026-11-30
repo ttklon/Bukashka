@@ -112,6 +112,10 @@ export interface StoreBackend {
   save(snapshot: Persisted, dirty: DirtyState, ledger: LedgerRow[]): Promise<void>;
   /** Сессия и её владелец одним запросом: вторая реплика поднимает вход по cookie. */
   loadSession?(token: string): Promise<{ session: SessionRecord; user: User } | null>;
+  /** Профиль по id: админка находит пользователя, созданного на другой реплике. */
+  loadUser?(id: string): Promise<User | null>;
+  /** Удаляет все сессии профиля и возвращает их токены (админский сброс на любой реплике). */
+  dropSessionsForUser?(userId: string): Promise<string[]>;
   /** Сумма операций по пользователю (по уникальным id): для сверки с балансами. */
   ledgerTotals(): Promise<Record<string, number>>;
   close(): Promise<void>;
@@ -397,6 +401,16 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
           expiresAt: expires.toISOString(),
         },
       };
+    },
+
+    async loadUser(id) {
+      const result = await pool.query('select doc from users where id = $1', [id]);
+      return (result.rows[0]?.doc as User | undefined) ?? null;
+    },
+
+    async dropSessionsForUser(userId) {
+      const result = await pool.query('delete from sessions where user_id = $1 returning token', [userId]);
+      return result.rows.map((row) => String(row.token));
     },
 
     async ledgerTotals() {

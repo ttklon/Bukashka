@@ -329,7 +329,10 @@ export function rotateSeed(user: User): { revealed: string; hash: string } {
  * События сессий для других реплик: `add` — новый токен, `drop` — выход,
  * истечение или админский сброс. Подписчик публикует их в Redis (см. index.ts).
  */
-export type SessionEvent = { action: 'add'; token: string; userId: string } | { action: 'drop'; token: string };
+export type SessionEvent =
+  | { action: 'add'; token: string; userId: string }
+  | { action: 'drop'; token: string }
+  | { action: 'drop-user'; userId: string };
 let sessionListener: ((event: SessionEvent) => void) | null = null;
 
 export function onSessionChange(listener: ((event: SessionEvent) => void) | null) {
@@ -376,11 +379,48 @@ export async function hydrateSession(token?: string): Promise<User | null> {
   return task;
 }
 
+const hydratingUsers = new Map<string, Promise<User | null>>();
+
+/** Поднимает профиль, созданный на другой реплике (админка, поддержка). */
+export async function hydrateUser(id: string): Promise<User | null> {
+  const local = users.get(id);
+  if (local) return local;
+  if (!backend.loadUser) return null;
+  const running = hydratingUsers.get(id);
+  if (running) return running;
+  const task = (async () => {
+    try {
+      const found = await backend.loadUser!(id);
+      if (!found) return null;
+      const user = normalizeUser(found);
+      if (!users.has(user.id)) users.set(user.id, user);
+      return users.get(user.id) ?? null;
+    } catch (error) {
+      console.warn('[store] не удалось поднять профиль из БД', error);
+      return null;
+    } finally {
+      hydratingUsers.delete(id);
+    }
+  })();
+  hydratingUsers.set(id, task);
+  return task;
+}
+
 /** Забыть сессию по событию другой реплики — без записи в бэкенд, там уже удалено. */
 export function forgetSession(token: string): void {
   sessions.delete(token);
   dirty.sessions.delete(token);
   dirty.droppedSessions.delete(token);
+}
+
+/** То же для всех сессий профиля: админский сброс, пришедший с другой реплики. */
+export function forgetUserSessions(userId: string): void {
+  for (const [token, session] of sessions) {
+    if (session.userId !== userId) continue;
+    sessions.delete(token);
+    dirty.sessions.delete(token);
+    dirty.droppedSessions.delete(token);
+  }
 }
 
 export function createSession(userId: string): string {
@@ -447,6 +487,25 @@ export function dropUserSessions(userId: string, keepToken?: string): number {
   // Удаление сессий фиксируем сразу: иначе другая реплика успеет поднять токен из БД.
   if (dropped > 0) void flushNow();
   return dropped;
+}
+
+/**
+ * Админский сброс на любой реплике: локальные токены забываем, строки в общем
+ * Postgres удаляем, остальным репликам шлём `drop-user`.
+ */
+export async function revokeUserSessions(userId: string): Promise<number> {
+  const local = dropUserSessions(userId);
+  let removed = local;
+  if (backend.dropSessionsForUser) {
+    try {
+      const tokens = await backend.dropSessionsForUser(userId);
+      removed = Math.max(removed, tokens.length);
+    } catch (error) {
+      console.warn('[store] не удалось удалить сессии из БД', error);
+    }
+  }
+  emitSession({ action: 'drop-user', userId });
+  return removed;
 }
 
 export function dropSession(token?: string) {

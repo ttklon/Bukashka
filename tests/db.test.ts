@@ -183,6 +183,22 @@ test('loadSession поднимает вход другой реплики и н�
   await backend.close();
 });
 
+test('loadUser поднимает профиль, созданный на другой реплике', async () => {
+  const { backend } = makeBackend();
+  const user = sampleUser('u-4', 'Гриша');
+  const snapshot = emptySnapshot();
+  snapshot.users.push(user);
+  const dirty = emptyDirty();
+  dirty.users.add(user.id);
+  await backend.save(snapshot, dirty, []);
+
+  const loaded = await backend.loadUser?.('u-4');
+  assert.equal(loaded?.name, 'Гриша');
+  assert.equal(loaded?.balance, 1000);
+  assert.equal(await backend.loadUser?.('нет-такого'), null);
+  await backend.close();
+});
+
 test('лента и аудит обрезаются в базе до последних записей', async () => {
   const { backend, pool } = makeBackend();
   const snapshot = emptySnapshot();

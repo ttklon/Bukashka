@@ -88,6 +88,8 @@ import {
   feedSnapshot,
   forgetSession,
   hydrateSession,
+  hydrateUser,
+  forgetUserSessions,
   onSessionChange,
   flushNow,
   pendingChanges,
@@ -95,6 +97,7 @@ import {
   promoByCode,
   pushFeed,
   reconcileLedger,
+  revokeUserSessions,
   rotateSeed,
   secretOf,
   sellItem,
@@ -2620,7 +2623,7 @@ pubsub.onMessage((raw) => {
     const envelope = JSON.parse(raw) as {
       origin?: string;
       data?: string;
-      session?: { action?: string; token?: string };
+      session?: { action?: string; token?: string; userId?: string };
     };
     if (envelope.origin === INSTANCE_ID) return;
     if (envelope.data) {
@@ -2628,6 +2631,9 @@ pubsub.onMessage((raw) => {
       return;
     }
     if (envelope.session?.action === 'drop' && envelope.session.token) forgetSession(envelope.session.token);
+    else if (envelope.session?.action === 'drop-user' && envelope.session.userId) {
+      forgetUserSessions(envelope.session.userId);
+    }
   } catch {
     // чужой формат в канале не должен ломать ленту
   }
@@ -3288,9 +3294,9 @@ app.get('/metrics', async (req, reply) => {
 app.post('/api/admin/users/:id/sessions/revoke', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const { id } = req.params as { id: string };
-  const user = userById(id);
+  const user = userById(id) ?? (await hydrateUser(id));
   if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'not_found' });
-  const dropped = dropUserSessions(id);
+  const dropped = await revokeUserSessions(id);
   addAudit({
     id: randomUUID(),
     at: new Date().toISOString(),
