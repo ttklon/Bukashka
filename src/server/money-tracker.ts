@@ -82,8 +82,10 @@ export function trackLedgerMoney(userId: string, entry: LedgerEntry) {
   const bucket = day(entry.at);
   bucket.users[userId] = true;
   const amount = Number(entry.amount) || 0;
-  if ((entry.kind === 'purchase' || entry.kind === 'battle') && amount < 0) bucket.stakes += -amount;
-  else if (entry.kind === 'battle' && amount > 0 && (entry.note ?? '').includes('возврат')) {
+  if ((entry.kind === 'purchase' || entry.kind === 'battle' || entry.kind === 'game') && amount < 0) {
+    bucket.stakes += -amount;
+  }
+  else if ((entry.kind === 'battle' || entry.kind === 'game') && amount > 0 && (entry.note ?? '').includes('возврат')) {
     bucket.stakes = Math.max(0, bucket.stakes - amount);
   } else if (entry.kind === 'deposit' && amount > 0) bucket.deposits += amount;
   else if (entry.kind === 'sale' && amount > 0) bucket.sales += amount;
@@ -96,7 +98,7 @@ export function trackLedgerMoney(userId: string, entry: LedgerEntry) {
 
 export function trackHistoryMoney(userId: string, entry: HistoryEntry) {
   if (!entry || entry.value <= 0) return;
-  if (!['open', 'upgrade', 'contract', 'battle'].includes(entry.kind)) return;
+  if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko'].includes(entry.kind)) return;
   const bucket = day(entry.at);
   bucket.users[userId] = true;
   bucket.payout += entry.value;

@@ -141,6 +141,28 @@ import {
   userSessionsCount,
 } from './store.ts';
 import {
+  MINES,
+  minesCashout,
+  minesLayout,
+  minesMultiplier,
+  normalizeMinesCount,
+  normalizeMinesStake,
+  type MinesFeedEntry,
+  type MinesGameView,
+  type MinesStatus,
+} from '../shared/mines.ts';
+import {
+  PLINKO,
+  PLINKO_RISKS,
+  PLINKO_TABLES,
+  normalizePlinkoRisk,
+  normalizePlinkoStake,
+  plinkoMultiplier,
+  plinkoPath,
+  plinkoPayout,
+  type PlinkoRisk,
+} from '../shared/plinko.ts';
+import {
   flushMoneyDays,
   moneyTrackingSince,
   trackHistoryMoney,
@@ -180,6 +202,13 @@ const counters = {
   opens: 0,
   upgrades: 0,
   contracts: 0,
+  minesGames: 0,
+  minesWagered: 0,
+  minesPayout: 0,
+  plinkoGames: 0,
+  plinkoWagered: 0,
+  plinkoPayout: 0,
+  retentionBonuses: 0,
   invoicesCreated: 0,
   invoicesPaid: 0,
   depositsCreated: 0,
@@ -226,6 +255,7 @@ function economyFromEnv(): Partial<EconomyConfig> {
   if (env.ECONOMY_TARGET_RTP) partial.targetRtp = Number(env.ECONOMY_TARGET_RTP);
   if (env.SELLBACK_RATE) partial.sellbackRate = Number(env.SELLBACK_RATE);
   if (env.UPGRADE_EDGE) partial.upgradeEdge = Number(env.UPGRADE_EDGE);
+  if (env.MINES_EDGE) partial.minesEdge = Number(env.MINES_EDGE);
   if (env.DAILY_BONUS) partial.dailyBonus = Number(env.DAILY_BONUS);
   if (env.WELCOME_BONUS) partial.welcomeBonus = Number(env.WELCOME_BONUS);
   if (env.DEPOSIT_BONUS_PERCENT) partial.depositBonusPercent = Number(env.DEPOSIT_BONUS_PERCENT);
@@ -754,6 +784,8 @@ app.get('/api/stats', async (req, reply) =>
   prices: priceSource,
   currency: CURRENCY,
   upgrade: { edge: economy().upgradeEdge, minChance: UPGRADE_MIN_CHANCE, maxChance: UPGRADE_MAX_CHANCE },
+  mines: { edge: economy().minesEdge, rtp: 1 - economy().minesEdge, minStake: MINES.minStake, maxStake: MINES.maxStake },
+  plinko: { edge: PLINKO.edge, rtp: 1 - PLINKO.edge, minStake: PLINKO.minStake, maxStake: PLINKO.maxStake, rows: PLINKO.rows },
   depositBonus: { percent: economy().depositBonusPercent, max: economy().depositBonusMax },
   economy: publicEconomy(economy()),
   rewards: {
@@ -1158,7 +1190,7 @@ function dayTotals(user: User): DayTotals {
   let net = 0;
   for (const entry of user.ledger) {
     if (new Date(entry.at).getTime() < since) continue;
-    if (entry.kind === 'purchase' || entry.kind === 'battle') {
+    if (entry.kind === 'purchase' || entry.kind === 'battle' || entry.kind === 'game') {
       if (entry.amount < 0) spent += -entry.amount;
       net += entry.amount;
     } else if (entry.kind === 'sale') {
@@ -2756,6 +2788,384 @@ app.post('/api/upgrade', async (req, reply) => {
   return payload;
 });
 
+
+
+/* ─────────────────────────── мины ─────────────────────────── */
+
+interface MinesGame {
+  id: string;
+  userId: string;
+  stake: number;
+  mineCount: number;
+  edge: number;
+  mines: number[];
+  picks: number[];
+  status: MinesStatus;
+  startedAt: string;
+  finishedAt?: string;
+  payout?: number;
+  serverSeedHash: string;
+  clientSeed: string;
+  nonce: number;
+}
+
+const minesStored = getSetting<{ games?: MinesGame[]; feed?: MinesFeedEntry[] }>('mines_state');
+const minesGames = new Map<string, MinesGame>(
+  (minesStored?.games ?? [])
+    .filter((game) => game && game.id && game.userId && game.status === 'active')
+    .map((game) => [game.id, game]),
+);
+let minesFeed: MinesFeedEntry[] = Array.isArray(minesStored?.feed) ? minesStored.feed.slice(0, 20) : [];
+
+function persistMines() {
+  saveSetting('mines_state', {
+    games: [...minesGames.values()].filter((game) => game.status === 'active'),
+    feed: minesFeed.slice(0, 20),
+  });
+}
+
+function minesView(game: MinesGame): MinesGameView {
+  const edge = game.edge ?? economy().minesEdge;
+  const multiplier = minesMultiplier(game.mineCount, game.picks.length, edge);
+  const safeTotal = MINES.cells - game.mineCount;
+  const finished = game.status !== 'active';
+  return {
+    id: game.id,
+    stake: game.stake,
+    mineCount: game.mineCount,
+    picks: [...game.picks],
+    multiplier,
+    cashout: minesCashout(game.stake, multiplier),
+    nextMultiplier:
+      game.picks.length < safeTotal ? minesMultiplier(game.mineCount, game.picks.length + 1, edge) : multiplier,
+    status: game.status,
+    startedAt: game.startedAt,
+    finishedAt: game.finishedAt,
+    mines: finished ? [...game.mines] : undefined,
+    payout: game.payout,
+    serverSeedHash: game.serverSeedHash,
+    clientSeed: game.clientSeed,
+    nonce: game.nonce,
+  };
+}
+
+function minesFinish(game: MinesGame, status: MinesStatus, payout = 0) {
+  const user = userById(game.userId);
+  if (!user) {
+    minesGames.delete(game.id);
+    persistMines();
+    return;
+  }
+  game.status = status;
+  game.finishedAt = new Date().toISOString();
+  game.payout = payout;
+  const multiplier = minesMultiplier(game.mineCount, game.picks.length, game.edge ?? economy().minesEdge);
+  if (status === 'expired') {
+    applyBalance(user, game.stake, 'game', 'возврат: мины зависли');
+    user.stats.spent = Math.max(0, user.stats.spent - game.stake);
+    addHistory(user, {
+      id: randomUUID(),
+      kind: 'mines',
+      title: 'Мины: возврат ставки',
+      value: 0,
+      at: game.finishedAt,
+      detail: 'раунд не был завершён',
+    });
+    notify(user, { kind: 'bonus', title: 'Раунд в минах отменён', body: `Ставка ${game.stake} возвращена на баланс` });
+  } else if (status === 'lost') {
+    addHistory(user, {
+      id: randomUUID(),
+      kind: 'mines',
+      title: 'Мины: мина',
+      value: 0,
+      at: game.finishedAt,
+      detail: `ставка ${game.stake} · ${game.picks.length} безопасных`,
+    });
+  } else {
+    applyBalance(user, payout, 'game', `мины: выплата ×${multiplier}`);
+    user.stats.won += payout;
+    user.stats.best = Math.max(user.stats.best, payout);
+    addHistory(user, {
+      id: randomUUID(),
+      kind: 'mines',
+      title: `Мины ×${multiplier}`,
+      value: payout,
+      at: game.finishedAt,
+      detail: `${game.picks.length} из ${MINES.cells - game.mineCount} безопасных`,
+    });
+    counters.minesPayout += payout;
+    if (payout > 0) {
+      minesFeed.unshift({
+        id: game.id,
+        name: user.name,
+        payout,
+        multiplier,
+        mineCount: game.mineCount,
+        at: game.finishedAt,
+      });
+      minesFeed = minesFeed.slice(0, 20);
+    }
+  }
+  minesGames.delete(game.id);
+  persistMines();
+  updateUser(user);
+}
+
+/** Просроченный раунд возвращает ставку: игрок не должен терять деньги из-за закрытой вкладки. */
+function expireMines(now = Date.now()): number {
+  let expired = 0;
+  for (const game of [...minesGames.values()]) {
+    if (now - new Date(game.startedAt).getTime() < MINES.ttlMs) continue;
+    minesFinish(game, 'expired');
+    expired += 1;
+  }
+  return expired;
+}
+
+function activeMines(userId: string): MinesGame | null {
+  for (const game of minesGames.values()) {
+    if (game.userId !== userId) continue;
+    if (Date.now() - new Date(game.startedAt).getTime() >= MINES.ttlMs) {
+      minesFinish(game, 'expired');
+      return null;
+    }
+    return game;
+  }
+  return null;
+}
+
+app.get('/api/mines', async (req) => {
+  const viewer = userBySession(req.cookies?.bubs_sid);
+  const game = viewer ? activeMines(viewer.id) : null;
+  return {
+    config: {
+      cells: MINES.cells,
+      minMines: MINES.minMines,
+      maxMines: MINES.maxMines,
+      minStake: MINES.minStake,
+      maxStake: MINES.maxStake,
+      edge: economy().minesEdge,
+      rtp: 1 - economy().minesEdge,
+      ttlMinutes: Math.round(MINES.ttlMs / 60_000),
+    },
+    active: game ? minesView(game) : null,
+    feed: minesFeed.slice(0, 12),
+    balance: viewer?.balance ?? null,
+  };
+});
+
+app.post('/api/mines/start', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { stake: rawStake, mines: rawMines } = (req.body ?? {}) as { stake?: unknown; mines?: unknown };
+  const stake = normalizeMinesStake(rawStake);
+  const mineCount = normalizeMinesCount(rawMines);
+  if (stake === null) {
+    return reply.status(400).send({ error: `Ставка от ${MINES.minStake} до ${MINES.maxStake} капель`, code: 'bad_stake' });
+  }
+  if (mineCount === null) {
+    return reply.status(400).send({ error: `Мин от ${MINES.minMines} до ${MINES.maxMines}`, code: 'bad_mines' });
+  }
+  if (!guardPlay(user, reply, stake)) return;
+  if (limited(user.id, 4, 2500)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const existing = activeMines(user.id);
+  if (existing) {
+    return reply.status(409).send({ error: 'Сначала завершите текущий раунд', code: 'mines_active', game: minesView(existing) });
+  }
+  if (user.balance < stake) {
+    return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+  }
+
+  user.nonce += 1;
+  const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `mines:${stake}:${mineCount}`);
+  const game: MinesGame = {
+    id: randomUUID(),
+    userId: user.id,
+    stake,
+    mineCount,
+    edge: economy().minesEdge,
+    mines: minesLayout(roll, mineCount),
+    picks: [],
+    status: 'active',
+    startedAt: new Date().toISOString(),
+    serverSeedHash: user.serverSeedHash,
+    clientSeed: user.clientSeed,
+    nonce: user.nonce,
+  };
+  applyBalance(user, -stake, 'game', `мины: ставка (${mineCount} мин)`);
+  user.stats.spent += stake;
+  recordWager(user, stake);
+  counters.minesGames += 1;
+  counters.minesWagered += stake;
+  minesGames.set(game.id, game);
+  persistMines();
+  updateUser(user);
+  return { game: minesView(game), balance: user.balance };
+});
+
+app.post('/api/mines/reveal', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const game = activeMines(user.id);
+  if (!game) return reply.status(404).send({ error: 'Активного раунда нет', code: 'no_game' });
+  if (limited(user.id, 12, 1000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const cell = Math.round(Number((req.body as { cell?: unknown } | null)?.cell));
+  if (!Number.isFinite(cell) || cell < 0 || cell >= MINES.cells) {
+    return reply.status(400).send({ error: 'Нет такой клетки', code: 'bad_cell' });
+  }
+  if (game.picks.includes(cell)) {
+    return reply.status(400).send({ error: 'Клетка уже открыта', code: 'cell_open' });
+  }
+
+  if (game.mines.includes(cell)) {
+    minesFinish(game, 'lost');
+    return { safe: false, cell, game: minesView(game), balance: user.balance };
+  }
+
+  game.picks.push(cell);
+  const safeTotal = MINES.cells - game.mineCount;
+  if (game.picks.length >= safeTotal) {
+    const multiplier = minesMultiplier(game.mineCount, game.picks.length, game.edge ?? economy().minesEdge);
+    minesFinish(game, 'won', minesCashout(game.stake, multiplier));
+  } else {
+    persistMines();
+    updateUser(user);
+  }
+  return { safe: true, cell, game: minesView(game), balance: user.balance };
+});
+
+app.post('/api/mines/cashout', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const game = activeMines(user.id);
+  if (!game) return reply.status(404).send({ error: 'Активного раунда нет', code: 'no_game' });
+  if (game.picks.length === 0) {
+    return reply.status(400).send({ error: 'Сначала откройте хотя бы одну клетку', code: 'no_picks' });
+  }
+  if (limited(user.id, 4, 2000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const multiplier = minesMultiplier(game.mineCount, game.picks.length, game.edge ?? economy().minesEdge);
+  const payout = minesCashout(game.stake, multiplier);
+  minesFinish(game, 'won', payout);
+  return { game: minesView(game), balance: user.balance, payout };
+});
+
+
+
+/* ─────────────────────────── плинко ─────────────────────────── */
+
+interface PlinkoFeedEntry {
+  id: string;
+  name: string;
+  payout: number;
+  multiplier: number;
+  slot: number;
+  risk: PlinkoRisk;
+  at: string;
+}
+
+const plinkoStored = getSetting<{ feed?: PlinkoFeedEntry[] }>('plinko_feed');
+let plinkoFeed: PlinkoFeedEntry[] = Array.isArray(plinkoStored?.feed) ? plinkoStored.feed.slice(0, 20) : [];
+
+app.get('/api/plinko', async (req) => {
+  const viewer = userBySession(req.cookies?.bubs_sid);
+  return {
+    config: {
+      rows: PLINKO.rows,
+      risks: PLINKO_RISKS,
+      tables: PLINKO_TABLES,
+      minStake: PLINKO.minStake,
+      maxStake: PLINKO.maxStake,
+      edge: PLINKO.edge,
+      rtp: 1 - PLINKO.edge,
+    },
+    feed: plinkoFeed.slice(0, 12),
+    balance: viewer?.balance ?? null,
+  };
+});
+
+app.post('/api/plinko', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  counters.plinkoGames += 1;
+  const { stake: rawStake, risk: rawRisk } = (req.body ?? {}) as { stake?: unknown; risk?: unknown };
+  const stake = normalizePlinkoStake(rawStake);
+  const risk = normalizePlinkoRisk(rawRisk);
+  if (stake === null) {
+    return reply.status(400).send({ error: `Ставка от ${PLINKO.minStake} до ${PLINKO.maxStake} капель`, code: 'bad_stake' });
+  }
+  if (!guardPlay(user, reply, stake)) return;
+  if (limited(user.id, 6, 2000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  if (user.balance < stake) {
+    return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+  }
+
+  const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
+  const idempotencyId = idempotencyKey ? `${user.id}:plinko:${idempotencyKey}` : '';
+  if (idempotencyId) {
+    const cached = idempotent.get(idempotencyId);
+    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+  }
+
+  user.nonce += 1;
+  const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `plinko:${stake}:${risk}`);
+  const { path, slot } = plinkoPath(roll);
+  const multiplier = plinkoMultiplier(risk, slot);
+  const payout = plinkoPayout(stake, multiplier);
+
+  applyBalance(user, -stake, 'game', `плинко: ставка (${risk})`);
+  user.stats.spent += stake;
+  recordWager(user, stake);
+  counters.plinkoWagered += stake;
+  if (payout > 0) {
+    applyBalance(user, payout, 'game', `плинко: выплата ×${multiplier}`);
+    user.stats.won += payout;
+    user.stats.best = Math.max(user.stats.best, payout);
+    counters.plinkoPayout += payout;
+    plinkoFeed.unshift({
+      id: randomUUID(),
+      name: user.name,
+      payout,
+      multiplier,
+      slot,
+      risk,
+      at: new Date().toISOString(),
+    });
+    plinkoFeed = plinkoFeed.slice(0, 20);
+    saveSetting('plinko_feed', { feed: plinkoFeed });
+  }
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'plinko',
+    title: payout > 0 ? `Плинко ×${multiplier}` : 'Плинко: мимо',
+    value: payout,
+    at: new Date().toISOString(),
+    detail: `слот ${slot} · риск ${risk}`,
+  });
+  updateUser(user);
+
+  const payload = {
+    path,
+    slot,
+    multiplier,
+    payout,
+    balance: user.balance,
+    nonce: user.nonce,
+    clientSeed: user.clientSeed,
+    serverSeedHash: user.serverSeedHash,
+    roll,
+  };
+  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  return payload;
+});
+
 /* ─────────────────────────── бонусы ─────────────────────────── */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -3263,6 +3673,8 @@ function economyAdminPayload() {
       avgMargin: Math.round((100 - avgRtp) * 10) / 10,
       contractRtp: Math.round(((cfg.contractBandLow + cfg.contractBandHigh) / 2) * 1000) / 10,
       upgradeRtp: Math.round((1 - cfg.upgradeEdge) * 1000) / 10,
+      minesRtp: Math.round((1 - cfg.minesEdge) * 1000) / 10,
+      plinkoRtp: Math.round((1 - PLINKO.edge) * 1000) / 10,
       manualPrices: cases.filter((entry) => entry.manual).length,
       // Сколько отдаём сверх ставок бонусами: рейкбек + дневной + средний уровень.
       giveaways: {
@@ -3291,6 +3703,7 @@ const ECONOMY_RANGES: Record<string, [number, number]> = {
   targetRtp: [0.8, 1.05],
   sellbackRate: [0.5, 1],
   upgradeEdge: [0, 0.3],
+  minesEdge: [0, 0.3],
   contractBandLow: [0.5, 0.95],
   contractBandHigh: [1, 1.4],
   dailyBonus: [0, 5000],
@@ -3726,7 +4139,7 @@ app.get('/api/admin/series', async (req, reply) => {
       if (bucket) bucket.newUsers += 1;
     }
     for (const entry of user.history) {
-      if (!['open', 'upgrade', 'contract', 'battle'].includes(entry.kind) || entry.value <= 0) continue;
+      if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko'].includes(entry.kind) || entry.value <= 0) continue;
       const bucket = buckets.get(dayKey(entry.at));
       if (bucket) bucket.payout += entry.value;
     }
@@ -3734,7 +4147,7 @@ app.get('/api/admin/series', async (req, reply) => {
       const bucket = buckets.get(dayKey(entry.at));
       if (!bucket) continue;
       bucket.active.add(user.id);
-      if ((entry.kind === 'purchase' || entry.kind === 'battle') && entry.amount < 0) {
+      if ((entry.kind === 'purchase' || entry.kind === 'battle' || entry.kind === 'game') && entry.amount < 0) {
         bucket.stakes += -entry.amount;
       } else if (entry.kind === 'sale' && entry.amount > 0) {
         bucket.sales += entry.amount;
@@ -3869,6 +4282,13 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_upgrades_total', 'Запросы на апгрейд', 'counter', [['', counters.upgrades]]);
   metric('bubs_contracts_total', 'Раскладки', 'counter', [['', counters.contracts]]);
   metric('bubs_battles_total', 'Проведённые баттлы', 'counter', [['', counters.battles]]);
+  metric('bubs_mines_games_total', 'Раунды мины', 'counter', [['', counters.minesGames]]);
+  metric('bubs_mines_wagered_total', 'Ставки в минах, капли', 'counter', [['', counters.minesWagered]]);
+  metric('bubs_mines_payout_total', 'Выплаты в минах, капли', 'counter', [['', counters.minesPayout]]);
+  metric('bubs_plinko_games_total', 'Дропы плинко', 'counter', [['', counters.plinkoGames]]);
+  metric('bubs_plinko_wagered_total', 'Ставки в плинко, капли', 'counter', [['', counters.plinkoWagered]]);
+  metric('bubs_plinko_payout_total', 'Выплаты в плинко, капли', 'counter', [['', counters.plinkoPayout]]);
+  metric('bubs_retention_bonuses_total', 'Бонусы за возвращение', 'counter', [['', counters.retentionBonuses]]);
   metric('bubs_battles_open', 'Открытые лобби баттлов', 'gauge', [['', allBattles().filter((battle) => battle.status === 'waiting').length]]);
   metric('bubs_battles_private_open', 'Открытые приватные лобби', 'gauge', [
     ['', allBattles().filter((battle) => battle.status === 'waiting' && battle.visibility === 'private').length],
@@ -4050,6 +4470,8 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
   },
   '/upgrade': { title: 'Апгрейд скинов CS2 — BUBS DROP', description: 'Апгрейдь скины CS2: видимый шанс, HMAC-ролл и проверяемая история.' },
   '/contract': { title: 'Раскладки скинов CS2 — BUBS DROP', description: 'Собери один скин из нескольких: вилка 60–120% от суммы и честный ролл.' },
+  '/mines': { title: 'Мины 5×5 — BUBS DROP', description: 'Открывай клетки, забирай выплату в любой момент: честный множитель, RTP 95 % и проверяемый HMAC-ролл.' },
+  '/plinko': { title: 'Плинко — BUBS DROP', description: '12 рядов, 13 слотов и три уровня риска: честная монета на каждом шаге, RTP 95 % и выплата сразу.' },
   '/top': {
     title: 'Топ дропов CS2 — BUBS DROP',
     description: 'Самые дорогие скины, выбитые на BUBS DROP за сутки, неделю и месяц. Только реальные дропы из инвентарей.',
@@ -4196,6 +4618,8 @@ app.get('/sitemap.xml', async (req, reply) => {
   const paths = [
     '/',
     '/upgrade',
+    '/mines',
+    '/plinko',
     '/contract',
     '/battles',
     '/top',
@@ -4231,7 +4655,7 @@ app.get('/sitemap.xml', async (req, reply) => {
  * сверка леджера и автоотмена «мёртвых» лобби баттлов с возвратом ставки.
  * Статус виден в админке, любую задачу можно запустить руками.
  */
-type JobId = 'ledger' | 'battles' | 'race';
+type JobId = 'ledger' | 'battles' | 'race' | 'retention';
 
 interface JobState {
   id: JobId;
@@ -4284,6 +4708,19 @@ const jobStates = new Map<JobId, JobState>([
       nextRunAt: null,
     },
   ],
+  [
+    'retention',
+    {
+      id: 'retention',
+      label: 'Возврат игроков',
+      everyMs: 12 * 3_600_000,
+      lastRunAt: null,
+      lastOk: null,
+      lastDetail: 'ещё не запускалась',
+      running: false,
+      nextRunAt: null,
+    },
+  ],
 ]);
 
 /** Лобби, которое не собралось за это время, отменяем и возвращаем ставку. */
@@ -4309,10 +4746,78 @@ async function runBattlesJob(): Promise<{ ok: boolean; detail: string }> {
   for (const battle of stale) {
     refundBattle(battle, 'автоотмена: лобби не собралось');
   }
+  const expiredMines = expireMines();
   const hours = Math.round(STALE_BATTLE_MS / 3_600_000);
+  const parts = [
+    stale.length === 0 ? `мёртвых лобби нет · порог ${hours} ч` : `отменено ${stale.length} · ставки возвращены`,
+  ];
+  if (expiredMines > 0) parts.push(`мины: возвращено ${expiredMines}`);
+  return { ok: true, detail: parts.join(' · ') };
+}
+
+/**
+ * Мягкий возврат: игрок с историей ставок, который пропал на 3–21 день и почти
+ * обнулился, получает половину капли дня. Не чаще раза в неделю на профиль,
+ * только через леджер и с уведомлением. Это дешевле скидок и возвращает тех,
+ * кто уже приносил маржу.
+ */
+async function runRetentionJob(): Promise<{ ok: boolean; detail: string }> {
+  const sentRaw = getSetting<Record<string, string>>('retention_sent');
+  const sent: Record<string, string> = sentRaw && typeof sentRaw === 'object' ? { ...sentRaw } : {};
+  const now = Date.now();
+  const day = 24 * 3_600_000;
+  const amount = Math.max(50, Math.round(economy().dailyBonus / 2));
+  let granted = 0;
+  for (const user of allUsers()) {
+    if (granted >= 200) break;
+    if (user.blocked || !user.ageConfirmedAt || user.stats.spent <= 0) continue;
+    if (selfExcluded(user)) continue;
+    if (user.balance >= economy().dailyBonus * 3) continue;
+    const lastSent = sent[user.id] ? new Date(sent[user.id]).getTime() : 0;
+    if (now - lastSent < 7 * day) continue;
+    const stamps = [
+      ...user.ledger.map((entry) => new Date(entry.at).getTime()),
+      ...user.history.map((entry) => new Date(entry.at).getTime()),
+    ].filter((value) => Number.isFinite(value));
+    const lastActivity = stamps.length ? Math.max(...stamps) : 0;
+    const idle = now - lastActivity;
+    if (idle < 3 * day || idle > 21 * day) continue;
+    applyBalance(user, amount, 'bonus', 'бонус за возвращение');
+    addHistory(user, {
+      id: randomUUID(),
+      kind: 'bonus',
+      title: `С возвращением: +${amount}`,
+      value: amount,
+      at: new Date().toISOString(),
+      detail: `пауза ${Math.round(idle / day)} дн.`,
+    });
+    notify(user, {
+      kind: 'bonus',
+      title: `С возвращением! +${amount} капель`,
+      body: 'Бонус уже на балансе — можно открыть кейс',
+    });
+    sent[user.id] = new Date().toISOString();
+    counters.retentionBonuses += 1;
+    granted += 1;
+  }
+  if (granted > 0) {
+    const cutoff = now - 60 * day;
+    for (const [id, at] of Object.entries(sent)) {
+      if (new Date(at).getTime() < cutoff) delete sent[id];
+    }
+    saveSetting('retention_sent', sent);
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: 'automation',
+      action: 'retention_bonus',
+      target: 'автопилот',
+      detail: `бонусов ${granted} по ${amount} капель`,
+    });
+  }
   return {
     ok: true,
-    detail: stale.length === 0 ? `мёртвых лобби нет · порог ${hours} ч` : `отменено ${stale.length} · ставки возвращены`,
+    detail: granted > 0 ? `вернули ${granted} · по ${amount} капель` : 'некому возвращаться',
   };
 }
 
@@ -4321,7 +4826,13 @@ async function runJob(id: JobId): Promise<JobState> {
   if (state.running) return state;
   state.running = true;
   try {
-    const result = id === 'ledger' ? await runLedgerJob() : id === 'battles' ? await runBattlesJob() : await runRaceJob();
+    const runners: Record<JobId, () => Promise<{ ok: boolean; detail: string }>> = {
+      ledger: runLedgerJob,
+      battles: runBattlesJob,
+      race: runRaceJob,
+      retention: runRetentionJob,
+    };
+    const result = await runners[id]();
     state.lastOk = result.ok;
     state.lastDetail = result.detail;
   } catch (error) {
@@ -4385,6 +4896,7 @@ if (AUTOMATION_ON) {
   scheduleJob('battles', 30_000);
   scheduleJob('ledger', 45_000);
   scheduleJob('race', 90_000);
+  scheduleJob('retention', 120_000);
 }
 
 function jobsSnapshot(): JobState[] {
@@ -4465,13 +4977,13 @@ function trackRaceRefund(userId: string, amount: number) {
 // Каждый предмет, выданный игроку, сразу попадает в недельный GGR и в дневные деньги.
 setHistoryHook((user, entry) => {
   trackHistoryMoney(user.id, entry);
-  if (!['open', 'upgrade', 'contract', 'battle'].includes(entry.kind)) return;
+  if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko'].includes(entry.kind)) return;
   if (entry.value > 0) trackRacePayout(entry.value);
 });
 
 setLedgerHook((user, entry) => {
   trackLedgerMoney(user.id, entry);
-  if (entry.kind === 'battle' && entry.amount > 0 && (entry.note ?? '').includes('возврат')) {
+  if ((entry.kind === 'battle' || entry.kind === 'game') && entry.amount > 0 && (entry.note ?? '').includes('возврат')) {
     trackRaceRefund(user.id, entry.amount);
   }
 });
@@ -4491,7 +5003,7 @@ function raceRanking(startMs: number, endMs: number) {
   for (const user of allUsers()) {
     let wagered = 0;
     for (const entry of user.ledger) {
-      if ((entry.kind !== 'purchase' && entry.kind !== 'battle') || entry.amount >= 0) continue;
+      if ((entry.kind !== 'purchase' && entry.kind !== 'battle' && entry.kind !== 'game') || entry.amount >= 0) continue;
       const at = new Date(entry.at).getTime();
       if (at >= startMs && at <= endMs) wagered += -entry.amount;
     }
@@ -4698,12 +5210,12 @@ function moneyWindow(fromMs: number, toMs = Date.now()) {
       const at = new Date(entry.at).getTime();
       if (at < fromMs || at > toMs) continue;
       active.add(user.id);
-      if ((entry.kind === 'purchase' || entry.kind === 'battle') && entry.amount < 0) stakes += -entry.amount;
+      if ((entry.kind === 'purchase' || entry.kind === 'battle' || entry.kind === 'game') && entry.amount < 0) stakes += -entry.amount;
       else if (entry.kind === 'deposit' && entry.amount > 0) deposits += entry.amount;
       else if (entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс') bonuses += entry.amount;
     }
     for (const entry of user.history) {
-      if (!['open', 'upgrade', 'contract', 'battle'].includes(entry.kind) || entry.value <= 0) continue;
+      if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko'].includes(entry.kind) || entry.value <= 0) continue;
       const at = new Date(entry.at).getTime();
       if (at >= fromMs && at <= toMs) payout += entry.value;
     }
@@ -4859,7 +5371,7 @@ app.get('/api/admin/autopilot', async (req, reply) => {
 app.post('/api/admin/autopilot/run', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const body = (req.body ?? {}) as { job?: string };
-  const job = body.job === 'battles' ? 'battles' : body.job === 'ledger' ? 'ledger' : null;
+  const job = (['ledger', 'battles', 'race', 'retention'] as const).find((id) => id === body.job) ?? null;
   if (!job) return reply.status(400).send({ error: 'Неизвестная задача', code: 'bad_job' });
   const result = await runJob(job);
   addAudit({

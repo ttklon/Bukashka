@@ -325,6 +325,28 @@ async function main() {
     `${race.data.week?.key ?? '—'} · фонд ${race.data.week?.pool ?? 0}`,
   );
 
+  // Мины: публичная конфигурация и страница
+  const mines = await alice.get<{ config?: { cells?: number; rtp?: number }; feed?: unknown[] }>('/api/mines');
+  check(
+    'мины: конфигурация',
+    mines.status === 200 && mines.data.config?.cells === 25 && (mines.data.config?.rtp ?? 0) > 0.9,
+    `клеток ${mines.data.config?.cells ?? '?'} · RTP ${Math.round((mines.data.config?.rtp ?? 0) * 100)}%`,
+  );
+  const minesPage = await fetch(`${BASE}/mines`);
+  const minesHtml = await minesPage.text();
+  check('мины: страница', minesPage.status === 200 && minesHtml.includes('Мины'), `HTTP ${minesPage.status}`);
+
+  // Плинко: конфигурация и страница
+  const plinko = await alice.get<{ config?: { rows?: number; rtp?: number; tables?: Record<string, number[]> } }>('/api/plinko');
+  check(
+    'плинко: конфигурация',
+    plinko.status === 200 && plinko.data.config?.rows === 12 && (plinko.data.config?.rtp ?? 0) > 0.9,
+    `рядов ${plinko.data.config?.rows ?? '?'} · RTP ${Math.round((plinko.data.config?.rtp ?? 0) * 100)}%`,
+  );
+  const plinkoPage = await fetch(`${BASE}/plinko`);
+  const plinkoHtml = await plinkoPage.text();
+  check('плинко: страница', plinkoPage.status === 200 && plinkoHtml.includes('Плинко'), `HTTP ${plinkoPage.status}`);
+
   // Выход на всех устройствах
   const logout = await alice.post('/api/me/logout-all');
   const afterLogout = await alice.get('/api/me');

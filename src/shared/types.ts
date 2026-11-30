@@ -79,7 +79,8 @@ export type LedgerKind =
   | 'adjust'
   | 'upgrade'
   | 'referral'
-  | 'battle';
+  | 'battle'
+  | 'game';
 
 export interface LedgerEntry {
   id: string;
@@ -133,7 +134,7 @@ export interface WithdrawalRequest {
 
 export interface HistoryEntry {
   id: string;
-  kind: 'open' | 'upgrade' | 'contract' | 'sale' | 'bonus' | 'withdraw' | 'deposit' | 'battle';
+  kind: 'open' | 'upgrade' | 'contract' | 'sale' | 'bonus' | 'withdraw' | 'deposit' | 'battle' | 'mines' | 'plinko';
   title: string;
   item?: Item;
   value: number;

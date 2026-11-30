@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { Bomb, Check, Copy, Gem, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import type { CaseDetails, CaseItem } from '../../shared/types.ts';
 import { pickCaseItem, unitFromHex, wearFromFloat } from '../../shared/provable.ts';
 import { contractFactor } from '../../shared/economy.ts';
+import { PLINKO_TABLES, type PlinkoRisk } from '../../shared/plinko.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
@@ -78,6 +79,198 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 /** Пересчёт ролла прямо в браузере: серверу верить не нужно, алгоритм тот же. */
+
+/** Проверка мин: тот же HMAC и перемешивание, что на сервере, но целиком в браузере. */
+function MinesVerifier() {
+  const [serverSeed, setServerSeed] = useState('');
+  const [clientSeed, setClientSeed] = useState('');
+  const [nonce, setNonce] = useState('1');
+  const [stake, setStake] = useState('100');
+  const [mineCount, setMineCount] = useState('3');
+  const [hashInput, setHashInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<{ roll: string; mines: number[]; hashOk: boolean | null } | null>(null);
+
+  const verify = async () => {
+    setError('');
+    setResult(null);
+    const seed = serverSeed.trim();
+    const client = clientSeed.trim();
+    const index = Math.round(Number(nonce));
+    const amount = Math.round(Number(stake));
+    const mines = Math.round(Number(mineCount));
+    if (!seed || !client) return setError('Нужны оба сида: раскрытый серверный и ваш клиентский');
+    if (!Number.isInteger(index) || index < 0) return setError('Nonce — целое число от 0');
+    if (!Number.isFinite(amount) || amount <= 0) return setError('Ставка — положительное число');
+    if (!Number.isInteger(mines) || mines < 1 || mines > 24) return setError('Мин — от 1 до 24');
+    setBusy(true);
+    try {
+      const roll = await hmacHex(seed, `${client}:${index}:mines:${amount}:${mines}`);
+      const order = Array.from({ length: 25 }, (_, cell) => cell);
+      let state = roll;
+      for (let cursor = order.length - 1; cursor > 0; cursor -= 1) {
+        state = await sha256Hex(state);
+        const unit = parseInt(state.slice(0, 8), 16) / 0x1_0000_0000;
+        const swapWith = Math.floor(unit * (cursor + 1));
+        [order[cursor], order[swapWith]] = [order[swapWith], order[cursor]];
+      }
+      const layout = order.slice(0, mines).sort((a, b) => a - b);
+      const expected = hashInput.trim().toLowerCase();
+      const hashOk = expected ? (await sha256Hex(seed)) === expected : null;
+      setResult({ roll, mines: layout, hashOk });
+    } catch {
+      setError('Не удалось посчитать — проверьте поля');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel fairVerifier">
+      <h3>Проверить раунд мин</h3>
+      <p className="sectionNote">
+        Введите раскрытый серверный сид, свой сид, nonce, ставку и число мин. Браузер повторит HMAC и
+        перемешивание — позиции должны совпасть с полем.
+      </p>
+      <div className="fairVerifierGrid">
+        <label className="field"><span>Серверный сид</span><input value={serverSeed} onChange={(event) => setServerSeed(event.target.value)} placeholder="раскрытый seed" /></label>
+        <label className="field"><span>Ваш сид</span><input value={clientSeed} onChange={(event) => setClientSeed(event.target.value)} /></label>
+        <label className="field"><span>Nonce</span><input type="number" min="0" value={nonce} onChange={(event) => setNonce(event.target.value)} /></label>
+        <label className="field"><span>Ставка</span><input type="number" min="1" value={stake} onChange={(event) => setStake(event.target.value)} /></label>
+        <label className="field"><span>Мин</span><input type="number" min="1" max="24" value={mineCount} onChange={(event) => setMineCount(event.target.value)} /></label>
+        <label className="field"><span>Хеш сида (необязательно)</span><input value={hashInput} onChange={(event) => setHashInput(event.target.value)} placeholder="sha256 серверного сида" /></label>
+      </div>
+      <div className="fairVerifierActions">
+        <button className="btn btnPrimary" onClick={() => void verify()} disabled={busy}>
+          {busy ? 'Считаем…' : 'Проверить'}
+        </button>
+        {result && (
+          <span className={result.hashOk === false ? 'fairBad' : 'fairGood'}>
+            {result.hashOk === null ? 'ролл посчитан' : result.hashOk ? 'хеш сида совпал' : 'хеш сида не совпал'}
+          </span>
+        )}
+      </div>
+      {error && <p className="fairBad">{error}</p>}
+      {result && (
+        <>
+          <div className="fairMinesGrid">
+            {Array.from({ length: 25 }, (_, cell) => {
+              const isMine = result.mines.includes(cell);
+              return (
+                <span key={cell} className={`fairMineCell${isMine ? ' isMine' : ''}`} title={isMine ? 'мина' : 'безопасно'}>
+                  {isMine ? <Bomb size={15} /> : <Gem size={15} />}
+                </span>
+              );
+            })}
+          </div>
+          <pre className="codeBlock">roll = {result.roll}</pre>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Плинко: 12 бит ролла → путь, слот и множитель; риск и ставка входят в контекст. */
+function PlinkoVerifier() {
+  const [serverSeed, setServerSeed] = useState('');
+  const [clientSeed, setClientSeed] = useState('');
+  const [nonce, setNonce] = useState('1');
+  const [stake, setStake] = useState('100');
+  const [risk, setRisk] = useState<PlinkoRisk>('medium');
+  const [hashInput, setHashInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<{
+    roll: string;
+    path: ('left' | 'right')[];
+    slot: number;
+    multiplier: number;
+    hashOk: boolean | null;
+  } | null>(null);
+
+  const verify = async () => {
+    setError('');
+    setResult(null);
+    const seed = serverSeed.trim();
+    const client = clientSeed.trim();
+    const index = Math.round(Number(nonce));
+    const amount = Math.round(Number(stake));
+    if (!seed || !client) return setError('Нужны оба сида: раскрытый серверный и ваш клиентский');
+    if (!Number.isInteger(index) || index < 0) return setError('Nonce — целое число от 0');
+    if (!Number.isFinite(amount) || amount <= 0) return setError('Ставка — положительное число');
+    setBusy(true);
+    try {
+      const roll = await hmacHex(seed, `${client}:${index}:plinko:${amount}:${risk}`);
+      const path: ('left' | 'right')[] = [];
+      let slot = 0;
+      for (let row = 0; row < 12; row += 1) {
+        const right = (parseInt(roll.slice(row * 2, row * 2 + 2), 16) & 1) === 1;
+        path.push(right ? 'right' : 'left');
+        if (right) slot += 1;
+      }
+      const expected = hashInput.trim().toLowerCase();
+      const hashOk = expected ? (await sha256Hex(seed)) === expected : null;
+      setResult({ roll, path, slot, multiplier: PLINKO_TABLES[risk][slot], hashOk });
+    } catch {
+      setError('Не удалось посчитать — проверьте поля');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel fairVerifier">
+      <h3>Проверить дроп плинко</h3>
+      <p className="sectionNote">
+        Ставка и риск входят в HMAC-контекст, а 12 бит ролла задают путь. Введите раскрытый серверный сид,
+        свой сид, nonce, ставку и риск — браузер покажет тот же слот и множитель.
+      </p>
+      <div className="fairVerifierGrid">
+        <label className="field"><span>Серверный сид</span><input value={serverSeed} onChange={(event) => setServerSeed(event.target.value)} placeholder="раскрытый seed" /></label>
+        <label className="field"><span>Ваш сид</span><input value={clientSeed} onChange={(event) => setClientSeed(event.target.value)} /></label>
+        <label className="field"><span>Nonce</span><input type="number" min="0" value={nonce} onChange={(event) => setNonce(event.target.value)} /></label>
+        <label className="field"><span>Ставка</span><input type="number" min="1" value={stake} onChange={(event) => setStake(event.target.value)} /></label>
+        <label className="field">
+          <span>Риск</span>
+          <select value={risk} onChange={(event) => setRisk(event.target.value as PlinkoRisk)}>
+            <option value="low">низкий</option>
+            <option value="medium">средний</option>
+            <option value="high">высокий</option>
+          </select>
+        </label>
+        <label className="field"><span>Хеш сида (необязательно)</span><input value={hashInput} onChange={(event) => setHashInput(event.target.value)} placeholder="sha256 серверного сида" /></label>
+      </div>
+      <div className="fairVerifierActions">
+        <button className="btn btnPrimary" onClick={() => void verify()} disabled={busy}>
+          {busy ? 'Считаем…' : 'Проверить'}
+        </button>
+        {result && (
+          <span className={result.hashOk === false ? 'fairBad' : 'fairGood'}>
+            {result.hashOk === null ? 'путь посчитан' : result.hashOk ? 'хеш сида совпал' : 'хеш сида не совпал'}
+          </span>
+        )}
+      </div>
+      {error && <p className="fairBad">{error}</p>}
+      {result && (
+        <>
+          <div className="fairPlinkoPath" aria-label="Путь шарика">
+            {result.path.map((step, index) => (
+              <span key={index} className={step}>{step === 'right' ? '→' : '←'}</span>
+            ))}
+          </div>
+          <div className="fairPlinkoSlots">
+            {PLINKO_TABLES[risk].map((value, slot) => (
+              <span key={slot} className={slot === result.slot ? 'isWin' : ''}>{value >= 10 ? Math.round(value) : value.toFixed(2)}×</span>
+            ))}
+          </div>
+          <pre className="codeBlock">roll = {result.roll}{'\n'}слот = {result.slot} · множитель = ×{result.multiplier}</pre>
+        </>
+      )}
+    </div>
+  );
+}
+
 function RollVerifier() {
   const [cases, setCases] = useState<{ id: string; name: string }[]>([]);
   const [caseId, setCaseId] = useState('');
@@ -706,6 +899,10 @@ export function Fair() {
           </div>
         </div>
       </div>
+
+      <MinesVerifier />
+
+      <PlinkoVerifier />
 
       <RollVerifier />
 

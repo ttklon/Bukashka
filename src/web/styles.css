@@ -4285,8 +4285,16 @@ h3 {
   background: var(--muted);
 }
 
-.historyDot.kind-open {
+ .historyDot.kind-open {
   background: var(--pink);
+}
+
+.historyDot.kind-mines {
+  background: var(--mint);
+}
+
+.historyDot.kind-plinko {
+  background: var(--gold);
 }
 
 .historyDot.kind-upgrade {
@@ -10138,7 +10146,7 @@ a.topRow:hover {
 }
 
 .modeRail {
-  grid-template-columns: 1.2fr 0.8fr 0.8fr;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
 }
 
 .modeCardRace {
@@ -10287,4 +10295,805 @@ a.topRow:hover {
   align-items: center;
   gap: 0.3rem;
   white-space: nowrap;
+}
+
+/* ─────────────────────────── мины ─────────────────────────── */
+
+.minesPage {
+  display: grid;
+  gap: 1.1rem;
+}
+
+.minesHead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.minesHead h1 {
+  margin: 0.15rem 0 0.45rem;
+  font-size: clamp(1.6rem, 3vw, 2.5rem);
+}
+
+.minesHead p {
+  margin: 0;
+  max-width: 68ch;
+  color: var(--muted);
+}
+
+.minesSkeleton {
+  min-height: 420px;
+  border-radius: var(--r-lg);
+}
+
+.minesLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 1rem;
+  align-items: start;
+}
+
+.minesBoardCard {
+  position: relative;
+  padding: 1rem;
+  background:
+    radial-gradient(90% 70% at 50% 0%, color-mix(in oklab, var(--mint) 12%, transparent), transparent 65%),
+    var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+
+.minesBoardCard.isLost {
+  background:
+    radial-gradient(90% 70% at 50% 0%, color-mix(in oklab, var(--pink) 14%, transparent), transparent 65%),
+    var(--surface);
+}
+
+.minesBoardTop {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-block-end: 0.85rem;
+}
+
+.minesBoardTop > div {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.55rem 0.7rem;
+  background: color-mix(in oklab, var(--bg) 55%, transparent);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+
+.minesBoardTop span {
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.minesBoardTop b {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-family: var(--fontDisplay);
+  font-size: 1.05rem;
+}
+
+.minesMultiplier b {
+  color: var(--mint);
+  font-size: 1.35rem;
+}
+
+.minesGrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(5px, 1.2vw, 9px);
+  width: min(100%, 560px);
+  margin-inline: auto;
+}
+
+.minesCell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  border: 1px solid color-mix(in oklab, var(--line) 80%, var(--mint));
+  background:
+    radial-gradient(90% 90% at 50% 15%, color-mix(in oklab, var(--surface) 75%, transparent), transparent),
+    color-mix(in oklab, var(--bg) 75%, var(--surface));
+  color: color-mix(in oklab, var(--muted) 60%, transparent);
+  transition:
+    transform 0.16s var(--ease-out),
+    border-color 0.16s,
+    background-color 0.16s,
+    box-shadow 0.2s;
+}
+
+.minesCell:hover:not(:disabled) {
+  transform: translate3d(0, -2px, 0);
+  border-color: color-mix(in oklab, var(--mint) 55%, var(--line));
+  box-shadow: 0 8px 22px color-mix(in oklab, var(--mint) 14%, transparent);
+}
+
+.minesCell:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+.minesCell:disabled {
+  cursor: default;
+}
+
+.minesDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--muted) 35%, transparent);
+}
+
+.minesCell.isSafe {
+  color: #bfffe4;
+  border-color: color-mix(in oklab, var(--mint) 65%, var(--line));
+  background:
+    radial-gradient(80% 80% at 50% 30%, color-mix(in oklab, var(--mint) 32%, transparent), transparent 75%),
+    color-mix(in oklab, var(--surface) 70%, var(--mint));
+  animation: minesPop 0.24s var(--ease-out);
+}
+
+.minesCell.isMine {
+  color: #ffd3e4;
+  border-color: color-mix(in oklab, var(--pink) 65%, var(--line));
+  background:
+    radial-gradient(80% 80% at 50% 30%, color-mix(in oklab, var(--pink) 35%, transparent), transparent 75%),
+    color-mix(in oklab, var(--surface) 70%, var(--pink));
+  animation: minesPop 0.24s var(--ease-out);
+}
+
+.minesCell.isQuiet {
+  opacity: 0.32;
+}
+
+.minesGrid.isBusy .minesCell {
+  pointer-events: none;
+}
+
+@keyframes minesPop {
+  0% {
+    transform: scale(0.86);
+    filter: brightness(1.5);
+  }
+  100% {
+    transform: scale(1);
+    filter: none;
+  }
+}
+
+.minesActions {
+  display: flex;
+  gap: 0.5rem;
+  margin-block-start: 0.9rem;
+}
+
+.minesActions .btn {
+  min-height: 46px;
+  font-size: 0.95rem;
+}
+
+.minesBoardHint {
+  margin: 0.55rem 0 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.minesSide {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.minesSide .panel {
+  padding: 0.9rem;
+}
+
+.minesSide h2,
+.minesRules h2 {
+  margin: 0 0 0.55rem;
+  font-size: 0.95rem;
+}
+
+.minesSubhead {
+  margin-block-start: 1rem !important;
+}
+
+.minesStake {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.7rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+
+.minesStake input {
+  width: 100%;
+  min-width: 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font-family: var(--fontDisplay);
+  font-size: 1.1rem;
+}
+
+.minesStake input:focus {
+  outline: none;
+}
+
+.minesChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-block-start: 0.55rem;
+}
+
+.minesChips .btn {
+  padding: 0.3rem 0.55rem;
+  font-size: 0.72rem;
+}
+
+.minesChips .btn.isOn {
+  border-color: color-mix(in oklab, var(--mint) 60%, var(--line));
+  color: var(--mint);
+  background: color-mix(in oklab, var(--mint) 12%, transparent);
+}
+
+.minesRange {
+  width: 100%;
+  margin-block-start: 0.7rem;
+  accent-color: var(--mint);
+}
+
+.minesEdge {
+  display: flex;
+  gap: 0.3rem;
+  margin: 0.6rem 0 0;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.minesFair dl {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+}
+
+.minesFair dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.74rem;
+}
+
+.minesFair dt {
+  color: var(--muted);
+}
+
+.minesFair dd {
+  margin: 0;
+  font-family: var(--fontMono, ui-monospace, monospace);
+  word-break: break-all;
+  text-align: right;
+}
+
+.minesFair p,
+.minesFeed .minesEmpty {
+  margin: 0.55rem 0 0;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.minesFeed ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.minesFeed li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.45rem;
+  align-items: center;
+  padding: 0.32rem 0.4rem;
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--bg) 55%, transparent);
+  font-size: 0.72rem;
+}
+
+.minesFeedName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.minesFeedMult {
+  color: var(--mint);
+  font-weight: 700;
+}
+
+.minesFeedPayout {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  color: var(--gold);
+}
+
+.minesRules {
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: color-mix(in oklab, var(--surface) 70%, transparent);
+}
+
+.minesRulesGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.minesRulesGrid article {
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--bg) 45%, transparent);
+}
+
+.minesRulesGrid p {
+  margin: 0.35rem 0 0;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+@media (max-width: 980px) {
+  .minesLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .minesSide {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .minesRulesGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .minesBoardCard {
+    padding: 0.65rem;
+  }
+  .minesSide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .minesRulesGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .minesBoardTop {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .minesStep {
+    display: none !important;
+  }
+}
+
+/* проверка мин на /fair */
+.fairVerifier {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.fairVerifier h3 {
+  margin: 0;
+}
+
+.fairVerifierGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.fairVerifierActions {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+
+.fairGood {
+  color: var(--mint);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.fairBad {
+  color: var(--pink);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.fairMinesGrid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+  width: min(100%, 260px);
+}
+
+.fairMineCell {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in oklab, var(--mint) 10%, var(--bg));
+  color: color-mix(in oklab, var(--mint) 70%, var(--muted));
+}
+
+.fairMineCell.isMine {
+  border-color: color-mix(in oklab, var(--pink) 55%, var(--line));
+  background: color-mix(in oklab, var(--pink) 16%, var(--bg));
+  color: var(--pink);
+}
+
+@media (max-width: 720px) {
+  .fairVerifierGrid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* ─────────────────────────── плинко ─────────────────────────── */
+
+.plinkoPage {
+  display: grid;
+  gap: 1.1rem;
+}
+
+.plinkoLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 1rem;
+  align-items: start;
+}
+
+.plinkoBoardCard {
+  padding: 0.9rem;
+}
+
+.plinkoRiskTabs {
+  display: flex;
+  gap: 0.35rem;
+  padding: 0.25rem;
+  width: fit-content;
+  margin-inline: auto;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--bg) 60%, transparent);
+}
+
+.plinkoRisk {
+  padding: 0.35rem 0.9rem;
+  border-radius: 999px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: capitalize;
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.plinkoRisk.isOn {
+  color: var(--bg);
+  background: var(--mint);
+}
+
+.plinkoRisk:disabled {
+  opacity: 0.7;
+}
+
+.plinkoBoard {
+  position: relative;
+  height: clamp(310px, 42vw, 440px);
+  margin-block: 0.8rem;
+  border-radius: var(--r-lg);
+  border: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
+  background:
+    radial-gradient(70% 65% at 50% 0%, color-mix(in oklab, var(--mint) 10%, transparent), transparent 70%),
+    color-mix(in oklab, var(--bg) 70%, var(--surface));
+  overflow: hidden;
+}
+
+.plinkoPegs {
+  position: absolute;
+  inset: 7% 3% 17%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.plinkoRow {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+}
+
+.plinkoPeg {
+  width: clamp(3px, 0.55vw, 6px);
+  height: clamp(3px, 0.55vw, 6px);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
+  box-shadow: 0 0 8px color-mix(in oklab, var(--mint) 18%, transparent);
+}
+
+.plinkoBall {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 3;
+  width: clamp(12px, 1.5vw, 17px);
+  aspect-ratio: 1;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 30%, #fff, var(--gold) 45%, #b96d00);
+  box-shadow:
+    0 0 14px color-mix(in oklab, var(--gold) 70%, transparent),
+    0 0 32px color-mix(in oklab, var(--gold) 35%, transparent);
+  transform: translate(-50%, -50%);
+  transition: left 0.07s linear, top 0.07s linear;
+}
+
+.plinkoBall::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: inherit;
+  border: 1px solid color-mix(in oklab, var(--gold) 45%, transparent);
+  opacity: 0;
+}
+
+.plinkoBall.isFalling::after {
+  animation: plinkoPulse 0.5s ease-out infinite;
+}
+
+@keyframes plinkoPulse {
+  from {
+    opacity: 0.7;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+.plinkoSlots {
+  position: absolute;
+  inset-inline: 1.5%;
+  bottom: 0;
+  height: 15%;
+  display: grid;
+  gap: 2px;
+  align-items: end;
+  padding-block-end: 2px;
+}
+
+.plinkoSlot {
+  display: grid;
+  place-items: center;
+  height: 78%;
+  padding: 0 1px;
+  border-radius: 5px 5px 3px 3px;
+  border: 1px solid color-mix(in oklab, var(--line) 85%, transparent);
+  background: color-mix(in oklab, var(--surface) 80%, transparent);
+  color: var(--muted);
+  font-size: clamp(0.4rem, 0.95vw, 0.63rem);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.18s, color 0.18s, transform 0.18s;
+}
+
+.plinkoSlot.isWin {
+  color: var(--bg);
+  background: var(--mint);
+  border-color: var(--mint);
+  transform: translateY(-4px);
+  box-shadow: 0 6px 18px color-mix(in oklab, var(--mint) 35%, transparent);
+}
+
+.plinkoBoardFoot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.plinkoBoardFoot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.plinkoControls {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.plinkoControls .panel {
+  padding: 0.9rem;
+}
+
+.plinkoControls h2 {
+  margin: 0 0 0.55rem;
+  font-size: 0.95rem;
+}
+
+.plinkoDrop {
+  margin-block-start: 0.7rem;
+  min-height: 44px;
+}
+
+.plinkoSeeds {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-family: var(--fontMono, ui-monospace, monospace);
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.plinkoFair p {
+  margin: 0.5rem 0 0;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.plinkoHistory {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-block-start: 0.5rem;
+}
+
+.plinkoHistory span {
+  padding: 0.15rem 0.35rem;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.plinkoHistory span.isWin {
+  color: var(--mint);
+  border-color: color-mix(in oklab, var(--mint) 45%, var(--line));
+}
+
+.plinkoFeed ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plinkoFeed li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.4rem;
+  align-items: center;
+  padding: 0.3rem 0.35rem;
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--bg) 55%, transparent);
+  font-size: 0.7rem;
+}
+
+.plinkoRules h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.6rem;
+  font-size: 0.95rem;
+}
+
+.plinkoRulesGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.plinkoRulesGrid p {
+  margin: 0;
+  padding: 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--bg) 45%, transparent);
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+@media (max-width: 980px) {
+  .plinkoLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plinkoControls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plinkoRulesGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .plinkoBoard {
+    height: 310px;
+  }
+  .plinkoControls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plinkoRisk {
+    padding-inline: 0.65rem;
+  }
+}
+
+.fairPlinkoPath {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  margin-block: 0.6rem;
+  font-family: var(--fontMono, ui-monospace, monospace);
+  font-size: 0.8rem;
+}
+
+.fairPlinkoPath span {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.fairPlinkoPath span.right {
+  color: var(--mint);
+  border-color: color-mix(in oklab, var(--mint) 40%, var(--line));
+}
+
+.fairPlinkoSlots {
+  display: grid;
+  grid-template-columns: repeat(13, minmax(0, 1fr));
+  gap: 2px;
+  margin-block-end: 0.5rem;
+  font-size: 0.55rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.fairPlinkoSlots span {
+  padding: 0.25rem 0;
+  text-align: center;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.fairPlinkoSlots span.isWin {
+  color: var(--bg);
+  background: var(--mint);
+  border-color: var(--mint);
 }

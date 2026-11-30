@@ -74,6 +74,7 @@ interface EconomyConfigView {
   casePriceOverrides: Record<string, number>;
   sellbackRate: number;
   upgradeEdge: number;
+  minesEdge: number;
   contractBandLow: number;
   contractBandHigh: number;
   dailyBonus: number;
@@ -108,6 +109,8 @@ interface EconomyPayload {
     avgMargin: number;
     contractRtp: number;
     upgradeRtp: number;
+    minesRtp: number;
+    plinkoRtp: number;
     manualPrices: number;
     giveaways: { rakebackPercent: number; dailyBonus: number; welcomeBonus: number };
   };
@@ -168,7 +171,7 @@ interface AutopilotMoney {
 }
 
 interface AutopilotJob {
-  id: 'ledger' | 'battles' | 'race';
+  id: 'ledger' | 'battles' | 'race' | 'retention';
   label: string;
   everyMs: number;
   lastRunAt: string | null;
@@ -255,7 +258,7 @@ export function Admin() {
   const [code, setCode] = useState(adminCodeValue);
   const [ledgerCheck, setLedgerCheck] = useState<LedgerCheck | null>(null);
   const [autopilot, setAutopilot] = useState<Autopilot | null>(null);
-  const [autoBusy, setAutoBusy] = useState<'ledger' | 'battles' | null>(null);
+  const [autoBusy, setAutoBusy] = useState<'ledger' | 'battles' | 'retention' | null>(null);
   const [race, setRace] = useState<AdminRace | null>(null);
   const [raceDraft, setRaceDraft] = useState<AdminRace['config'] | null>(null);
   const [raceBusy, setRaceBusy] = useState<'save' | 'settle' | null>(null);
@@ -353,12 +356,15 @@ export function Admin() {
     }
   };
 
-  const runAutomation = async (job: 'ledger' | 'battles') => {
+  const runAutomation = async (job: 'ledger' | 'battles' | 'retention') => {
     setAutoBusy(job);
     try {
       await api.post('/api/admin/autopilot/run', { job }, adminHeaders(token));
       await load(token, query);
-      toast(job === 'ledger' ? 'Леджер сверен' : 'Мёртвые лобби отменены', 'ok');
+      toast(
+        job === 'ledger' ? 'Леджер сверен' : job === 'battles' ? 'Мёртвые лобби отменены' : 'Возврат игроков проверен',
+        'ok',
+      );
     } catch (error) {
       fail(error);
     } finally {
@@ -785,6 +791,13 @@ export function Admin() {
               >
                 <RefreshCw size={14} /> Отменить мёртвые лобби
               </button>
+              <button
+                className="btn btnSm"
+                onClick={() => void runAutomation('retention')}
+                disabled={autoBusy !== null}
+              >
+                <RefreshCw size={14} /> Вернуть игроков
+              </button>
             </div>
           </div>
 
@@ -1064,6 +1077,17 @@ export function Admin() {
                   />
                 </label>
                 <label className="field">
+                  <span>Маржа мин, 0–0,3</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="0.3"
+                    value={economyDraft.minesEdge}
+                    onChange={(event) => patchEconomy({ minesEdge: Number(event.target.value) })}
+                  />
+                </label>
+                <label className="field">
                   <span>Раскладка: низ вилки</span>
                   <input
                     type="number"
@@ -1178,7 +1202,7 @@ export function Admin() {
                   {economyBusy === 'reset' ? 'Сбрасываем…' : 'Сбросить к дефолту'}
                 </button>
                 <span className="adminHint">
-                  апгрейд {economy.summary.upgradeRtp}% · раскладка {economy.summary.contractRtp}% · рейкбек{' '}
+                  апгрейд {economy.summary.upgradeRtp}% · мины {economy.summary.minesRtp}% · плинко {economy.summary.plinkoRtp}% · раскладка {economy.summary.contractRtp}% · рейкбек{' '}
                   {economy.summary.giveaways.rakebackPercent}%
                 </span>
               </div>

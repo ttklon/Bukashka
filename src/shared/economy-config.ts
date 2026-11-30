@@ -24,6 +24,8 @@ export interface EconomyConfig {
   sellbackRate: number;
   /** Комиссия апгрейда, которую вычитаем из честного шанса. */
   upgradeEdge: number;
+  /** Маржа мин: RTP = 1 − edge. */
+  minesEdge: number;
   /** Вилка раскладки: средний возврат = (low + high) / 2. */
   contractBandLow: number;
   contractBandHigh: number;
@@ -53,6 +55,7 @@ export const DEFAULT_ECONOMY: EconomyConfig = {
   casePriceOverrides: {},
   sellbackRate: 0.9,
   upgradeEdge: 0.05,
+  minesEdge: 0.05,
   contractBandLow: 0.6,
   contractBandHigh: 1.2,
   dailyBonus: 150,
@@ -117,6 +120,7 @@ export function normalizeEconomyConfig(
     casePriceOverrides: overrides,
     sellbackRate: clamp(Number(pick('sellbackRate')), 0.5, 1, fallback.sellbackRate),
     upgradeEdge: clamp(Number(pick('upgradeEdge')), 0, 0.3, fallback.upgradeEdge),
+    minesEdge: clamp(Number(pick('minesEdge')), 0, 0.3, fallback.minesEdge),
     contractBandLow: low,
     contractBandHigh: Math.max(low + 0.05, high),
     dailyBonus: Math.round(clamp(Number(pick('dailyBonus')), 0, 5000, fallback.dailyBonus)),
@@ -181,6 +185,7 @@ export function publicEconomy(config: EconomyConfig) {
     targetRtp: config.targetRtp,
     sellbackRate: config.sellbackRate,
     upgradeEdge: config.upgradeEdge,
+    minesEdge: config.minesEdge,
     contractBandLow: config.contractBandLow,
     contractBandHigh: config.contractBandHigh,
     contractRtp: contractRtp(config),

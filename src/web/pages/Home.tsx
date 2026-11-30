@@ -258,6 +258,18 @@ export function Home() {
           <p>До четырёх предметов, шанс и множитель видны до запуска, ролл считает сервер.</p>
           <span className="modeCta">Собрать набор</span>
         </Link>
+        <Link className="modeCard modeCardMines" to="/mines">
+          <span className="modeKicker">мины</span>
+          <b>Поле 5×5 и выплата в один клик</b>
+          <p>Открывайте клетки, забирайте до финала. Множитель и RTP видны до старта.</p>
+          <span className="modeCta">Открыть поле</span>
+        </Link>
+        <Link className="modeCard modeCardPlinko" to="/plinko">
+          <span className="modeKicker">плинко</span>
+          <b>Шарик, 12 рядов и 13 слотов</b>
+          <p>Три уровня риска, честная монета на каждом шаге и мгновенная выплата.</p>
+          <span className="modeCta">Бросить шарик</span>
+        </Link>
         <Link className="modeCard" to="/bonus">
           <span className="modeKicker">бонусы</span>
           <b>Капля дня</b>

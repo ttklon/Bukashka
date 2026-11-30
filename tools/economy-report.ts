@@ -87,6 +87,7 @@ console.log(`  средняя маржа площадки до бонусов: $
 
 console.log('\nДругие режимы');
 console.log(`  апгрейд: ${(upgradeRtp * 100).toFixed(1)}% (комиссия ${(config.upgradeEdge * 100).toFixed(1)}%)`);
+console.log(`  мины: ${((1 - config.minesEdge) * 100).toFixed(1)}% (маржа ${(config.minesEdge * 100).toFixed(1)}%)`);
 console.log(
   `  раскладка: ${(contract * 100).toFixed(1)}% (вилка ${(config.contractBandLow * 100).toFixed(0)}–${(config.contractBandHigh * 100).toFixed(0)}%)`,
 );

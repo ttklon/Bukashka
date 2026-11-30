@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeftRight, Backpack, Bell, Boxes, Flame, Layers, LogIn, Plus, Search, ShieldCheck, Swords, Trophy, X } from 'lucide-react';
+import { ArrowLeftRight, Backpack, Bell, Bomb, Boxes, Flame, Layers, LogIn, Plus, Search, ShieldCheck, Swords, Trophy, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api, ApiError } from './lib/api.ts';
@@ -34,6 +34,8 @@ const Drop = lazy(() => import('./pages/Drop.tsx').then((module) => ({ default: 
 const Battle = lazy(() => import('./pages/Battle.tsx').then((module) => ({ default: module.Battle })));
 const Top = lazy(() => import('./pages/Top.tsx').then((module) => ({ default: module.Top })));
 const Race = lazy(() => import('./pages/Race.tsx').then((module) => ({ default: module.Race })));
+const Mines = lazy(() => import('./pages/Mines.tsx').then((module) => ({ default: module.Mines })));
+const Plinko = lazy(() => import('./pages/Plinko.tsx').then((module) => ({ default: module.Plinko })));
 
 function initials(name: string) {
   return name
@@ -88,6 +90,12 @@ function Header() {
           </Link>
           <Link className="navLink" to="/upgrade" aria-current={isActive('/upgrade') ? 'page' : undefined}>
             Апгрейд
+          </Link>
+          <Link className="navLink" to="/mines" aria-current={isActive('/mines') ? 'page' : undefined}>
+            Мины
+          </Link>
+          <Link className="navLink" to="/plinko" aria-current={isActive('/plinko') ? 'page' : undefined}>
+            Плинко
           </Link>
           <Link className="navLink" to="/contract" aria-current={isActive('/contract') ? 'page' : undefined}>
             Раскладки
@@ -406,7 +414,7 @@ function TabBar() {
   const items = [
     { to: '/', label: 'Кейсы', icon: <Boxes size={18} /> },
     { to: '/upgrade', label: 'Апгрейд', icon: <ArrowLeftRight size={18} /> },
-    { to: '/contract', label: 'Раскладки', icon: <Layers size={18} /> },
+    { to: '/mines', label: 'Мины', icon: <Bomb size={18} /> },
     { to: '/battles', label: 'Баттлы', icon: <Swords size={18} /> },
     { to: '/inventory', label: 'Инвентарь', icon: <Backpack size={18} /> },
     { to: '/rewards', label: 'Награды', icon: <Trophy size={18} /> },
@@ -449,6 +457,8 @@ function Footer() {
               <span>Каталог</span>
               <Link to="/">Все кейсы</Link>
               <Link to="/upgrade">Апгрейд</Link>
+              <Link to="/mines">Мины</Link>
+              <Link to="/plinko">Плинко</Link>
               <Link to="/contract">Раскладки</Link>
               <Link to="/battles">Баттлы</Link>
               <Link to="/top">Топ дропов</Link>
@@ -921,6 +931,8 @@ function Routes() {
   if (dropMatch) return <Drop id={decodeURIComponent(dropMatch[1])} />;
   if (battleMatch) return <Battle id={decodeURIComponent(battleMatch[1])} />;
   if (path === '/upgrade') return <Upgrade />;
+  if (path === '/mines') return <Mines />;
+  if (path === '/plinko') return <Plinko />;
   if (path === '/contract') return <Contract />;
   if (path === '/battles') return <Battles />;
   if (path === '/top') return <Top />;
