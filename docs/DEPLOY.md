@@ -73,7 +73,7 @@ openssl rand -hex 24
 
 ```bash
 cd /opt/bubs-drop
-docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml --profile db --profile redis up -d --build
 docker compose -f deploy/docker-compose.yml ps
 docker compose -f deploy/docker-compose.yml logs -f app
 ```
@@ -503,7 +503,9 @@ WAL-архив и PITR — на managed-инстансе или через `arch
   «ссылка на обмен» для вывода уже есть, статусы размечены под автоматизацию.
 - Steam-вход работает; трейд-лок проверяется глазами администратора при подтверждении обмена.
 - Приём скинов требует открытого инвентаря и публичного профиля Steam.
-- Rate-limit в памяти процесса: при нескольких инстансах нужен Redis.
+- Rate-limit в памяти процесса: при нескольких инстансах нужен Redis. SSE-шина уже умеет Redis
+  (`docker compose --profile redis up -d`, `REDIS_URL=redis://redis:6379/0`), но лимиты и сессии пока живут
+  в процессе — при двух репликах лимиты считаются на каждой отдельно.
 
 ---
 

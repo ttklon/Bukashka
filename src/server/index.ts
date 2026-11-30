@@ -6,6 +6,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { createPubSub } from './pubsub.ts';
 import type {
   Battle,
   CaseDetails,
@@ -158,6 +159,17 @@ const app = Fastify({
   bodyLimit: 64 * 1024,
 });
 
+/**
+ * Шина SSE: с `REDIS_URL` события общие для всех реплик, без него — память
+ * процесса. Падение Redis не роняет сайт: createPubSub вернёт memory-режим.
+ */
+const pubsub = await createPubSub({
+  url: process.env.REDIS_URL,
+  channel: process.env.REDIS_CHANNEL ?? 'bubs:feed',
+  onError: (error) => app.log.warn({ err: error.message }, 'redis pub/sub'),
+});
+const INSTANCE_ID = randomUUID();
+
 await app.register(fastifyCookie);
 /**
  * Сжимаем всё, что больше 1 КБ: JSON каталога, JS/CSS, HTML-оболочку.
@@ -260,6 +272,7 @@ app.get('/api/health', async () => ({
   store: process.env.STORE_DRIVER ?? 'json',
   pendingWrites: pendingChanges(),
   ledgerPending: ledgerPending(),
+  pubsub: pubsub.kind,
 }));
 
 /* ─────────────────────────── сессии ─────────────────────────── */
@@ -2560,8 +2573,8 @@ app.get('/api/drops/:uid', async (req, reply) => {
 
 const clients = new Set<{ write: (chunk: string) => void }>();
 
-function broadcast(event: unknown) {
-  const payload = `data: ${JSON.stringify(event)}\n\n`;
+/** Пишет SSE-кадр только локальным клиентам этого процесса. */
+function writeLocal(payload: string) {
   for (const client of clients) {
     try {
       client.write(payload);
@@ -2570,6 +2583,24 @@ function broadcast(event: unknown) {
     }
   }
 }
+
+function broadcast(event: unknown) {
+  const data = JSON.stringify(event);
+  writeLocal(`data: ${data}\n\n`);
+  // В Redis уходит конверт с origin: своё эхо не дублируем, чужие события — отдаём.
+  void pubsub.publish(JSON.stringify({ origin: INSTANCE_ID, data }));
+}
+
+// События других реплик — в свои SSE-соединения.
+pubsub.onMessage((raw) => {
+  try {
+    const envelope = JSON.parse(raw) as { origin?: string; data?: string };
+    if (!envelope.data || envelope.origin === INSTANCE_ID) return;
+    writeLocal(`data: ${envelope.data}\n\n`);
+  } catch {
+    // чужой формат в канале не должен ломать ленту
+  }
+});
 
 /* ─────────────────────────── админка ─────────────────────────── */
 
@@ -3166,6 +3197,7 @@ app.get('/metrics', async (req, reply) => {
     for (const [label, value] of values) lines.push(`${name}${label} ${value}`);
   };
   metric('bubs_uptime_seconds', 'Время работы процесса', 'gauge', [['', Math.round(process.uptime())]]);
+  metric('bubs_pubsub_redis', '1 — SSE-шина на Redis, 0 — в памяти', 'gauge', [['', pubsub.kind === 'redis' ? 1 : 0]]);
   metric('bubs_requests_total', 'Обработанные HTTP-запросы', 'counter', [['', counters.requests]]);
   metric('bubs_errors_5xx_total', 'Ответы 5xx', 'counter', [['', counters.errors5xx]]);
   metric('bubs_response_ms_total', 'Суммарное время ответов, мс', 'counter', [['', Math.round(counters.responseMs)]]);
@@ -3496,7 +3528,7 @@ await app.listen({ port: PORT, host: HOST });
 app.log.info(
   `BUBS DROP готов: http://${HOST}:${PORT} · кейсов ${caseCount()} · предметов ${itemCount()} · оплата: ${
     paymentsConfigured() ? 'ЮKassa' : 'не настроена'
-  } · dev-вход: ${DEV_LOGIN ? 'вкл' : 'выкл'}`,
+  } · SSE: ${pubsub.kind === 'redis' ? 'redis' : 'память'} · dev-вход: ${DEV_LOGIN ? 'вкл' : 'выкл'}`,
 );
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
@@ -3505,6 +3537,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     try {
       await app.close();
       await flushNow();
+      await pubsub.close();
     } finally {
       process.exit(0);
     }
