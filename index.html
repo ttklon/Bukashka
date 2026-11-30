@@ -17,6 +17,9 @@
     <meta name="apple-mobile-web-app-title" content="BUBS DROP" />
     <meta name="mobile-web-app-capable" content="yes" />
     <link rel="preload" as="image" href="/art/mascot.png" />
+    <!-- Картинки скинов идут с CDN Steam: соединение нужно раньше, чем придёт каталог. -->
+    <link rel="preconnect" href="https://community.akamai.steamstatic.com" crossorigin />
+    <link rel="dns-prefetch" href="https://community.akamai.steamstatic.com" />
   </head>
   <body>
     <div id="root"></div>

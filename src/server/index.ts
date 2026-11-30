@@ -102,6 +102,7 @@ import {
   secretOf,
   sellItem,
   sessionCount,
+  storeHealthy,
   updateUser,
   userById,
   userBySession,
@@ -290,15 +291,32 @@ app.setErrorHandler((error: Error & { statusCode?: number }, _req, reply) => {
   reply.status(status).send({ error: status >= 500 ? 'Внутренняя ошибка' : error.message, code: 'error' });
 });
 
-app.get('/api/health', async () => ({
-  ok: true,
-  uptime: Math.round(process.uptime()),
-  cases: caseCount(),
-  store: process.env.STORE_DRIVER ?? 'json',
-  pendingWrites: pendingChanges(),
-  ledgerPending: ledgerPending(),
-  pubsub: pubsub.kind,
-}));
+const PACKAGE_VERSION = (() => {
+  try {
+    return String(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? '0.0.0');
+  } catch {
+    return '0.0.0';
+  }
+})();
+
+app.get('/api/health', async (_req, reply) => {
+  const storeOk = await storeHealthy();
+  const payload = {
+    ok: storeOk,
+    version: PACKAGE_VERSION,
+    commit: (process.env.GIT_SHA ?? process.env.COMMIT_SHA ?? '').slice(0, 12),
+    uptime: Math.round(process.uptime()),
+    cases: caseCount(),
+    store: process.env.STORE_DRIVER ?? 'json',
+    storeOk,
+    pendingWrites: pendingChanges(),
+    ledgerPending: ledgerPending(),
+    pubsub: pubsub.kind,
+  };
+  // Docker/Caddy видят 503 и не пускают трафик в инстанс без базы.
+  if (!storeOk) reply.status(503);
+  return payload;
+});
 
 /* ─────────────────────────── сессии ─────────────────────────── */
 

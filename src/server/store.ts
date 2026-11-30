@@ -236,6 +236,15 @@ export async function flushNow(): Promise<void> {
   await persistOnce();
 }
 
+/** Живо ли хранилище: Postgres отвечает на `select 1`, JSON-файл читается. */
+export async function storeHealthy(): Promise<boolean> {
+  try {
+    return (await backend.ping?.()) ?? true;
+  } catch {
+    return false;
+  }
+}
+
 /** Счётчик несохранённых изменений — для healthcheck и тестов. */
 export function pendingChanges(): number {
   return dirtyCount(dirty) + pendingLedger.length;

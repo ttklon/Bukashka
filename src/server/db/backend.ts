@@ -116,6 +116,8 @@ export interface StoreBackend {
   loadUser?(id: string): Promise<User | null>;
   /** Удаляет все сессии профиля и возвращает их токены (админский сброс на любой реплике). */
   dropSessionsForUser?(userId: string): Promise<string[]>;
+  /** Проверка доступности хранилища для healthcheck (select 1 / чтение файла). */
+  ping?(): Promise<boolean>;
   /** Сумма операций по пользователю (по уникальным id): для сверки с балансами. */
   ledgerTotals(): Promise<Record<string, number>>;
   close(): Promise<void>;
@@ -146,6 +148,14 @@ export function createJsonBackend(path: string): StoreBackend {
       const temp = `${path}.tmp`;
       writeFileSync(temp, JSON.stringify(snapshot));
       renameSync(temp, path);
+    },
+    async ping() {
+      try {
+        if (existsSync(path)) readFileSync(path, 'utf8');
+        return true;
+      } catch {
+        return false;
+      }
     },
     async ledgerTotals() {
       if (!existsSync(ledgerPath)) return {};
@@ -178,12 +188,20 @@ export interface Queryable {
 
 export interface Connectable extends Queryable {
   connect(): Promise<Queryable & { release: () => void }>;
+  /** pg.Pool — EventEmitter; без обработчика `error` падение соединения роняет процесс. */
+  on?(event: 'error', listener: (error: Error) => void): unknown;
 }
 
 const FEED_LIMIT = 40;
 const AUDIT_LIMIT = 300;
 
 export function createPostgresBackend(pool: Connectable): StoreBackend {
+  // Idle-клиент может умереть (рестарт базы, сеть). Без слушателя Node завершит
+  // процесс по unhandled 'error'; healthcheck покажет storeOk:false, а пул оживёт сам.
+  pool.on?.('error', (error) => {
+    console.error('[store] ошибка пула Postgres:', error.message);
+  });
+
   // Разные таблицы имеют разные дополнительные колонки — проще явные запросы.
   const upsertUser = (client: Queryable, user: User) =>
     client.query(
@@ -401,6 +419,15 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
           expiresAt: expires.toISOString(),
         },
       };
+    },
+
+    async ping() {
+      try {
+        await pool.query('select 1');
+        return true;
+      } catch {
+        return false;
+      }
     },
 
     async loadUser(id) {

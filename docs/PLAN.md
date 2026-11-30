@@ -64,6 +64,10 @@
 ## P5. Инфраструктура
 
 - [x] Docker Compose + systemd, Caddy, healthcheck, бэкапы, graceful shutdown, атомарная запись состояния.
+- [x] `/api/health` проверяет хранилище (`select 1` / чтение JSON), отдаёт версию и коммит, при недоступной
+      базе отвечает 503 — Docker и Caddy уводят трафик с больного инстанса. Ошибка пула Postgres логируется,
+      а не роняет процесс (найдено на стенде с убитой базой).
+- [x] `index.html`: preconnect к CDN картинок Steam, чтобы первый экран не ждал DNS.
 - [x] Переменные окружения описаны в `deploy/.env.example` и `docs/DEPLOY.md`.
 - [x] Postgres вместо JSON-файла: `STORE_DRIVER=postgres`, jsonb-документы, миграции (`npm run db:migrate`),
       пофайловые upsert'ы одной транзакцией, `flushNow` на выключении, `pendingWrites` в `/api/health`.

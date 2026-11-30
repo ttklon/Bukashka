@@ -117,6 +117,7 @@ test('postgres-бэкенд сохраняет только изменённые
   assert.equal(loaded.sessions['tok-1']?.userId, 'u-1');
   assert.ok(loaded.sessions['tok-1']?.expiresAt);
   assert.equal(loaded.seeds['u-1'], 'seed-1');
+  assert.equal(await backend.ping?.(), true);
   await backend.close();
 });
 
@@ -197,6 +198,25 @@ test('loadUser поднимает профиль, созданный на дру
   assert.equal(loaded?.balance, 1000);
   assert.equal(await backend.loadUser?.('нет-такого'), null);
   await backend.close();
+});
+
+test('ошибка пула не роняет процесс, а ping честно отдаёт false', async () => {
+  let onError: ((error: Error) => void) | null = null;
+  const failing = {
+    on(event: string, listener: (error: Error) => void) {
+      if (event === 'error') onError = listener;
+    },
+    async query() {
+      throw new Error('connection terminated');
+    },
+    async connect() {
+      throw new Error('connection terminated');
+    },
+  } as unknown as Connectable;
+  const backend = createPostgresBackend(failing);
+  assert.equal(typeof onError, 'function');
+  assert.doesNotThrow(() => onError!(new Error('boom')));
+  assert.equal(await backend.ping?.(), false);
 });
 
 test('лента и аудит обрезаются в базе до последних записей', async () => {
