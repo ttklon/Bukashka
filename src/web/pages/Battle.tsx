@@ -234,7 +234,7 @@ export function Battle({ id }: { id: string }) {
         {battle.status === 'finished' && reveal.done && (
           <p className="battlePageNote">
             Победитель — <b>{battle.winnerName}</b>, все скины у него в инвентаре. Сид: <code>{battle.seed ?? 'скрыт'}</code>,
-            хеш <code>{battle.seedHash.slice(0, 16)}…</code> — <Link to="/fair">как пересчитать</Link>.
+            хеш <code>{battle.seedHash.slice(0, 16)}…</code> — <Link to="/fair">пересчитать место на /fair</Link>.
           </p>
         )}
         {battle.status === 'waiting' && (

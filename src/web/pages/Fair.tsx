@@ -211,6 +211,166 @@ function RollVerifier() {
   );
 }
 
+/**
+ * Проверка места в баттле: сервер считает HMAC с ключом-сидом лобби,
+ * клиентский сид — id баттла, nonce — индекс места. Тот же код, что в settleBattle.
+ */
+function BattleVerifier() {
+  const [cases, setCases] = useState<{ id: string; name: string }[]>([]);
+  const [caseId, setCaseId] = useState('');
+  const [battleId, setBattleId] = useState('');
+  const [place, setPlace] = useState('0');
+  const [serverSeed, setServerSeed] = useState('');
+  const [expectedHash, setExpectedHash] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<{
+    roll: string;
+    item: CaseItem;
+    wear: ReturnType<typeof wearFromFloat>;
+    float: number;
+    hashOk: boolean | null;
+  } | null>(null);
+
+  useEffect(() => {
+    void api
+      .get<{ cases: { id: string; name: string }[] }>('/api/cases')
+      .then((data) => {
+        setCases(data.cases);
+        setCaseId((current) => current || data.cases[0]?.id || '');
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const verify = async () => {
+    setError('');
+    setResult(null);
+    const seed = serverSeed.trim();
+    const id = battleId.trim();
+    const index = Math.round(Number(place));
+    if (!seed || !id) return setError('Нужны сид баттла и его id из адреса страницы');
+    if (!Number.isInteger(index) || index < 0 || index > 3) return setError('Место — от 0 до 3');
+    if (!caseId) return setError('Выберите кейс баттла');
+    setBusy(true);
+    try {
+      const details = await api.get<CaseDetails>(`/api/cases/${caseId}`);
+      // settleBattle: provableRoll(seed, battle.id, index, caseId)
+      const roll = await hmacHex(seed, `${id}:${index}:${caseId}`);
+      const item = pickCaseItem(details.contents, roll);
+      if (!item) return setError('В кейсе нет предметов для расчёта');
+      const float = Math.min(0.9999, Math.max(0.0001, unitFromHex(roll, 2)));
+      let hashOk: boolean | null = null;
+      if (expectedHash.trim()) hashOk = (await sha256Hex(seed)) === expectedHash.trim().toLowerCase();
+      setResult({ roll, item, wear: wearFromFloat(float), float, hashOk });
+    } catch (unknownError) {
+      setError(unknownError instanceof ApiError ? unknownError.message : 'Не получилось пересчитать');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="section verifySection" id="battle-verify" aria-labelledby="battle-verify-title">
+      <div className="sectionHead">
+        <div>
+          <span className="eyebrow">Баттлы</span>
+          <h2 className="sectionTitle" id="battle-verify-title">
+            Проверьте место в баттле
+          </h2>
+        </div>
+        <p className="sectionHint">
+          Сид лобби раскрывается после финала. Id баттла — из адреса <code>/battle/&lt;id&gt;</code>, место — порядок
+          игрока в лобби с нуля.
+        </p>
+      </div>
+
+      <div className="verifyCard">
+        <div className="verifyForm">
+          <label className="field">
+            <span>Кейс баттла</span>
+            <select value={caseId} onChange={(event) => setCaseId(event.target.value)}>
+              {cases.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Id баттла</span>
+            <input
+              value={battleId}
+              onChange={(event) => setBattleId(event.target.value)}
+              placeholder="из /battle/<id>"
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </label>
+          <label className="field verifyNonce">
+            <span>Место</span>
+            <input inputMode="numeric" value={place} onChange={(event) => setPlace(event.target.value)} />
+          </label>
+          <label className="field">
+            <span>Раскрытый сид баттла</span>
+            <input
+              value={serverSeed}
+              onChange={(event) => setServerSeed(event.target.value)}
+              placeholder="64 hex-символа"
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </label>
+          <label className="field">
+            <span>sha256(сида) · необязательно</span>
+            <input
+              value={expectedHash}
+              onChange={(event) => setExpectedHash(event.target.value)}
+              placeholder="сверим с seedHash"
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </label>
+          <button className="btn btnGreen verifyButton" onClick={() => void verify()} disabled={busy}>
+            <Search size={15} /> {busy ? 'Считаем…' : 'Пересчитать место'}
+          </button>
+        </div>
+
+        {error && <p className="verifyError">{error}</p>}
+
+        {result && (
+          <div className="verifyResult">
+            <div>
+              <span className="verifyLabel">HMAC-ролл</span>
+              <code className="verifyRoll">{result.roll}</code>
+              {result.hashOk !== null && (
+                <span className={`verifyHash${result.hashOk ? ' verifyHashOk' : ' verifyHashBad'}`}>
+                  {result.hashOk ? <Check size={14} /> : null}
+                  {result.hashOk ? 'хеш сида совпал' : 'хеш сида не совпал'}
+                </span>
+              )}
+            </div>
+            <div className="verifyItem">
+              <img src={result.item.skin.image} alt="" referrerPolicy="no-referrer" />
+              <div>
+                <b>{result.item.skin.name}</b>
+                <span>
+                  {result.item.tier} · {result.wear} · float {result.float.toFixed(6)}
+                </span>
+                <em>{money(result.item.price)} ₽ в каталоге</em>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <p className="verifyNote">
+          Победитель — игрок с самым дорогим скином, при равенстве — со старшим роллом. Формула:{' '}
+          <code>HMAC_SHA256(seed, battleId + ":" + place + ":" + caseId)</code>.
+        </p>
+      </div>
+    </section>
+  );
+}
+
 export function Fair() {
   const { user, setAuthOpen, toast } = useApp();
   const [fair, setFair] = useState<FairState | null>(null);
@@ -361,6 +521,8 @@ export function Fair() {
       </div>
 
       <RollVerifier />
+
+      <BattleVerifier />
 
       <section className="section" aria-labelledby="contract-fair">
         <div className="sectionHead">
