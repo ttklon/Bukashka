@@ -1823,6 +1823,8 @@ const BATTLE_SEATS = [2, 3, 4] as const;
 const BATTLE_OPEN_LIMIT = 3;
 const BATTLE_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const BATTLE_COUNTDOWN_MS = Math.max(0, Number(process.env.BATTLE_COUNTDOWN_MS ?? 12_000));
+/** Пауза между раскрытием мест в баттле: клиенты синхронизируются по finishedAt. */
+const BATTLE_STEP_MS = Math.max(0, Number(process.env.BATTLE_STEP_MS ?? 1600));
 const battleRate = new Map<string, number[]>();
 const battleTimers = new Map<string, NodeJS.Timeout>();
 
@@ -1933,6 +1935,7 @@ function publicBattle(battle: Battle, viewerId?: string) {
     seedHash: battle.seedHash,
     seed: finished ? battle.seed ?? null : null,
     startsAt: battle.startsAt ?? null,
+    stepMs: BATTLE_STEP_MS,
     visibility: battle.visibility ?? 'public',
     // Код приглашения — секрет лобби, отдаём только участникам.
     code: isBattleMember(battle, viewerId) ? battle.code ?? null : null,

@@ -7731,6 +7731,68 @@ a.battleHint:hover {
   background: rgb(242 193 78 / 0.07);
 }
 
+.battleRevealActive {
+  border-color: rgb(126 231 135 / 0.45);
+  box-shadow: 0 0 0 1px rgb(126 231 135 / 0.18);
+}
+
+.battleRevealShown .battleRevealPlace {
+  color: var(--text);
+}
+
+.battleRevealProgress {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.2rem 0 0.1rem;
+}
+
+.battleRevealTrack {
+  position: relative;
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-lift);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.battleRevealTrack > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--green), var(--gold));
+  transition: width 0.3s var(--ease-out);
+}
+
+.battleRevealStep {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.battleRevealPendingItem b {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.battleRevealSkeleton {
+  width: 46px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: var(--r-sm);
+  background: linear-gradient(100deg, var(--bg-lift) 20%, rgb(255 255 255 / 0.06) 45%, var(--bg-lift) 70%);
+  background-size: 220% 100%;
+  animation: battleSkeleton 1.1s linear infinite;
+}
+
+@keyframes battleSkeleton {
+  to {
+    background-position: -220% 0;
+  }
+}
+
 .battleRevealPlace {
   font-variant-numeric: tabular-nums;
   font-weight: 800;

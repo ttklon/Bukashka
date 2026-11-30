@@ -6,6 +6,7 @@ import { money, RARITY_TINT, shortName } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { DropGlyph } from '../components/Coins.tsx';
+import { battleReveal } from '../../shared/battle.ts';
 
 interface BattlePlayerView {
   userId: string;
@@ -32,6 +33,7 @@ interface BattleView {
   seedHash: string;
   seed: string | null;
   startsAt: string | null;
+  stepMs?: number;
   visibility: 'public' | 'private';
   code: string | null;
   mine: boolean;
@@ -64,16 +66,38 @@ function seatsWord(count: number) {
 }
 
 function BattleResult({ battle, onClose }: { battle: BattleView; onClose: () => void }) {
-  const won = battle.winnerId !== null;
-  const ranked = [...battle.players].sort((a, b) => b.value - a.value);
+  const stepMs = battle.stepMs ?? 1600;
+  const [now, setNow] = useState(() => Date.now());
+  const state = battleReveal(battle.finishedAt, battle.players.length, stepMs, now);
+
+  // Пока идёт вскрытие — тикаем; после финала таймер не нужен.
+  useEffect(() => {
+    if (state.done) return;
+    const timer = setInterval(() => setNow(Date.now()), 160);
+    return () => clearInterval(timer);
+  }, [state.done]);
+
+  const revealedPlayers = battle.players.filter((_, index) => index < state.revealed);
+  const shownValue = revealedPlayers.reduce((sum, player) => sum + (player.value ?? 0), 0);
+  const rows = state.done
+    ? [...battle.players].sort((a, b) => b.value - a.value)
+    : battle.players;
+
   return (
     <div className="overlay" onClick={(event) => event.target === event.currentTarget && onClose()}>
       <div className="modalCard modalWide battleModal" role="dialog" aria-modal="true" aria-label="Результат баттла">
         <div className="modalHead">
           <div>
-            <h2>{battle.status === 'cancelled' ? 'Баттл отменён' : `Победитель: ${battle.winnerName}`}</h2>
+            <h2>
+              {battle.status === 'cancelled'
+                ? 'Баттл отменён'
+                : state.done
+                  ? `Победитель: ${battle.winnerName}`
+                  : 'Вскрываем кейсы…'}
+            </h2>
             <p className="modalSub">
               {battle.caseName} · {battle.players.length} участника · банк {money(battle.totalValue)} ₽
+              {!state.done && ` · на столе ${money(shownValue)} ₽`}
             </p>
           </div>
           <button className="iconBtn" onClick={onClose} aria-label="Закрыть">
@@ -81,39 +105,74 @@ function BattleResult({ battle, onClose }: { battle: BattleView; onClose: () => 
           </button>
         </div>
 
-        <div className="battleReveal">
-          {ranked.map((player, index) => (
+        {!state.done && (
+          <div className="battleRevealProgress">
             <div
-              key={player.userId}
-              className={`battleRevealRow${player.userId === battle.winnerId ? ' battleRevealWin' : ''}`}
-              style={{ animationDelay: `${index * 90}ms` }}
+              className="battleRevealTrack"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={state.total}
+              aria-valuenow={state.revealed}
+              aria-label="Скины вскрыты"
             >
-              <span className="battleRevealPlace">{index + 1}</span>
-              <Avatar player={player} size={30} />
-              <span className="battleRevealName">
-                {player.name}
-                {player.userId === battle.winnerId && <Crown size={14} className="battleCrown" />}
-              </span>
-              {player.item ? (
-                <span className="battleRevealItem">
-                  <img
-                    src={player.item.image}
-                    alt={player.item.name}
-                    style={{ boxShadow: `inset 0 -2px 0 ${RARITY_TINT[player.item.rarity]}` }}
-                  />
-                  <span>
-                    <b>{shortName(player.item.name)}</b>
-                    <em>{money(player.item.price)} ₽</em>
-                  </span>
-                </span>
-              ) : (
-                <span className="battleRevealItem">—</span>
-              )}
+              <span style={{ width: `${state.total ? (state.revealed / state.total) * 100 : 0}%` }} />
             </div>
-          ))}
+            <span className="battleRevealStep" aria-live="polite">
+              {state.revealed} из {state.total} · шаг {(stepMs / 1000).toFixed(1)} с
+            </span>
+          </div>
+        )}
+
+        <div className="battleReveal">
+          {rows.map((player, index) => {
+            const seat = battle.players.indexOf(player);
+            const shown = state.done || seat < state.revealed;
+            const active = !state.done && seat === state.current;
+            return (
+              <div
+                key={player.userId}
+                className={`battleRevealRow${shown && player.userId === battle.winnerId ? ' battleRevealWin' : ''}${
+                  shown ? ' battleRevealShown' : ''
+                }${active ? ' battleRevealActive' : ''}`}
+                style={{ animationDelay: `${Math.min(index, 4) * 90}ms` }}
+              >
+                <span className="battleRevealPlace">{shown ? index + 1 : seat + 1}</span>
+                <Avatar player={player} size={30} />
+                <span className="battleRevealName">
+                  {player.name}
+                  {shown && player.userId === battle.winnerId && <Crown size={14} className="battleCrown" />}
+                </span>
+                {shown ? (
+                  player.item ? (
+                    <span className="battleRevealItem">
+                      <img
+                        src={player.item.image}
+                        alt={player.item.name}
+                        style={{ boxShadow: `inset 0 -2px 0 ${RARITY_TINT[player.item.rarity]}` }}
+                      />
+                      <span>
+                        <b>{shortName(player.item.name)}</b>
+                        <em>{money(player.item.price)} ₽</em>
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="battleRevealItem">—</span>
+                  )
+                ) : (
+                  <span className="battleRevealItem battleRevealPendingItem">
+                    <span className="battleRevealSkeleton" aria-hidden="true" />
+                    <span>
+                      <b>{active ? 'вскрывает…' : 'ждёт очереди'}</b>
+                      <em>скин скрыт</em>
+                    </span>
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </div>
 
-        {won && (
+        {state.done && battle.winnerId !== null && (
           <p className="modalNote">
             Все {battle.players.length} скина уже в инвентаре победителя. Проверка честности: seed{' '}
             <code>{battle.seed ?? 'скрыт'}</code>, хеш <code>{battle.seedHash.slice(0, 16)}…</code> —{' '}
@@ -124,7 +183,7 @@ function BattleResult({ battle, onClose }: { battle: BattleView; onClose: () => 
         <div className="modalActions">
           {battle.mine && <Link className="btn btnSm" to="/inventory">В инвентарь</Link>}
           <button className="btn btnGreen btnSm" onClick={onClose}>
-            Понятно
+            {state.done ? 'Понятно' : 'Смотреть вскрытие'}
           </button>
         </div>
       </div>
