@@ -2619,6 +2619,12 @@ app.get('/api/drops/:uid', async (req, reply) => {
 /* ─────────────────────────── лента дропов ─────────────────────────── */
 
 const clients = new Set<{ write: (chunk: string) => void }>();
+/** Ограничения SSE: одно соединение — один браузерный таб, но их можно открыть много. */
+const SSE_MAX_CLIENTS = Math.max(1, Number(process.env.SSE_MAX_CLIENTS ?? 5000));
+const SSE_MAX_PER_IP = Math.max(1, Number(process.env.SSE_MAX_PER_IP ?? 12));
+/** После мегабайта неотправленных данных клиент считается мёртвым и отключается. */
+const SSE_MAX_BUFFERED = Math.max(64 * 1024, Number(process.env.SSE_MAX_BUFFERED ?? 1_048_576));
+const sseByIp = new Map<string, number>();
 
 /** Пишет SSE-кадр только локальным клиентам этого процесса. */
 function writeLocal(payload: string) {
@@ -3220,19 +3226,41 @@ app.get('/api/admin/audit', async (req, reply) => {
 app.get('/api/feed', async () => ({ drops: feedSnapshot(20) }));
 
 app.get('/api/feed/stream', async (req, reply) => {
+  const ip = req.ip;
+  const forIp = sseByIp.get(ip) ?? 0;
+  if (clients.size >= SSE_MAX_CLIENTS) {
+    return reply.status(503).send({ error: 'Лента перегружена, попробуйте через минуту', code: 'sse_full' });
+  }
+  if (forIp >= SSE_MAX_PER_IP) {
+    return reply.status(429).send({ error: 'Слишком много вкладок с лентой. Закройте лишние.', code: 'sse_per_ip' });
+  }
+  sseByIp.set(ip, forIp + 1);
+
   reply.raw.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no',
   });
-  const client = { write: (chunk: string) => reply.raw.write(chunk) };
+  const client = {
+    write: (chunk: string) => {
+      // Медленный потребитель не должен копить данные в памяти процесса.
+      if (reply.raw.writableLength > SSE_MAX_BUFFERED) {
+        reply.raw.destroy();
+        return false;
+      }
+      return reply.raw.write(chunk);
+    },
+  };
   clients.add(client);
   client.write(`data: ${JSON.stringify({ type: 'snapshot', drops: feedSnapshot(20) })}\n\n`);
   const heartbeat = setInterval(() => client.write(': ping\n\n'), 20_000);
   req.raw.on('close', () => {
     clearInterval(heartbeat);
     clients.delete(client);
+    const left = (sseByIp.get(ip) ?? 1) - 1;
+    if (left <= 0) sseByIp.delete(ip);
+    else sseByIp.set(ip, left);
   });
   return reply;
 });
@@ -3259,6 +3287,7 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_pubsub_up', '1 — соединение с Redis живо, 0 — переподключение', 'gauge', [
     ['', pubsub.healthy() ? 1 : 0],
   ]);
+  metric('bubs_sse_clients', 'Открытые SSE-соединения', 'gauge', [['', clients.size]]);
   metric('bubs_requests_total', 'Обработанные HTTP-запросы', 'counter', [['', counters.requests]]);
   metric('bubs_errors_5xx_total', 'Ответы 5xx', 'counter', [['', counters.errors5xx]]);
   metric('bubs_response_ms_total', 'Суммарное время ответов, мс', 'counter', [['', Math.round(counters.responseMs)]]);
