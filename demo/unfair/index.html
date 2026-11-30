@@ -451,7 +451,7 @@
     els.headerWallet.textContent = fmt(state.wallet);
     els.sessionNo.textContent = String(state.session);
     els.openBtn.textContent = `Открыть кейс · ${fmt(c.cost)}`;
-    els.openBtn.disabled = state.spinning || state.balance < c.cost;
+    els.openBtn.disabled = state.spinning || state.pending !== null || state.balance < c.cost;
     els.allInBtn.disabled = state.spinning || state.balance < 10;
     els.bonusBtn.disabled = state.bonusUsed;
     els.bonusBtn.textContent = state.bonusUsed ? 'Бонус уже получен' : 'Забрать бонус дня';
@@ -540,7 +540,7 @@
   }
 
   function spin() {
-    if (state.spinning) return;
+    if (state.spinning || state.pending) return;
     const c = currentCase();
     if (state.balance < c.cost) {
       toast('Недостаточно искр — пополните кошелёк');
@@ -691,6 +691,7 @@
   }
 
   function withdraw() {
+    if (state.pending) return;
     if (state.balance <= 0) { toast('Нечего выводить'); return; }
     const amount = state.balance;
     state.wallet += amount;
@@ -849,6 +850,7 @@
     window.addEventListener('keydown', (e) => {
       if (e.shiftKey && e.key.toLowerCase() === 'r') openReveal();
       if (e.key === 'Escape') {
+        if (state.pending) return;
         closeModal();
         els.reveal.classList.remove('open');
       }
