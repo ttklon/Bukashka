@@ -27,6 +27,8 @@ const Rewards = lazy(() => import('./pages/Rewards.tsx').then((module) => ({ def
 const Vip = lazy(() => import('./pages/Vip.tsx').then((module) => ({ default: module.Vip })));
 const Partners = lazy(() => import('./pages/Partners.tsx').then((module) => ({ default: module.Partners })));
 const DailyCase = lazy(() => import('./pages/DailyCase.tsx').then((module) => ({ default: module.DailyCase })));
+const Streamers = lazy(() => import('./pages/Streamers.tsx').then((module) => ({ default: module.Streamers })));
+const StreamOverlayPage = lazy(() => import('./pages/Overlay.tsx').then((module) => ({ default: module.Overlay })));
 const Admin = lazy(() => import('./pages/Admin.tsx').then((module) => ({ default: module.Admin })));
 const Deposit = lazy(() => import('./pages/Deposit.tsx').then((module) => ({ default: module.Deposit })));
 const Legal = lazy(() => import('./pages/Legal.tsx').then((module) => ({ default: module.Legal })));
@@ -111,6 +113,7 @@ function Header() {
     { to: '/race', label: 'Гонка недели', group: 'Играть' },
     { to: '/daily', label: 'Кейс дня', group: 'Играть' },
     { to: '/partners', label: 'Партнёрам', group: 'Заработать' },
+    { to: '/stream', label: 'Стримерам', group: 'Заработать' },
     { to: '/top', label: 'Топ дропов', group: 'Смотреть' },
     { to: '/inventory', label: 'Инвентарь', group: 'Смотреть' },
     { to: '/fair', label: 'Честность и проверки', group: 'Смотреть' },
@@ -554,6 +557,7 @@ function Footer() {
               <Link to="/deposit">Пополнение</Link>
               <Link to="/daily">Кейс дня</Link>
               <Link to="/partners">Партнёрам</Link>
+              <Link to="/stream">Стримерам</Link>
               <Link to="/fair">Сиды и nonce</Link>
               <Link to="/terms">Соглашение</Link>
               <Link to="/privacy">Данные</Link>
@@ -1033,6 +1037,7 @@ function Routes() {
   if (path === '/rewards') return <Rewards />;
   if (path === '/vip') return <Vip />;
   if (path === '/partners') return <Partners />;
+  if (path === '/stream') return <Streamers />;
   if (path === '/daily') return <DailyCase />;
   if (path === '/admin') return <Admin />;
   if (path === '/deposit') return <Deposit />;
@@ -1109,6 +1114,7 @@ function AgeGate() {
 
 export function App() {
   const { user, toast } = useApp();
+  const path = usePath();
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const auth = params.get('auth');
@@ -1119,6 +1125,14 @@ export function App() {
     const query = params.toString();
     window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
   }, [toast]);
+  // Оверлей живёт без шапки, футера и возрастного окна: это сцена OBS, а не сайт.
+  if (path === '/overlay') {
+    return (
+      <Suspense fallback={<div className="streamOverlay" aria-hidden="true" />}>
+        <StreamOverlayPage />
+      </Suspense>
+    );
+  }
   return (
     <div className="appShell">
       <Sidebar />

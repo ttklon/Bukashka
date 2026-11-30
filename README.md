@@ -48,6 +48,10 @@
 - **Кейс дня** (`/daily`, `GET /api/bonus/free-case`): бесплатный кейс с EV ≈ 100 после депозита от 500
   и 2 000 оборота после прошлой выдачи, не чаще раза в 24 часа. Гость видит витрину и условия;
   база, пороги и кулдаун — `FREE_CASE*` в env. Выдачи и стоимость — в автопилоте и дайджесте.
+- **OBS-оверлей** (`/stream`, `/overlay`): прозрачная плашка с реальными дропами для Browser Source,
+  без плагинов и чтения игры. Конструктор URL, живой предпросмотр и инструкция; `noindex` и вне sitemap.
+- **Партнёрская сводка** (`/admin` → «Партнёры»): воронка клик → депозит, EPC, partner CAC,
+  концентрация каналов и алерты. API — `GET /api/admin/partners`, только с админ-токеном.
 - Открытие кейса: серверный ролл по HMAC-SHA256, рулетка на 62 слота, тактильный звук на каждом слоте, экран результата.
 - Мультиоткрытие ×2/×3/×5 одной кнопкой: сетка дропов, суммарная стоимость, «продать всё».
 - Валюта «капли»: пополнение рублями 1:1 через ЮKassa, обратного обмена нет — вывести можно только скины.
@@ -142,7 +146,7 @@ npm run loadtest -- --play --users 24 --seconds 10   # открытия кейс
 `DATABASE_URL`, схема накатывается `npm run db:migrate` (идемпотентно, `--dry` для проверки). Подробности —
 [`docs/DEPLOY.md`](docs/DEPLOY.md#хранилище-postgres).
 
-Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/contract` · `/bonus` · `/rewards` · `/vip` · `/partners` · `/daily` · `/inventory` · `/deposit` · `/battles` · `/battle/:id` · `/fair` (проверка ролла в браузере) · `/how` · `/legal` · `/admin`.
+Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/contract` · `/bonus` · `/rewards` · `/vip` · `/partners` · `/daily` · `/stream` · `/inventory` · `/deposit` · `/battles` · `/battle/:id` · `/fair` (проверка ролла в браузере) · `/how` · `/legal` · `/admin`.
 
 API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/api/items`, `/api/items/nearest`,
 `/api/bonus`, `/api/bonus/daily`, `/api/bonus/promo`, `/api/bonus/free-case`, `/api/bonus/free-case/open`, `/api/me`, `/api/me/trade-url`, `/api/fair`,
@@ -152,7 +156,7 @@ API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/ap
 `/api/me/limits`, `/api/me/self-exclusion`, `/api/notifications`, `/api/support/tickets`, `/api/items/:id`, `/metrics`,
 `/api/me/referral`, `/api/me/rewards`, `/api/me/quests/claim`, `/api/me/rakeback/claim`, `/api/referral/track`,
 `/api/admin/economy`, `/api/auth/dev` (только dev),
-`/api/admin/overview`, `/api/admin/users`, `/api/admin/users/:id/{adjust,block}`, `/api/admin/audit`,
+`/api/admin/overview`, `/api/admin/partners`, `/api/admin/users`, `/api/admin/users/:id/{adjust,block}`, `/api/admin/audit`,
 `/api/admin/deposits`, `/api/admin/deposits/:id/{accept,reject}`, `/api/admin/invoices`,
 `/api/admin/tickets`, `/api/admin/session` (2FA),
 `/api/inventory/:uid/sell`, `/api/inventory/sell-batch`, `/api/battles/join` (по коду приватного лобби), `/api/admin/ledger/{reconcile,backfill}`, `/api/admin/promos`, `/api/admin/users/:id/sessions/revoke`, `/api/feed`, `/api/feed/stream` (SSE), `/api/stats`.

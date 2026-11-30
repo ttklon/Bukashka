@@ -3,9 +3,11 @@ import { Ban, CheckCircle2, KeyRound, LogOut, RefreshCw, Search, Send, ShieldAle
 import type { AuditEntry, SkinDeposit, Ticket, WithdrawalRequest } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
+import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { publicEconomy, type EconomyConfig } from '../../shared/economy-config.ts';
 import { resetEconomyCache } from '../lib/economy.ts';
+import type { PartnerReport } from '../../shared/partner-report.ts';
 
 const TOKEN_KEY = 'bubs:admin-token';
 const CODE_KEY = 'bubs:admin-code';
@@ -217,6 +219,13 @@ interface Autopilot {
     rules: { minDeposit: number; minWager: number; cooldownHours: number };
     baseEv: number;
   };
+  partners: {
+    partners: number;
+    active: number;
+    paid30d: number;
+    cac: number;
+    topShare: number;
+  };
   queues: {
     pendingWithdrawals: number;
     oldestWithdrawalHours: number;
@@ -294,6 +303,7 @@ export function Admin() {
   const [digestBusy, setDigestBusy] = useState(false);
   const [autoBusy, setAutoBusy] = useState<'ledger' | 'battles' | 'retention' | 'digest' | null>(null);
   const [race, setRace] = useState<AdminRace | null>(null);
+  const [partners, setPartners] = useState<PartnerReport | null>(null);
   const [raceDraft, setRaceDraft] = useState<AdminRace['config'] | null>(null);
   const [raceBusy, setRaceBusy] = useState<'save' | 'settle' | null>(null);
   const [ledgerBusy, setLedgerBusy] = useState<'check' | 'backfill' | null>(null);
@@ -434,7 +444,7 @@ export function Admin() {
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list, queue, skinQueue, ticketQueue, chart, promoList, economyData, auto, digestData, raceData] = await Promise.all([
+        const [head, list, queue, skinQueue, ticketQueue, chart, promoList, economyData, auto, digestData, raceData, partnerData] = await Promise.all([
           api.get<Overview>('/api/admin/overview', adminHeaders(key)),
           api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, adminHeaders(key)),
           api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', adminHeaders(key)),
@@ -446,6 +456,7 @@ export function Admin() {
           api.get<Autopilot>('/api/admin/autopilot', adminHeaders(key)),
           api.get<AdminDigest>('/api/admin/digest', adminHeaders(key)),
           api.get<AdminRace>('/api/admin/race', adminHeaders(key)),
+          api.get<PartnerReport>('/api/admin/partners', adminHeaders(key)).catch(() => null),
         ]);
         setOverview(head);
         setUsers(list.users);
@@ -460,6 +471,7 @@ export function Admin() {
         setDigest(digestData);
         setRace(raceData);
         setRaceDraft(raceData.config);
+        setPartners(partnerData);
         setSelected((current) => {
           if (!current) return current;
           const fresh = list.users.find((user) => user.id === current.id);
@@ -826,6 +838,7 @@ export function Admin() {
 
       <nav className="adminJump" aria-label="Разделы админки">
         <a href="#admin-autopilot">Автопилот</a>
+        <a href="#admin-partners">Партнёры</a>
         <a href="#admin-economy">Экономика</a>
         <a href="#admin-ledger">Леджер</a>
         <a href="#admin-users">Игроки</a>
@@ -927,6 +940,10 @@ export function Admin() {
               <b>
                 {autopilot.freeCase.claims} · −{money(autopilot.freeCase.value)}
               </b>
+            </div>
+            <div>
+              <span>Партнёрам 30 дней</span>
+              <b>{money(autopilot.partners.paid30d)}</b>
             </div>
           </div>
 
@@ -1129,6 +1146,135 @@ export function Admin() {
               <b>{overview.totals.kycPending}</b>
             </div>
           </div>
+
+          {partners && (
+            <section className="panel adminPartners" id="admin-partners" aria-label="Партнёрская программа">
+              <div className="historyHead">
+                <div>
+                  <h2>Партнёры</h2>
+                  <span className="historyHint">
+                    воронка и деньги, а не клики · обновлено {when(partners.generatedAt)}
+                  </span>
+                </div>
+                <Link className="btn btnSm" to="/partners">
+                  Открыть дашборд
+                </Link>
+              </div>
+
+              <div className="partnerMetrics">
+                <div>
+                  <span>Партнёров</span>
+                  <b>{partners.totals.partners}</b>
+                  <em>{partners.totals.active} с подтверждённым депозитом</em>
+                </div>
+                <div>
+                  <span>Клики → депозит</span>
+                  <b>
+                    {partners.totals.clicks} → {partners.totals.credited}
+                  </b>
+                  <em>конверсия {partners.totals.conversion}%</em>
+                </div>
+                <div>
+                  <span>Комиссии 30 дней</span>
+                  <b>{money(partners.totals.paid30d)}</b>
+                  <em>всего {money(partners.totals.paid)} · L2 {money(partners.totals.l2)}</em>
+                </div>
+                <div>
+                  <span>Партнёрский CAC</span>
+                  <b>{money(partners.totals.cac)}</b>
+                  <em>за подтверждённый депозит</em>
+                </div>
+                <div>
+                  <span>EPC</span>
+                  <b>{partners.totals.epc.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</b>
+                  <em>капель за клик</em>
+                </div>
+                <div>
+                  <span>Концентрация</span>
+                  <b>{partners.totals.topShare}%</b>
+                  <em>топ-1 · топ-3 {partners.totals.top3Share}%</em>
+                </div>
+              </div>
+
+              {partners.alerts.length > 0 && (
+                <ul className="partnerAlerts">
+                  {partners.alerts.map((alert) => (
+                    <li key={alert}>{alert}</li>
+                  ))}
+                </ul>
+              )}
+
+              <div className="partnerColumns">
+                <div className="partnerTableWrap">
+                  <h3>Кто приносит деньги</h3>
+                  <div className="partnerTableScroll">
+                    <table className="partnerTable">
+                      <thead>
+                        <tr>
+                          <th>Партнёр</th>
+                          <th>Клики</th>
+                          <th>Депозиты</th>
+                          <th>Выплаты</th>
+                          <th>30 дней</th>
+                          <th>Ставка</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {partners.rows.slice(0, 8).map((row) => (
+                          <tr key={row.id}>
+                            <td>
+                              <b>{row.name}</b>
+                              <span>
+                                {row.code} · {row.tier}
+                              </span>
+                            </td>
+                            <td>{row.clicks}</td>
+                            <td>
+                              {row.credited}/{row.signups}
+                              <span>{money(row.deposits)}</span>
+                            </td>
+                            <td>{money(row.paid)}</td>
+                            <td>{money(row.paid30d)}</td>
+                            <td>{row.percent}%</td>
+                          </tr>
+                        ))}
+                        {partners.rows.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="partnerEmpty">
+                              Пока нет ни кликов, ни приглашённых. Партнёрская ссылка появится в кабинете игрока
+                              автоматически.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="partnerSources">
+                  <h3>Каналы</h3>
+                  <div className="partnerSourceList">
+                    {partners.sources.slice(0, 6).map((source) => (
+                      <div className="partnerSourceRow" key={source.source}>
+                        <b>{source.source}</b>
+                        <span>
+                          {source.clicks} кликов · {source.credited} депозитов
+                        </span>
+                        <em>
+                          {source.clicks > 0 ? Math.round((source.credited / source.clicks) * 1000) / 10 : 0}%
+                        </em>
+                      </div>
+                    ))}
+                    {partners.sources.length === 0 && <p className="adminHint">UTM-кликов пока нет.</p>}
+                  </div>
+                  <p className="adminHint">
+                    CAC = все комиссии ÷ подтверждённые депозиты. Это стоимость привлечения через партнёров, а не
+                    бухгалтерский CAC: реклама и время менеджера сюда не входят.
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
 
           {economy && economyDraft && (
             <section className="panel adminEconomy" id="admin-economy" aria-label="Экономика площадки">

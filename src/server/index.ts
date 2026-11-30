@@ -193,6 +193,7 @@ import {
 } from '../shared/crash.ts';
 import { GUIDES, guideBySlug } from '../shared/guides.ts';
 import { buildOwnerDigest } from '../shared/digest.ts';
+import { buildPartnerReport, type PartnerReport, type PartnerReportRow } from '../shared/partner-report.ts';
 import { freeCaseProgress, type FreeCaseRules } from '../shared/free-case.ts';
 import {
   PARTNER_TIERS,
@@ -1119,6 +1120,98 @@ function referralOverview(user: User) {
       level: levelProgress(entry.xp).level,
     })),
   };
+}
+
+/**
+ * Сводка партнёрской программы для владельца. Считаем по леджеру и кликам,
+ * а не по «количеству регистраций»: пустые профили не должны выглядеть успехом.
+ */
+function partnerProgramReport(): PartnerReport {
+  const cfg = economy();
+  const users = allUsers();
+  const clicks = referralClicks();
+  const now = Date.now();
+  const monthAgo = now - 30 * 86_400_000;
+  const invitedBy = new Map<string, User[]>();
+  for (const user of users) {
+    if (!user.referredBy) continue;
+    const list = invitedBy.get(user.referredBy) ?? [];
+    list.push(user);
+    invitedBy.set(user.referredBy, list);
+  }
+
+  const sourceMap = new Map<string, { source: string; clicks: number; signups: number; credited: number }>();
+  const addSource = (source: string, patch: Partial<{ clicks: number; signups: number; credited: number }>) => {
+    const key = normalizeReferralSource(source, 'direct');
+    const row = sourceMap.get(key) ?? { source: key, clicks: 0, signups: 0, credited: 0 };
+    row.clicks += patch.clicks ?? 0;
+    row.signups += patch.signups ?? 0;
+    row.credited += patch.credited ?? 0;
+    sourceMap.set(key, row);
+  };
+
+  let totalClicks = 0;
+  let groupedClicks = 0;
+  for (const user of users) {
+    const click = clicks[user.refCode];
+    if (!click) continue;
+    totalClicks += click.clicks;
+    for (const [source, row] of Object.entries(click.sources ?? {})) {
+      addSource(source, { clicks: row.clicks });
+      groupedClicks += row.clicks;
+    }
+  }
+  // Клики до появления UTM-разбивки не теряем: остаток уходит в direct.
+  if (totalClicks > groupedClicks) addSource('direct', { clicks: totalClicks - groupedClicks });
+
+  const rows: PartnerReportRow[] = [];
+  for (const user of users) {
+    const invited = invitedBy.get(user.id) ?? [];
+    const click = clicks[user.refCode];
+    const clickCount = click?.clicks ?? 0;
+    const commissions = user.ledger.filter((entry) => entry.kind === 'referral' && entry.amount > 0);
+    const paid = commissions.reduce((sum, entry) => sum + entry.amount, 0);
+    if (invited.length === 0 && clickCount === 0 && paid === 0) continue;
+
+    const credited = invited.filter((entry) => entry.referralCredited).length;
+    const paid30d = commissions
+      .filter((entry) => new Date(entry.at).getTime() >= monthAgo)
+      .reduce((sum, entry) => sum + entry.amount, 0);
+    const l2 = commissions
+      .filter((entry) => (entry.note ?? '').includes('2-го уровня'))
+      .reduce((sum, entry) => sum + entry.amount, 0);
+    const dates = [
+      click?.lastAt ?? '',
+      ...invited.map((entry) => entry.createdAt ?? ''),
+      ...commissions.map((entry) => entry.at),
+    ].filter(Boolean);
+    const lastAt = dates.length ? dates.sort().at(-1)! : null;
+
+    for (const invitedUser of invited) {
+      addSource(invitedUser.refSource ?? 'direct', {
+        signups: 1,
+        credited: invitedUser.referralCredited ? 1 : 0,
+      });
+    }
+
+    rows.push({
+      id: user.id,
+      code: user.refCode,
+      name: user.name,
+      clicks: clickCount,
+      signups: invited.length,
+      credited,
+      deposits: invited.reduce((sum, entry) => sum + entry.depositedTotal, 0),
+      paid,
+      paid30d,
+      l2,
+      lastAt,
+      tier: partnerTierFor(credited).name,
+      percent: partnerPercent(cfg.referralPercent, credited),
+    });
+  }
+
+  return buildPartnerReport({ rows, sources: [...sourceMap.values()] });
 }
 
 app.post('/api/referral/track', async (req, reply) => {
@@ -4943,6 +5036,12 @@ app.post('/api/admin/economy/reset', async (req, reply) => {
   return { ok: true, ...economyAdminPayload() };
 });
 
+/** Партнёрская сводка: воронка, стоимость депозита и концентрация каналов. */
+app.get('/api/admin/partners', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return partnerProgramReport();
+});
+
 app.get('/api/admin/users', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const { q, limit } = req.query as { q?: string; limit?: string };
@@ -5690,6 +5789,14 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
     title: 'Кейс дня — бесплатный кейс за оборот | BUBS DROP',
     description: 'Один бесплатный кейс в 24 часа после подтверждённого пополнения и оборота. Ограниченный EV, прозрачные шансы и предмет в инвентаре.',
   },
+  '/stream': {
+    title: 'OBS-оверлей для стримеров — живые дропы CS2 | BUBS DROP',
+    description: 'Прозрачная плашка с реальными открытиями кейсов для OBS: без плагинов и чтения игры. Соберите URL по цене, количеству строк и подписи.',
+  },
+  '/overlay': {
+    title: 'OBS-оверлей дропов | BUBS DROP',
+    description: 'Прозрачный слой с последними реальными дропами для Browser Source в OBS.',
+  },
   '/partners': {
     title: 'Партнёрская программа — процент с депозита | BUBS DROP',
     description: 'Приводите игроков и получайте 5–10 % с их первого пополнения. UTM-метки, воронка по каналам, автоматические комиссии и второй уровень.',
@@ -5720,7 +5827,7 @@ function publicOrigin(req: { protocol: string; headers: Record<string, unknown> 
 
 function renderShell(
   req: { protocol: string; headers: Record<string, unknown> },
-  meta: { title: string; description: string; image?: string; path: string; jsonLd?: unknown },
+  meta: { title: string; description: string; image?: string; path: string; jsonLd?: unknown; noindex?: boolean },
 ): string | null {
   if (!existsSync(SHELL_PATH)) return null;
   const origin = publicOrigin(req);
@@ -5735,6 +5842,7 @@ function renderShell(
     `<meta property="og:url" content="${esc(origin + meta.path)}" />`,
     `<link rel="canonical" href="${esc(origin + meta.path)}" />`,
     meta.jsonLd ? `<script type="application/ld+json">${JSON.stringify(meta.jsonLd)}</script>` : '',
+    meta.noindex ? '<meta name="robots" content="noindex, nofollow" />' : '',
   ]
     .filter(Boolean)
     .join('\n    ');
@@ -5817,6 +5925,7 @@ app.setNotFoundHandler(async (req, reply) => {
       title: meta?.title ?? 'BUBS DROP — кейсы CS2',
       description: meta?.description ?? 'Кейсы Counter-Strike 2: проверяемая честность, апгрейд, раскладки и вывод скинов.',
       path,
+      noindex: path === '/overlay',
     });
     if (html) return reply.type('text/html; charset=utf-8').send(html);
     return reply
@@ -5837,7 +5946,7 @@ app.get('/', async (req, reply) => {
 app.get('/robots.txt', async (req, reply) => {
   const origin = publicOrigin(req);
   reply.header('cache-control', 'public, max-age=3600');
-  return `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`;
+  return `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /overlay\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`;
 });
 
 app.get('/sitemap.xml', async (req, reply) => {
@@ -5861,6 +5970,7 @@ app.get('/sitemap.xml', async (req, reply) => {
     '/vip',
     '/daily',
     '/partners',
+    '/stream',
     '/deposit',
     '/inventory',
     '/fair',
@@ -6633,6 +6743,7 @@ app.get('/api/admin/autopilot', async (req, reply) => {
   const storeOk = await storeHealthy();
 
   const alerts: { id: string; level: 'red' | 'amber' | 'info'; title: string; detail: string; to?: string }[] = [];
+  const partnerReport = partnerProgramReport();
   const ipCounts = new Map<string, number>();
   for (const user of everyone) {
     if (!user.regIp) continue;
@@ -6728,6 +6839,15 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       detail: 'Без STEAM_REALM и ключей Steam игроки не смогут войти через Steam.',
     });
   }
+  for (const [index, text] of partnerReport.alerts.slice(0, 2).entries()) {
+    alerts.push({
+      id: `partners-${index}`,
+      level: 'info',
+      title: 'Партнёрка: проверьте',
+      detail: text,
+      to: '#admin-partners',
+    });
+  }
 
   return {
     generatedAt: now.toISOString(),
@@ -6745,6 +6865,13 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       ...freeCaseWindow(startOfDay.getTime()),
       rules: FREE_CASE_RULES,
       baseEv: Math.round(dailyCaseRecord()?.ev ?? 0),
+    },
+    partners: {
+      partners: partnerReport.totals.partners,
+      active: partnerReport.totals.active,
+      paid30d: partnerReport.totals.paid30d,
+      cac: partnerReport.totals.cac,
+      topShare: partnerReport.totals.topShare,
     },
     queues: {
       pendingWithdrawals: pendingWithdrawals.length,

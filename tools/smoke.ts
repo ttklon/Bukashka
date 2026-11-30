@@ -287,6 +287,7 @@ async function main() {
     '/vip',
     '/partners',
     '/daily',
+    '/stream',
     '/inventory',
     '/deposit',
     '/fair',
@@ -324,6 +325,17 @@ async function main() {
       sitemap.includes('/guides/vip-klub-status-za-popolneniya') &&
       sitemap.includes('/guides/partnerskaya-programma'),
     'шесть статей и раздел',
+  );
+
+  const overlayPage = await fetch(`${BASE}/overlay?min=100&limit=2`);
+  const overlayHtml = await overlayPage.text();
+  check(
+    'оверлей: сцена OBS без индексации',
+    overlayPage.status === 200 &&
+      overlayHtml.includes('noindex') &&
+      overlayHtml.includes('OBS-оверлей') &&
+      !sitemap.includes('/overlay'),
+    `HTTP ${overlayPage.status} · noindex`,
   );
 
   const homeHtml = await (await fetch(`${BASE}/`)).text();
@@ -597,6 +609,17 @@ async function main() {
         ['telegram', 'webhook', 'none'].includes(digest.data.target ?? ''),
       `${digest.data.target ?? '?'} · ${digest.data.preview?.length ?? 0} симв.`,
     );
+    const partnersReport = await new Client().get<{
+      totals?: { partners?: number; clicks?: number; conversion?: number };
+      alerts?: string[];
+    }>('/api/admin/partners', { 'x-admin-token': ADMIN_TOKEN });
+    check(
+      'админка: партнёры',
+      partnersReport.status === 200 && typeof partnersReport.data.totals?.partners === 'number',
+      `партнёров ${partnersReport.data.totals?.partners ?? '?'} · кликов ${partnersReport.data.totals?.clicks ?? '?'}`,
+    );
+    const partnersAnon = await new Client().get('/api/admin/partners');
+    check('партнёры: только с токеном', partnersAnon.status === 401, `код ${partnersAnon.status}`);
     const digestAnon = await new Client().get('/api/admin/digest');
     check('дайджест: только с токеном', digestAnon.status === 401, `код ${digestAnon.status}`);
   } else {

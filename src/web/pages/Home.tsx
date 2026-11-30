@@ -325,6 +325,12 @@ export function Home() {
           <p>UTM-ссылка, воронка по каналам и автоматические комиссии в леджере.</p>
           <span className="modeCta">Открыть дашборд</span>
         </Link>
+        <Link className="modeCard modeCardStreamers" to="/stream">
+          <span className="modeKicker">стримерам</span>
+          <b>Живые дропы в OBS</b>
+          <p>Прозрачная плашка с реальными открытиями, без плагинов и чтения игры. URL собирается за минуту.</p>
+          <span className="modeCta">Собрать оверлей</span>
+        </Link>
       </section>
 
       <section id="catalog" aria-label="Каталог кейсов">
