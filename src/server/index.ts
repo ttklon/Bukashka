@@ -5579,6 +5579,12 @@ app.get('/api/admin/autopilot', async (req, reply) => {
   const storeOk = await storeHealthy();
 
   const alerts: { id: string; level: 'red' | 'amber' | 'info'; title: string; detail: string; to?: string }[] = [];
+  const ipCounts = new Map<string, number>();
+  for (const user of everyone) {
+    if (!user.regIp) continue;
+    ipCounts.set(user.regIp, (ipCounts.get(user.regIp) ?? 0) + 1);
+  }
+  const sharedIpClusters = [...ipCounts.values()].filter((count) => count >= 3).length;
   if (ledger.lastOk === false) {
     alerts.push({
       id: 'ledger',
@@ -5625,6 +5631,15 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       level: 'info',
       title: `Обращений: ${openTickets}`,
       detail: 'Ответ в течение дня — самый дешёвый способ удержать игрока.',
+    });
+  }
+  if (sharedIpClusters > 0) {
+    alerts.push({
+      id: 'multi_ip',
+      level: 'info',
+      title: `Похоже на мультиаккаунты: ${sharedIpClusters}`,
+      detail: 'С одного IP создано 3+ профиля. Это может быть NAT или общий Wi-Fi: проверьте бонусы и выводы перед блокировкой.',
+      to: '#admin-users',
     });
   }
   if (priceSource.kind !== 'steam') {
