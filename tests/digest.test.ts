@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { buildOwnerDigest } from '../src/shared/digest.ts';
+
+const base = {
+  day: '30.11',
+  time: '09:00 UTC',
+  stakes: 12_340,
+  payout: 10_200,
+  bonuses: 450,
+  deposits: 5_000,
+  newUsers: 7,
+  active: 23,
+  partnerPayout: 320,
+  pendingWithdrawals: 2,
+  oldestWithdrawalHours: 1.5,
+  pendingDeposits: 0,
+  kycPending: 0,
+  openTickets: 1,
+};
+
+test('дайджест: считает GGR, NET и очередь', () => {
+  const text = buildOwnerDigest(base);
+  assert.match(text, /GGR 2\s140 · NET 1\s690/);
+  assert.match(text, /ставки 12\s340 · выдача 10\s200/);
+  assert.match(text, /бонусы 450 · партнёрам 320/);
+  assert.match(text, /вывод 2 \(1,5 ч\)/);
+  assert.match(text, /30\.11 · 09:00 UTC/);
+});
+
+test('дайджест: ограничивает алерты и не пропускает мусор', () => {
+  const text = buildOwnerDigest({
+    ...base,
+    alerts: ['первый', '   ', 'второй', 'третий', 'четвёртый'],
+    adminUrl: 'javascript:alert(1)',
+  });
+  assert.match(text, /! первый/);
+  assert.match(text, /! второй/);
+  assert.match(text, /! третий/);
+  assert.doesNotMatch(text, /четвёртый|javascript/);
+});
+
+test('дайджест: нули и отрицательный GGR не дают NaN', () => {
+  const text = buildOwnerDigest({
+    ...base,
+    stakes: 0,
+    payout: 0,
+    bonuses: 0,
+    deposits: 0,
+    newUsers: 0,
+    active: 0,
+    partnerPayout: 0,
+    pendingWithdrawals: 0,
+    oldestWithdrawalHours: 0,
+    pendingDeposits: 0,
+    kycPending: 0,
+    openTickets: 0,
+    adminUrl: 'https://bubsdrop.fan/admin',
+  });
+  assert.doesNotMatch(text, /NaN|undefined/);
+  assert.match(text, /https:\/\/bubsdrop\.fan\/admin/);
+});

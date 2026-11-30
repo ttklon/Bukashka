@@ -81,6 +81,8 @@ interface UserPayload {
     inventory: InventoryItem[];
     history: { kind: string; title: string }[];
     ageConfirmedAt?: string | null;
+    refSource?: string | null;
+    referredBy?: string | null;
   };
 }
 interface BattleView {
@@ -283,6 +285,7 @@ async function main() {
     '/contract',
     '/bonus',
     '/vip',
+    '/partners',
     '/inventory',
     '/deposit',
     '/fair',
@@ -317,8 +320,9 @@ async function main() {
       sitemap.includes('/guides/float-iznos-i-cena') &&
       sitemap.includes('/guides/krash-mnozhitel-i-auto-keshaut') &&
       sitemap.includes('/guides/koleso-shansy-i-rtp') &&
-      sitemap.includes('/guides/vip-klub-status-za-popolneniya'),
-    'пять статей и раздел',
+      sitemap.includes('/guides/vip-klub-status-za-popolneniya') &&
+      sitemap.includes('/guides/partnerskaya-programma'),
+    'шесть статей и раздел',
   );
 
   const homeHtml = await (await fetch(`${BASE}/`)).text();
@@ -374,6 +378,54 @@ async function main() {
     'VIP-клуб: страница',
     vipPage.status === 200 && vipHtml.includes('VIP') && vipHtml.includes('og:title'),
     `HTTP ${vipPage.status}`,
+  );
+
+  // Партнёрка: UTM-метка переживает переход, привязывается к профилю и видна в дашборде.
+  const partnerBefore = await alice.get<{ code?: string; sources?: { source?: string; clicks?: number; signups?: number }[] }>(
+    '/api/me/partner',
+  );
+  const partnerCode = partnerBefore.data.code ?? '';
+  if (partnerCode) {
+    const sourceClient = new Client();
+    const tracked = await sourceClient.post<{ source?: string }>('/api/referral/track', {
+      code: partnerCode,
+      source: 'smoke',
+    });
+    const joined = await sourceClient.post<UserPayload>('/api/auth/dev', { name: 'Смоук UTM' });
+    const joinedUser = await me(sourceClient);
+    const partnerAfter = await alice.get<{
+      sources?: { source?: string; clicks?: number; signups?: number }[];
+      basePercent?: number;
+      partner?: { tier?: { id?: string }; percent?: number };
+    }>('/api/me/partner');
+    const smokeSource = partnerAfter.data.sources?.find((row) => row.source === 'smoke');
+    check(
+      'партнёрка: UTM и регистрация',
+      tracked.status === 200 &&
+        tracked.data.source === 'smoke' &&
+        joined.status === 200 &&
+        joinedUser.refSource === 'smoke' &&
+        Boolean(joinedUser.referredBy),
+      `${tracked.data.source ?? '—'} · ${joinedUser.name}`,
+    );
+    check(
+      'партнёрка: источник и ставка в дашборде',
+      partnerAfter.status === 200 &&
+        (partnerAfter.data.partner?.percent ?? 0) >= 5 &&
+        (smokeSource?.clicks ?? 0) >= 1 &&
+        (smokeSource?.signups ?? 0) >= 1,
+      `${smokeSource?.source ?? '—'} · ${smokeSource?.clicks ?? 0} клик · ${partnerAfter.data.partner?.percent ?? '?'}%`,
+    );
+  } else {
+    check('партнёрка: UTM и регистрация', false, 'нет кода партнёра');
+  }
+
+  const partnerPage = await fetch(`${BASE}/partners`);
+  const partnerHtml = await partnerPage.text();
+  check(
+    'партнёрка: страница',
+    partnerPage.status === 200 && partnerHtml.includes('Партнёрская программа') && partnerHtml.includes('og:title'),
+    `HTTP ${partnerPage.status}`,
   );
 
   // Мины: публичная конфигурация и страница
@@ -483,6 +535,8 @@ async function main() {
   const logout = await alice.post('/api/me/logout-all');
   const afterLogout = await alice.get('/api/me');
   check('выход везде', logout.status === 200 && afterLogout.status === 401, `код ${afterLogout.status}`);
+  const partnerAnon = await new Client().get('/api/me/partner');
+  check('партнёрка: API без сессии', partnerAnon.status === 401, `код ${partnerAnon.status}`);
 
   // Админка
   if (ADMIN_TOKEN) {
@@ -504,6 +558,18 @@ async function main() {
       'x-admin-token': ADMIN_TOKEN,
     });
     check('админка: гонка', raceAdmin.status === 200, `${raceAdmin.data.config?.poolPercent ?? '?'}% GGR`);
+    const digest = await new Client().get<{ target?: string; preview?: string }>('/api/admin/digest', {
+      'x-admin-token': ADMIN_TOKEN,
+    });
+    check(
+      'дайджест владельцу: превью',
+      digest.status === 200 &&
+        (digest.data.preview?.includes('OWNER DIGEST') ?? false) &&
+        ['telegram', 'webhook', 'none'].includes(digest.data.target ?? ''),
+      `${digest.data.target ?? '?'} · ${digest.data.preview?.length ?? 0} симв.`,
+    );
+    const digestAnon = await new Client().get('/api/admin/digest');
+    check('дайджест: только с токеном', digestAnon.status === 401, `код ${digestAnon.status}`);
   } else {
     skip('админка', 'нет SMOKE_ADMIN_TOKEN');
   }

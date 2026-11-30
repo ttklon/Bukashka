@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Ban, CheckCircle2, KeyRound, LogOut, RefreshCw, Search, ShieldAlert, ShieldCheck, Trophy, Wallet } from 'lucide-react';
+import { Ban, CheckCircle2, KeyRound, LogOut, RefreshCw, Search, Send, ShieldAlert, ShieldCheck, Trophy, Wallet } from 'lucide-react';
 import type { AuditEntry, SkinDeposit, Ticket, WithdrawalRequest } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
@@ -188,7 +188,7 @@ interface AutopilotMoney {
 }
 
 interface AutopilotJob {
-  id: 'ledger' | 'battles' | 'race' | 'retention';
+  id: 'ledger' | 'battles' | 'race' | 'retention' | 'digest';
   label: string;
   everyMs: number;
   lastRunAt: string | null;
@@ -207,7 +207,7 @@ interface AutopilotAlerts {
 
 interface Autopilot {
   generatedAt: string;
-  automation: { enabled: boolean; battleTtlMinutes: number; priceSyncAuto: boolean; startedAt: string | null };
+  automation: { enabled: boolean; battleTtlMinutes: number; priceSyncAuto: boolean; digestHour: number; startedAt: string | null };
   today: AutopilotMoney;
   week: AutopilotMoney;
   queues: {
@@ -226,7 +226,15 @@ interface Autopilot {
     steamLogin: boolean;
     prices: { kind: string; updatedAt: string | null; source: string };
     ledger: boolean | null;
+    digest: 'telegram' | 'webhook' | 'none';
   };
+}
+
+interface AdminDigest {
+  target: 'telegram' | 'webhook' | 'none';
+  hour: number;
+  last: { date?: string; at?: string; channel?: string } | null;
+  preview: string;
 }
 
 interface AdminRace {
@@ -275,7 +283,9 @@ export function Admin() {
   const [code, setCode] = useState(adminCodeValue);
   const [ledgerCheck, setLedgerCheck] = useState<LedgerCheck | null>(null);
   const [autopilot, setAutopilot] = useState<Autopilot | null>(null);
-  const [autoBusy, setAutoBusy] = useState<'ledger' | 'battles' | 'retention' | null>(null);
+  const [digest, setDigest] = useState<AdminDigest | null>(null);
+  const [digestBusy, setDigestBusy] = useState(false);
+  const [autoBusy, setAutoBusy] = useState<'ledger' | 'battles' | 'retention' | 'digest' | null>(null);
   const [race, setRace] = useState<AdminRace | null>(null);
   const [raceDraft, setRaceDraft] = useState<AdminRace['config'] | null>(null);
   const [raceBusy, setRaceBusy] = useState<'save' | 'settle' | null>(null);
@@ -373,13 +383,23 @@ export function Admin() {
     }
   };
 
-  const runAutomation = async (job: 'ledger' | 'battles' | 'retention') => {
+  const runAutomation = async (job: 'ledger' | 'battles' | 'retention' | 'digest') => {
     setAutoBusy(job);
     try {
-      await api.post('/api/admin/autopilot/run', { job }, adminHeaders(token));
+      const result = await api.post<{ ok?: boolean; detail?: string }>(
+        '/api/admin/autopilot/run',
+        { job },
+        adminHeaders(token),
+      );
       await load(token, query);
       toast(
-        job === 'ledger' ? 'Леджер сверен' : job === 'battles' ? 'Мёртвые лобби отменены' : 'Возврат игроков проверен',
+        job === 'ledger'
+          ? 'Леджер сверен'
+          : job === 'battles'
+            ? 'Мёртвые лобби отменены'
+            : job === 'retention'
+              ? 'Возврат игроков проверен'
+              : result.detail ?? 'Дайджест проверен',
         'ok',
       );
     } catch (error) {
@@ -389,11 +409,25 @@ export function Admin() {
     }
   };
 
+  const sendDigestTest = async () => {
+    setDigestBusy(true);
+    try {
+      const result = await api.post<{ ok: boolean; detail: string }>('/api/admin/digest/test', {}, adminHeaders(token));
+      toast(result.ok ? `Отправлено: ${result.detail}` : result.detail, result.ok ? 'ok' : 'error');
+      const fresh = await api.get<AdminDigest>('/api/admin/digest', adminHeaders(token));
+      setDigest(fresh);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setDigestBusy(false);
+    }
+  };
+
   const load = useCallback(
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list, queue, skinQueue, ticketQueue, chart, promoList, economyData, auto, raceData] = await Promise.all([
+        const [head, list, queue, skinQueue, ticketQueue, chart, promoList, economyData, auto, digestData, raceData] = await Promise.all([
           api.get<Overview>('/api/admin/overview', adminHeaders(key)),
           api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, adminHeaders(key)),
           api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', adminHeaders(key)),
@@ -403,6 +437,7 @@ export function Admin() {
           api.get<{ promos: AdminPromo[] }>('/api/admin/promos', adminHeaders(key)),
           api.get<EconomyPayload>('/api/admin/economy', adminHeaders(key)),
           api.get<Autopilot>('/api/admin/autopilot', adminHeaders(key)),
+          api.get<AdminDigest>('/api/admin/digest', adminHeaders(key)),
           api.get<AdminRace>('/api/admin/race', adminHeaders(key)),
         ]);
         setOverview(head);
@@ -415,6 +450,7 @@ export function Admin() {
         setEconomy(economyData);
         setEconomyDraft(economyData.config);
         setAutopilot(auto);
+        setDigest(digestData);
         setRace(raceData);
         setRaceDraft(raceData.config);
         setSelected((current) => {
@@ -826,6 +862,13 @@ export function Admin() {
               >
                 <RefreshCw size={14} /> Вернуть игроков
               </button>
+              <button
+                className="btn btnSm"
+                onClick={() => void runAutomation('digest')}
+                disabled={autoBusy !== null}
+              >
+                <Send size={14} /> Дайджест
+              </button>
             </div>
           </div>
 
@@ -873,6 +916,36 @@ export function Admin() {
               <b>{money(autopilot.week.deposits)}</b>
             </div>
           </div>
+
+          {digest && (
+            <details className="autoDigest">
+              <summary>
+                <span>
+                  <b>Дайджест владельцу</b>
+                  <em>
+                    {digest.target === 'none'
+                      ? 'не настроен: TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID или OWNER_WEBHOOK_URL'
+                      : `${digest.target} · после ${digest.hour}:00 UTC`}
+                    {digest.last?.at ? ` · последний ${when(digest.last.at)}` : ''}
+                  </em>
+                </span>
+                <span className="autoDigestActions">
+                  <button
+                    className="btn btnSm"
+                    type="button"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      void sendDigestTest();
+                    }}
+                    disabled={digestBusy || digest.target === 'none'}
+                  >
+                    <Send size={14} /> {digestBusy ? 'Отправляю…' : 'Тест'}
+                  </button>
+                </span>
+              </summary>
+              <pre>{digest.preview}</pre>
+            </details>
+          )}
 
           <div className="autoFooter">
             <div className="autoJobs">

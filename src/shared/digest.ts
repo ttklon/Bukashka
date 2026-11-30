@@ -1,0 +1,59 @@
+/** Утренний дайджест владельцу: только агрегаты, без имён и приватных данных. */
+
+export interface OwnerDigestInput {
+  /** Локальная дата площадки в формате 30.11. */
+  day: string;
+  /** Время отправки, например 09:00 UTC. */
+  time: string;
+  stakes: number;
+  payout: number;
+  bonuses: number;
+  deposits: number;
+  newUsers: number;
+  active: number;
+  partnerPayout: number;
+  pendingWithdrawals: number;
+  oldestWithdrawalHours: number;
+  pendingDeposits: number;
+  kycPending: number;
+  openTickets: number;
+  alerts?: string[];
+  adminUrl?: string;
+}
+
+const n = (value: number) => new Intl.NumberFormat('ru-RU').format(Math.round(Number(value) || 0));
+
+const hours = (value: number) => {
+  const safe = Math.max(0, Number(value) || 0);
+  return safe >= 10 ? String(Math.round(safe)) : safe.toFixed(1).replace('.', ',');
+};
+
+/**
+ * Telegram не любит Markdown без экранирования, поэтому текст сухой и plain.
+ * Никаких обещаний и «успехов»: только цифры, очередь и одна-три причины проснуться.
+ */
+export function buildOwnerDigest(input: OwnerDigestInput): string {
+  const ggr = (Number(input.stakes) || 0) - (Number(input.payout) || 0);
+  const net = ggr - (Number(input.bonuses) || 0);
+  const lines = [
+    'BUBS DROP · OWNER DIGEST',
+    `${input.day} · ${input.time}`,
+    '',
+    `GGR ${n(ggr)} · NET ${n(net)}`,
+    `ставки ${n(input.stakes)} · выдача ${n(input.payout)}`,
+    `бонусы ${n(input.bonuses)} · партнёрам ${n(input.partnerPayout)}`,
+    `депозиты ${n(input.deposits)} · новые ${n(input.newUsers)} · активные ${n(input.active)}`,
+    '',
+    `очередь: вывод ${n(input.pendingWithdrawals)} (${hours(input.oldestWithdrawalHours)} ч) · скины ${n(input.pendingDeposits)} · KYC ${n(input.kycPending)} · тикеты ${n(input.openTickets)}`,
+  ];
+  const alerts = (input.alerts ?? []).map((alert) => String(alert).trim()).filter(Boolean).slice(0, 3);
+  if (alerts.length) {
+    lines.push('');
+    for (const alert of alerts) lines.push(`! ${alert}`);
+  }
+  const adminUrl = String(input.adminUrl ?? '').trim();
+  if (/^https?:\/\//i.test(adminUrl)) {
+    lines.push('', `админка: ${adminUrl}`);
+  }
+  return lines.join('\n');
+}

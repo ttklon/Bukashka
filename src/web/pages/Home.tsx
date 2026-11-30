@@ -7,6 +7,7 @@ import { Link } from '../lib/router.tsx';
 import { DropGlyph } from '../components/Coins.tsx';
 import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
+import { partnerPercent } from '../../shared/partner.ts';
 
 type Sort = 'popular' | 'cheap' | 'rich' | 'new';
 
@@ -311,6 +312,12 @@ export function Home() {
           <b>Статус за пополнения</b>
           <p>Рейкбек и капля дня растут с каждым уровнем. Без подписки, квестов и сгорающих статусов.</p>
           <span className="modeCta">Открыть клуб</span>
+        </Link>
+        <Link className="modeCard modeCardPartners" to="/partners">
+          <span className="modeKicker">партнёрам</span>
+          <b>{partnerPercent(economy.referralPercent, 0)}–{partnerPercent(economy.referralPercent, 20)} % с первого депозита</b>
+          <p>UTM-ссылка, воронка по каналам и автоматические комиссии в леджере.</p>
+          <span className="modeCta">Открыть дашборд</span>
         </Link>
       </section>
 

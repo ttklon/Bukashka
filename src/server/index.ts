@@ -191,6 +191,14 @@ import {
   normalizeCrashStake,
 } from '../shared/crash.ts';
 import { GUIDES, guideBySlug } from '../shared/guides.ts';
+import { buildOwnerDigest } from '../shared/digest.ts';
+import {
+  PARTNER_TIERS,
+  normalizeReferralSource,
+  partnerPercent,
+  partnerTierFor,
+  partnerView,
+} from '../shared/partner.ts';
 import {
   vipDailyAmount,
   vipRakebackPercent,
@@ -291,6 +299,7 @@ const HOST = process.env.HOST ?? '0.0.0.0';
 const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
 const SESSION_COOKIE = 'bubs_sid';
 const REF_COOKIE = 'bubs_ref';
+const REF_SOURCE_COOKIE = 'bubs_ref_src';
 const TRADE_URL_RE = /^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/;
 const DEV = process.env.NODE_ENV !== 'production';
 
@@ -620,6 +629,7 @@ app.post('/api/auth/dev', async (req, reply) => {
     name: typeof body.name === 'string' ? body.name : undefined,
     balance: Number(process.env.DEV_LOGIN_BALANCE ?? 5000),
     referredBy: referrer?.id ?? null,
+    refSource: referrer ? normalizeReferralSource(req.cookies[REF_SOURCE_COOKIE], 'direct') : null,
     regIp: req.ip,
   });
   user.lastIp = req.ip;
@@ -728,6 +738,7 @@ app.get('/auth/steam/callback', async (req, reply) => {
       name: `Steam ${steamId.slice(-4)}`,
       balance: 0,
       referredBy: referrer?.id ?? null,
+      refSource: referrer ? normalizeReferralSource(req.cookies[REF_SOURCE_COOKIE], 'direct') : null,
       regIp: req.ip,
     });
     addAudit({
@@ -861,7 +872,11 @@ app.get('/api/stats', async (req, reply) =>
     levelReward: economy().levelReward,
     questsPerDay: 3,
   },
-  referral: { percent: economy().referralPercent, l2Percent: economy().referralL2Percent },
+  referral: {
+    percent: economy().referralPercent,
+    l2Percent: economy().referralL2Percent,
+    partnerTiers: PARTNER_TIERS,
+  },
   vip: { boost: economy().vipBoost, tiers: vipTiers(economy().vipBoost) },
   payments: {
     provider: paymentsConfigured() ? 'yookassa' : cryptopayConfigured() ? 'cryptopay' : 'yookassa',
@@ -1004,66 +1019,153 @@ app.post('/api/notifications/read', async (req, reply) => {
   return { ok: true, changed };
 });
 
-type ReferralClick = { clicks: number; lastAt: string };
+type ReferralSourceClick = { clicks: number; lastAt: string };
+type ReferralClick = {
+  clicks: number;
+  lastAt: string;
+  /** Разбивка по UTM-меткам: партнёр видит, какой канал реально приводит людей. */
+  sources?: Record<string, ReferralSourceClick>;
+};
 
 /** Клики по партнёрским ссылкам: без них нельзя посчитать конверсию партнёра. */
 function referralClicks(): Record<string, ReferralClick> {
   return getSetting<Record<string, ReferralClick>>('referral_clicks') ?? {};
 }
 
+/** Всё, что нужно партнёрскому дашборду: клики по каналам, регистрации, депозиты, комиссии. */
+function referralOverview(user: User) {
+  const cfg = economy();
+  const everyone = allUsers();
+  const invitedUsers = everyone
+    .filter((entry) => entry.referredBy === user.id)
+    .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+  const invitedIds = new Set(invitedUsers.map((entry) => entry.id));
+  const level2 = everyone.filter((entry) => entry.referredBy && invitedIds.has(entry.referredBy)).length;
+  const creditedUsers = invitedUsers.filter((entry) => entry.referralCredited);
+  const clickRow = referralClicks()[user.refCode] ?? { clicks: 0, lastAt: '' };
+  const sources = new Map<string, { clicks: number; signups: number; credited: number; lastAt: string }>();
+  const sourceClicks = clickRow.sources ?? {};
+  let clickSum = 0;
+  for (const [source, row] of Object.entries(sourceClicks)) {
+    clickSum += row.clicks;
+    sources.set(source, { clicks: row.clicks, signups: 0, credited: 0, lastAt: row.lastAt });
+  }
+  // Клики до появления UTM-разбивки не теряем: относим остаток к direct.
+  if (clickRow.clicks > clickSum) {
+    const direct = sources.get('direct') ?? { clicks: 0, signups: 0, credited: 0, lastAt: clickRow.lastAt };
+    direct.clicks += clickRow.clicks - clickSum;
+    sources.set('direct', direct);
+  }
+  for (const invited of invitedUsers) {
+    const source = normalizeReferralSource(invited.refSource, 'direct');
+    const row = sources.get(source) ?? { clicks: 0, signups: 0, credited: 0, lastAt: '' };
+    row.signups += 1;
+    if (invited.referralCredited) row.credited += 1;
+    if (invited.createdAt && invited.createdAt > row.lastAt) row.lastAt = invited.createdAt;
+    sources.set(source, row);
+  }
+  const sourceRows = [...sources.entries()]
+    .map(([source, row]) => ({
+      source,
+      ...row,
+      conversion: row.clicks > 0 ? Math.round((row.credited / row.clicks) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => b.clicks - a.clicks || b.credited - a.credited || a.source.localeCompare(b.source));
+
+  const referrals = user.ledger
+    .filter((entry) => entry.kind === 'referral' && entry.amount > 0)
+    .sort((a, b) => b.at.localeCompare(a.at));
+  const monthAgo = Date.now() - 30 * 86_400_000;
+  const earned30d = referrals
+    .filter((entry) => new Date(entry.at).getTime() >= monthAgo)
+    .reduce((sum, entry) => sum + entry.amount, 0);
+  const level2Earned = referrals
+    .filter((entry) => (entry.note ?? '').includes('2-го уровня'))
+    .reduce((sum, entry) => sum + entry.amount, 0);
+  const partner = partnerView(cfg.referralPercent, creditedUsers.length);
+
+  return {
+    code: user.refCode,
+    earned: user.referralEarned,
+    earned30d,
+    level2Earned,
+    directEarned: Math.max(0, user.referralEarned - level2Earned),
+    invited: invitedUsers.length,
+    credited: creditedUsers.length,
+    clicks: clickRow.clicks,
+    lastClickAt: clickRow.lastAt || null,
+    level2,
+    basePercent: cfg.referralPercent,
+    l2Percent: cfg.referralL2Percent,
+    partner,
+    sources: sourceRows,
+    commissions: referrals.slice(0, 12).map((entry) => ({
+      id: entry.id,
+      amount: entry.amount,
+      note: entry.note,
+      at: entry.at,
+    })),
+    invitees: invitedUsers.slice(0, 40).map((entry) => ({
+      id: entry.id.slice(0, 8),
+      name: entry.name,
+      joinedAt: entry.createdAt,
+      source: normalizeReferralSource(entry.refSource, 'direct'),
+      deposited: entry.depositedTotal,
+      credited: entry.referralCredited,
+      level: levelProgress(entry.xp).level,
+    })),
+  };
+}
+
 app.post('/api/referral/track', async (req, reply) => {
   if (limited(`ref:${req.ip}`, 60, 60_000)) {
     return reply.status(429).send({ error: 'Слишком много переходов', code: 'rate_limited' });
   }
-  const { code } = (req.body ?? {}) as { code?: string };
+  const { code, source } = (req.body ?? {}) as { code?: string; source?: string };
   if (!code) return reply.status(400).send({ error: 'Нужен код', code: 'bad_code' });
   const referrer = userByRefCode(code);
   if (!referrer) return reply.status(404).send({ error: 'Код не найден', code: 'unknown_code' });
+  const cleanSource = normalizeReferralSource(source, 'direct');
+  const nowIso = new Date().toISOString();
   const clicks = referralClicks();
   const current = clicks[referrer.refCode] ?? { clicks: 0, lastAt: '' };
-  clicks[referrer.refCode] = { clicks: current.clicks + 1, lastAt: new Date().toISOString() };
+  const sourceRow = current.sources?.[cleanSource] ?? { clicks: 0, lastAt: '' };
+  clicks[referrer.refCode] = {
+    clicks: current.clicks + 1,
+    lastAt: nowIso,
+    sources: {
+      ...(current.sources ?? {}),
+      // lastAt канала — последний клик, а не первый: иначе таблица врёт о свежести.
+      [cleanSource]: { clicks: sourceRow.clicks + 1, lastAt: nowIso },
+    },
+  };
   saveSetting('referral_clicks', clicks);
-  reply.setCookie(REF_COOKIE, referrer.refCode, {
+  const cookie = {
     path: '/',
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: 'lax' as const,
     secure: req.protocol === 'https',
     maxAge: 60 * 60 * 24 * 30,
-  });
-  return { ok: true, referrer: referrer.name };
+  };
+  reply.setCookie(REF_COOKIE, referrer.refCode, cookie);
+  reply.setCookie(REF_SOURCE_COOKIE, cleanSource, cookie);
+  return { ok: true, referrer: referrer.name, source: cleanSource };
 });
 
+/** Компактная карточка для `/bonus` и `/rewards`: ставка уже с уровнем партнёра. */
 app.get('/api/me/referral', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
-  const everyone = allUsers();
-  const invitedUsers = everyone.filter((entry) => entry.referredBy === user.id);
-  const invitedIds = new Set(invitedUsers.map((entry) => entry.id));
-  const level2 = everyone.filter((entry) => entry.referredBy && invitedIds.has(entry.referredBy)).length;
-  const cfg = economy();
-  return {
-    code: user.refCode,
-    earned: user.referralEarned,
-    invited: invitedUsers.length,
-    credited: invitedUsers.filter((entry) => entry.referralCredited).length,
-    clicks: referralClicks()[user.refCode]?.clicks ?? 0,
-    level2,
-    percent: cfg.referralPercent,
-    l2Percent: cfg.referralL2Percent,
-    // Список приглашённых без приватных данных: имя, дата, депозит и статус бонуса.
-    invitees: invitedUsers
-      .slice()
-      .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
-      .slice(0, 24)
-      .map((entry) => ({
-        id: entry.id.slice(0, 8),
-        name: entry.name,
-        joinedAt: entry.createdAt,
-        deposited: entry.depositedTotal,
-        credited: entry.referralCredited,
-        level: levelProgress(entry.xp).level,
-      })),
-  };
+  const overview = referralOverview(user);
+  return { ...overview, percent: overview.partner.percent };
+});
+
+/** Полный партнёрский дашборд: каналы, воронка, комиссии и лестница ставок. */
+app.get('/api/me/partner', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const overview = referralOverview(user);
+  return { ...overview, tiers: PARTNER_TIERS, nextAt: overview.partner.next?.minCredited ?? null };
 });
 
 /* ─────────────────────────── прогресс, квесты, рейкбек ─────────────────────────── */
@@ -1463,24 +1565,34 @@ function settleInvoice(invoiceId: string) {
   if (!user.referralCredited && user.referredBy && invoice.amount >= 500) {
     const referrer = userById(user.referredBy);
     user.referralCredited = true;
-    if (referrer && referrer.id !== user.id && cfg.referralPercent > 0) {
-      const bonus = Math.round((invoice.amount * cfg.referralPercent) / 100);
-      applyBalance(referrer, bonus, 'referral', `реферал ${user.refCode}`, invoice.id);
-      referrer.referralEarned += bonus;
-      addHistory(referrer, {
-        id: randomUUID(),
-        kind: 'bonus',
-        title: 'Реферальный бонус',
-        value: bonus,
-        at: new Date().toISOString(),
-        detail: `${cfg.referralPercent}% от первого пополнения ${user.refCode}`,
-      });
-      notify(referrer, {
-        kind: 'referral',
-        title: `Реферальный бонус +${bonus}`,
-        body: `${user.name} пополнил баланс на ${invoice.amount} ₽`,
-      });
-      updateUser(referrer);
+    if (referrer && referrer.id !== user.id) {
+      // Уровень считаем до credited этого пользователя: он станет следующим в счёте.
+      const creditedBefore = allUsers().filter(
+        (entry) => entry.referredBy === referrer.id && entry.referralCredited,
+      ).length;
+      const referralPercent = partnerPercent(cfg.referralPercent, creditedBefore);
+      const tierBefore = partnerTierFor(creditedBefore);
+
+      if (referralPercent > 0) {
+        const bonus = Math.round((invoice.amount * referralPercent) / 100);
+        if (bonus > 0) {
+          applyBalance(referrer, bonus, 'referral', `реферал ${user.refCode}`, invoice.id);
+          referrer.referralEarned += bonus;
+          addHistory(referrer, {
+            id: randomUUID(),
+            kind: 'bonus',
+            title: 'Реферальный бонус',
+            value: bonus,
+            at: new Date().toISOString(),
+            detail: `${referralPercent}% от первого пополнения ${user.refCode}`,
+          });
+          notify(referrer, {
+            kind: 'referral',
+            title: `Реферальный бонус +${bonus}`,
+            body: `${user.name} пополнил на ${invoice.amount} ₽ · ваша ставка ${referralPercent}%`,
+          });
+        }
+      }
 
       // Второй уровень: небольшой процент тому, кто привёл самого партнёра.
       const grand = referrer.referredBy ? userById(referrer.referredBy) : null;
@@ -1505,6 +1617,17 @@ function settleInvoice(invoiceId: string) {
           updateUser(grand);
         }
       }
+
+      // Переход на новый уровень — отдельное уведомление, чтобы партнёр увидел рост.
+      const tierAfter = partnerTierFor(creditedBefore + 1);
+      if (tierAfter.id !== tierBefore.id) {
+        notify(referrer, {
+          kind: 'referral',
+          title: `Новый уровень: ${tierAfter.name}`,
+          body: `Подтверждённых партнёров: ${creditedBefore + 1}. Новая ставка — ${partnerPercent(cfg.referralPercent, creditedBefore + 1)}%`,
+        });
+      }
+      updateUser(referrer);
     }
   }
   notify(user, {
@@ -5353,6 +5476,10 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
     title: 'VIP-клуб — статус за пополнения | BUBS DROP',
     description: 'Пять уровней VIP: прибавка к недельному рейкбеку и капле дня за подтверждённые пополнения. Без подписки и условий по обороту.',
   },
+  '/partners': {
+    title: 'Партнёрская программа — процент с депозита | BUBS DROP',
+    description: 'Приводите игроков и получайте 5–10 % с их первого пополнения. UTM-метки, воронка по каналам, автоматические комиссии и второй уровень.',
+  },
   '/deposit': { title: 'Пополнение и приём скинов — BUBS DROP', description: 'Пополнение через ЮKassa и Crypto Pay (USDT TRC-20), а также приём скинов из Steam-инвентаря.' },
   '/inventory': { title: 'Инвентарь и вывод — BUBS DROP', description: 'Ваши скины, история операций, вывод через Steam-обмен.' },
   '/guides': {
@@ -5518,6 +5645,7 @@ app.get('/sitemap.xml', async (req, reply) => {
     '/bonus',
     '/rewards',
     '/vip',
+    '/partners',
     '/deposit',
     '/inventory',
     '/fair',
@@ -5549,7 +5677,7 @@ app.get('/sitemap.xml', async (req, reply) => {
  * сверка леджера и автоотмена «мёртвых» лобби баттлов с возвратом ставки.
  * Статус виден в админке, любую задачу можно запустить руками.
  */
-type JobId = 'ledger' | 'battles' | 'race' | 'retention';
+type JobId = 'ledger' | 'battles' | 'race' | 'retention' | 'digest';
 
 interface JobState {
   id: JobId;
@@ -5615,12 +5743,146 @@ const jobStates = new Map<JobId, JobState>([
       nextRunAt: null,
     },
   ],
+  [
+    'digest',
+    {
+      id: 'digest',
+      label: 'Дайджест владельцу',
+      everyMs: 30 * 60_000,
+      lastRunAt: null,
+      lastOk: null,
+      lastDetail: 'ещё не запускался',
+      running: false,
+      nextRunAt: null,
+    },
+  ],
 ]);
 
 /** Лобби, которое не собралось за это время, отменяем и возвращаем ставку. */
 const STALE_BATTLE_MS = Math.max(30 * 60_000, Number(process.env.BATTLE_TTL_MINUTES ?? 120) * 60_000);
 const AUTOMATION_ON = process.env.AUTOMATION !== 'off';
 const AUTOMATION_STARTED_AT = new Date().toISOString();
+
+/* ─────────────────────────── дайджест владельцу ─────────────────────────── */
+
+type DigestTarget = { kind: 'telegram'; token: string; chat: string } | { kind: 'webhook'; url: string } | { kind: 'none' };
+
+/** Telegram — основной канал; OWNER_WEBHOOK_URL — запасной для Slack/Discord/n8n. */
+function digestTarget(): DigestTarget {
+  const token = String(process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
+  const chat = String(process.env.TELEGRAM_CHAT_ID ?? '').trim();
+  if (token && chat) return { kind: 'telegram', token, chat };
+  const url = String(process.env.OWNER_WEBHOOK_URL ?? '').trim();
+  if (/^https?:\/\//i.test(url)) return { kind: 'webhook', url };
+  return { kind: 'none' };
+}
+
+function digestHour(): number {
+  const raw = Number(process.env.OWNER_DIGEST_HOUR ?? 9);
+  return Number.isFinite(raw) ? Math.max(0, Math.min(23, Math.round(raw))) : 9;
+}
+
+async function sendDigestText(text: string): Promise<{ ok: boolean; detail: string }> {
+  const target = digestTarget();
+  if (target.kind === 'none') return { ok: false, detail: 'нет TELEGRAM_BOT_TOKEN/CHAT_ID или OWNER_WEBHOOK_URL' };
+  try {
+    if (target.kind === 'telegram') {
+      const response = await fetch(`https://api.telegram.org/bot${target.token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat_id: target.chat, text, disable_web_page_preview: true }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const body = (await response.json().catch(() => null)) as { ok?: boolean; description?: string } | null;
+      if (!response.ok || body?.ok === false) {
+        return { ok: false, detail: `Telegram ${response.status}${body?.description ? `: ${body.description}` : ''}` };
+      }
+      return { ok: true, detail: 'Telegram' };
+    }
+    const response = await fetch(target.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text, source: 'bubs-drop', at: new Date().toISOString() }),
+      signal: AbortSignal.timeout(8000),
+    });
+    return { ok: response.ok, detail: response.ok ? 'webhook' : `webhook ${response.status}` };
+  } catch (error) {
+    return { ok: false, detail: error instanceof Error ? error.message.slice(0, 120) : 'сеть недоступна' };
+  }
+}
+
+/** Собирает цифры за сегодня по UTC: та же база, что в админке и P&L. */
+function ownerDigestText(): string {
+  const now = new Date();
+  const start = new Date(now);
+  start.setUTCHours(0, 0, 0, 0);
+  const today = moneyWindow(start.getTime());
+  const everyone = allUsers();
+  const pending = everyone.flatMap((user) =>
+    user.withdrawals
+      .filter((request) => request.status === 'pending' || request.status === 'sent')
+      .map((request) => ({ request, user })),
+  );
+  const oldestWithdrawalHours = pending.reduce((max, entry) => {
+    const created = new Date(entry.request.createdAt).getTime();
+    return Number.isFinite(created) ? Math.max(max, (now.getTime() - created) / 3_600_000) : max;
+  }, 0);
+  const partnerPayout = everyone.reduce(
+    (sum, user) =>
+      sum +
+      user.ledger
+        .filter((entry) => entry.kind === 'referral' && entry.amount > 0 && new Date(entry.at).getTime() >= start.getTime())
+        .reduce((inner, entry) => inner + entry.amount, 0),
+    0,
+  );
+  const alerts: string[] = [];
+  if (!anyPaymentsConfigured()) alerts.push('Оплата не настроена — касса не принимает деньги');
+  if (pending.length > 0 && oldestWithdrawalHours >= 2) alerts.push(`Вывод ждёт ${Math.round(oldestWithdrawalHours)} ч`);
+  if (jobStates.get('ledger')?.lastOk === false) alerts.push('Леджер не сходится — нужна сверка');
+  if (today.stakes >= 1000 && today.bonuses > today.stakes * 0.03) alerts.push('Бонусы выше 3% оборота');
+  return buildOwnerDigest({
+    day: `${String(now.getUTCDate()).padStart(2, '0')}.${String(now.getUTCMonth() + 1).padStart(2, '0')}`,
+    time: `${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')} UTC`,
+    stakes: today.stakes,
+    payout: today.payout,
+    bonuses: today.bonuses,
+    deposits: today.deposits,
+    newUsers: today.newUsers,
+    active: today.active,
+    partnerPayout,
+    pendingWithdrawals: pending.length,
+    oldestWithdrawalHours,
+    pendingDeposits: allDeposits().filter((deposit) => deposit.status === 'pending').length,
+    kycPending: everyone.filter((user) => user.kyc.status === 'pending').length,
+    openTickets: allTickets().filter((ticket) => ticket.status !== 'closed').length,
+    alerts,
+    adminUrl: PUBLIC_URL ? `${PUBLIC_URL}/admin` : '',
+  });
+}
+
+async function runDigestJob(): Promise<{ ok: boolean; detail: string }> {
+  if (digestTarget().kind === 'none') {
+    return { ok: true, detail: 'не настроен: TELEGRAM_BOT_TOKEN/CHAT_ID или OWNER_WEBHOOK_URL' };
+  }
+  const now = new Date();
+  if (now.getUTCHours() < digestHour()) return { ok: true, detail: `ждём ${digestHour()}:00 UTC` };
+  const date = now.toISOString().slice(0, 10);
+  const last = getSetting<{ date?: string }>('owner_digest_last');
+  if (last?.date === date) return { ok: true, detail: 'уже отправлен сегодня' };
+  const sent = await sendDigestText(ownerDigestText());
+  if (sent.ok) {
+    saveSetting('owner_digest_last', { date, at: now.toISOString(), channel: sent.detail });
+    addAudit({
+      id: randomUUID(),
+      at: now.toISOString(),
+      actor: 'automation',
+      action: 'owner_digest',
+      target: 'владелец',
+      detail: sent.detail,
+    });
+  }
+  return sent;
+}
 
 async function runLedgerJob(): Promise<{ ok: boolean; detail: string }> {
   const result = await reconcileLedger();
@@ -5725,6 +5987,7 @@ async function runJob(id: JobId): Promise<JobState> {
       battles: runBattlesJob,
       race: runRaceJob,
       retention: runRetentionJob,
+      digest: runDigestJob,
     };
     const result = await runners[id]();
     state.lastOk = result.ok;
@@ -5791,6 +6054,7 @@ if (AUTOMATION_ON) {
   scheduleJob('ledger', 45_000);
   scheduleJob('race', 90_000);
   scheduleJob('retention', 120_000);
+  scheduleJob('digest', 240_000);
 }
 
 function jobsSnapshot(): JobState[] {
@@ -6253,6 +6517,7 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       enabled: AUTOMATION_ON,
       battleTtlMinutes: Math.round(STALE_BATTLE_MS / 60_000),
       priceSyncAuto: process.env.PRICE_SYNC_AUTO === 'on',
+      digestHour: digestHour(),
       startedAt: AUTOMATION_STARTED_AT,
     },
     today,
@@ -6273,14 +6538,41 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       steamLogin: Boolean(process.env.STEAM_REALM),
       prices: priceSource,
       ledger: ledger.lastOk,
+      digest: digestTarget().kind,
     },
   };
+});
+
+/** Превью дайджеста: владелец видит ровно то, что придёт в Telegram. */
+app.get('/api/admin/digest', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return {
+    target: digestTarget().kind,
+    hour: digestHour(),
+    last: getSetting<{ date?: string; at?: string; channel?: string }>('owner_digest_last') ?? null,
+    preview: ownerDigestText(),
+  };
+});
+
+/** Тестовая отправка не меняет отметку «отправлено сегодня». */
+app.post('/api/admin/digest/test', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const sent = await sendDigestText(ownerDigestText());
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'owner_digest_test',
+    target: 'владелец',
+    detail: sent.ok ? `тест · ${sent.detail}` : `ошибка · ${sent.detail}`,
+  });
+  return sent;
 });
 
 app.post('/api/admin/autopilot/run', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const body = (req.body ?? {}) as { job?: string };
-  const job = (['ledger', 'battles', 'race', 'retention'] as const).find((id) => id === body.job) ?? null;
+  const job = (['ledger', 'battles', 'race', 'retention', 'digest'] as const).find((id) => id === body.job) ?? null;
   if (!job) return reply.status(400).send({ error: 'Неизвестная задача', code: 'bad_job' });
   const result = await runJob(job);
   addAudit({

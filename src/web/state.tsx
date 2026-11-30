@@ -92,12 +92,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const params = new URLSearchParams(window.location.search);
     const ref = params.get('ref');
     if (ref) {
+      const source = params.get('utm_source') ?? params.get('source') ?? 'direct';
       void api
-        .post<{ referrer: string }>('/api/referral/track', { code: ref })
-        .then((data) => toast(`Вас пригласил ${data.referrer}: 5% от первого пополнения уйдёт ему`, 'info'))
+        .post<{ referrer: string; source: string }>('/api/referral/track', { code: ref, source })
+        .then((data) =>
+          toast(
+            `Вас пригласил ${data.referrer}. Партнёр получает процент с вашего первого пополнения — вам это ничего не стоит`,
+            'info',
+          ),
+        )
         .catch(() => undefined)
         .finally(() => {
           params.delete('ref');
+          params.delete('utm_source');
+          params.delete('source');
           const query = params.toString();
           window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
         });

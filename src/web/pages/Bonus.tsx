@@ -4,6 +4,7 @@ import type { BonusState } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
+import { Link } from '../lib/router.tsx';
 import { Coins } from '../components/Coins.tsx';
 
 function formatLeft(ms: number) {
@@ -237,7 +238,7 @@ export function Bonus() {
                 <p className="sectionNote">
                   Вы получаете {referral.percent}% от первого пополнения приглашённого и ещё {referral.l2Percent}% —
                   с пополнений второго уровня. Бонус начисляется по факту оплаты и виден в леджере. Подробная
-                  статистика — на странице «Награды».
+                  статистика и UTM-каналы — в партнёрском дашборде.
                 </p>
               </div>
               <div className="referralCard">
@@ -248,6 +249,9 @@ export function Bonus() {
                 <button className="btn btnSm" onClick={() => void copyReferral()}>
                   Скопировать ссылку
                 </button>
+                <Link className="btn btnSm" to="/partners">
+                  Дашборд
+                </Link>
                 <dl className="referralStats">
                   <div>
                     <dt>пришло</dt>

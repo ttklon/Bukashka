@@ -88,6 +88,7 @@ function normalizeUser(raw: User): User {
     notifications: raw.notifications ?? [],
     refCode: raw.refCode ?? raw.id.slice(0, 8),
     referredBy: raw.referredBy ?? null,
+    refSource: raw.refSource ?? null,
     referralEarned: raw.referralEarned ?? 0,
     referralCredited: raw.referralCredited ?? false,
     depositBonusUsed: raw.depositBonusUsed ?? false,
@@ -271,6 +272,7 @@ export function createUser(input: {
   steamId?: string;
   balance?: number;
   referredBy?: string | null;
+  refSource?: string | null;
   regIp?: string | null;
 }): User {
   const id = randomUUID();
@@ -299,6 +301,7 @@ export function createUser(input: {
     notifications: [],
     refCode: id.slice(0, 8),
     referredBy: input.referredBy ?? null,
+    refSource: input.refSource ?? null,
     referralEarned: 0,
     referralCredited: false,
     depositBonusUsed: false,

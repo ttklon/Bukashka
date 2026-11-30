@@ -131,14 +131,15 @@ npm run loadtest -- --play --users 24 --seconds 10   # открытия кейс
 Переменные окружения: `PORT`,`HOST`,`STATE_PATH`,`LOG_LEVEL`,`PUBLIC_URL`,`STEAM_REALM`,`STEAM_API_KEY`,
 `YOOKASSA_SHOP_ID`,`YOOKASSA_SECRET_KEY`,`ADMIN_TOKEN`,`ADMIN_NAME`,`UPGRADE_EDGE`,`WITHDRAW_MIN`,
 `WITHDRAW_MAX_ACTIVE`,`WITHDRAW_HOLD_HOURS`,`WITHDRAW_MIN_DEPOSIT`,`INGEST_PORT`,`ADMIN_TOTP_SECRET`,
-`PLINKO_EDGE`,`DICE_EDGE`,`CRASH_EDGE`,`DEPOSIT_BONUS_PERCENT`,`DEPOSIT_BONUS_MAX`,`YOOKASSA_WEBHOOK_IPS`,`YOOKASSA_WEBHOOK_UA`,`TRUST_PROXY`,`BATTLE_COUNTDOWN_MS`,`BATTLE_STEP_MS`,`COMPRESSION`,`STORE_DRIVER`,`DATABASE_URL`,`DATABASE_POOL`,`DATABASE_SSL`,`REDIS_URL`,`REDIS_CHANNEL`,`SSE_MAX_CLIENTS`,`SSE_MAX_PER_IP`,`SSE_MAX_BUFFERED`.
+`PLINKO_EDGE`,`DICE_EDGE`,`CRASH_EDGE`,`DEPOSIT_BONUS_PERCENT`,`DEPOSIT_BONUS_MAX`,`YOOKASSA_WEBHOOK_IPS`,`YOOKASSA_WEBHOOK_UA`,`TRUST_PROXY`,`BATTLE_COUNTDOWN_MS`,`BATTLE_STEP_MS`,`COMPRESSION`,`STORE_DRIVER`,`DATABASE_URL`,`DATABASE_POOL`,`DATABASE_SSL`,`REDIS_URL`,`REDIS_CHANNEL`,`SSE_MAX_CLIENTS`,`SSE_MAX_PER_IP`,`SSE_MAX_BUFFERED`,
+`TELEGRAM_BOT_TOKEN`,`TELEGRAM_CHAT_ID`,`OWNER_WEBHOOK_URL`,`OWNER_DIGEST_HOUR`.
 `DEV_LOGIN=on` включает тестовый вход только при `NODE_ENV!=production`.
 
 Хранилище: по умолчанию JSON-файл (`STATE_PATH`). Postgres включается `STORE_DRIVER=postgres` +
 `DATABASE_URL`, схема накатывается `npm run db:migrate` (идемпотентно, `--dry` для проверки). Подробности —
 [`docs/DEPLOY.md`](docs/DEPLOY.md#хранилище-postgres).
 
-Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/contract` · `/bonus` · `/rewards` · `/inventory` · `/deposit` · `/battles` · `/battle/:id` · `/fair` (проверка ролла в браузере) · `/how` · `/legal` · `/admin`.
+Маршруты приложения: `/` каталог · `/case/:id` кейс · `/upgrade` · `/contract` · `/bonus` · `/rewards` · `/vip` · `/partners` · `/inventory` · `/deposit` · `/battles` · `/battle/:id` · `/fair` (проверка ролла в браузере) · `/how` · `/legal` · `/admin`.
 
 API: `/api/cases`, `/api/cases/:id`, `/api/cases/:id/open`, `/api/upgrade`, `/api/items`, `/api/items/nearest`,
 `/api/bonus`, `/api/bonus/daily`, `/api/bonus/promo`, `/api/me`, `/api/me/trade-url`, `/api/fair`,

@@ -350,6 +350,9 @@ export function Rewards() {
                 <button className="btn btnSm" onClick={() => void copyReferral()}>
                   <Copy size={14} aria-hidden="true" /> Скопировать ссылку
                 </button>
+                <Link className="btn btnSm" to="/partners">
+                  Партнёрский дашборд <ArrowRight size={13} aria-hidden="true" />
+                </Link>
                 <dl className="referralStats">
                   <div>
                     <dt>клики</dt>

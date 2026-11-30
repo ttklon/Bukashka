@@ -179,6 +179,8 @@ export interface User {
   notifications: NotificationItem[];
   refCode: string;
   referredBy: string | null;
+  /** UTM-метка, с которой пришёл приглашённый: youtube, telegram, direct… */
+  refSource?: string | null;
   referralEarned: number;
   referralCredited: boolean;
   depositBonusUsed: boolean;
