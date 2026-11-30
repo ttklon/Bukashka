@@ -30,6 +30,8 @@ export interface EconomyConfig {
   plinkoEdge: number;
   /** Маржа костей: множитель = (1 − edge) ÷ шанс. */
   diceEdge: number;
+  /** Маржа краша: P(краш ≥ m) ≈ (1 − edge) / m. */
+  crashEdge: number;
   /** Вилка раскладки: средний возврат = (low + high) / 2. */
   contractBandLow: number;
   contractBandHigh: number;
@@ -62,6 +64,7 @@ export const DEFAULT_ECONOMY: EconomyConfig = {
   minesEdge: 0.05,
   plinkoEdge: 0.05,
   diceEdge: 0.05,
+  crashEdge: 0.05,
   contractBandLow: 0.6,
   contractBandHigh: 1.2,
   dailyBonus: 150,
@@ -129,6 +132,7 @@ export function normalizeEconomyConfig(
     minesEdge: clamp(Number(pick('minesEdge')), 0, 0.3, fallback.minesEdge),
     plinkoEdge: clamp(Number(pick('plinkoEdge')), 0, 0.3, fallback.plinkoEdge),
     diceEdge: clamp(Number(pick('diceEdge')), 0, 0.3, fallback.diceEdge),
+    crashEdge: clamp(Number(pick('crashEdge')), 0, 0.3, fallback.crashEdge),
     contractBandLow: low,
     contractBandHigh: Math.max(low + 0.05, high),
     dailyBonus: Math.round(clamp(Number(pick('dailyBonus')), 0, 5000, fallback.dailyBonus)),
@@ -196,6 +200,7 @@ export function publicEconomy(config: EconomyConfig) {
     minesEdge: config.minesEdge,
     plinkoEdge: config.plinkoEdge,
     diceEdge: config.diceEdge,
+    crashEdge: config.crashEdge,
     contractBandLow: config.contractBandLow,
     contractBandHigh: config.contractBandHigh,
     contractRtp: contractRtp(config),

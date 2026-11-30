@@ -5,6 +5,7 @@ import { pickCaseItem, unitFromHex, wearFromFloat } from '../../shared/provable.
 import { contractFactor } from '../../shared/economy.ts';
 import { PLINKO_TABLES, plinkoMultiplier, type PlinkoRisk } from '../../shared/plinko.ts';
 import { diceMultiplier, diceThreshold, diceWin, type DiceDirection } from '../../shared/dice.ts';
+import { CRASH, crashPointFromHex } from '../../shared/crash.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
@@ -376,6 +377,74 @@ function DiceVerifier({ edge }: { edge: number }) {
             <span className="fairDiceMarker" style={{ left: `${result.roll}%` }} />
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+function CrashVerifier({ edge }: { edge: number }) {
+  const [serverSeed, setServerSeed] = useState('');
+  const [clientSeed, setClientSeed] = useState('');
+  const [nonce, setNonce] = useState('1');
+  const [roundId, setRoundId] = useState('');
+  const [hashInput, setHashInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<{ roll: string; crashPoint: number; hashOk: boolean | null } | null>(null);
+
+  const verify = async () => {
+    setError('');
+    setResult(null);
+    const seed = serverSeed.trim();
+    const client = clientSeed.trim();
+    const index = Math.round(Number(nonce));
+    const id = roundId.trim();
+    if (!seed || !client) return setError('Нужны оба сида: раскрытый серверный и ваш клиентский');
+    if (!Number.isInteger(index) || index < 0) return setError('Nonce — целое число от 0');
+    if (!id) return setError('Вставьте id раунда из ответа кэшаута');
+    setBusy(true);
+    try {
+      const roll = await hmacHex(seed, `${client}:${index}:crash:${id}`);
+      const expected = hashInput.trim().toLowerCase();
+      const hashOk = expected ? (await sha256Hex(seed)) === expected : null;
+      setResult({ roll, crashPoint: crashPointFromHex(roll, edge), hashOk });
+    } catch {
+      setError('Не удалось посчитать — проверьте поля');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel fairVerifier">
+      <h3>Проверить точку краша</h3>
+      <p className="sectionNote">
+        Контекст раунда — его id. HMAC даёт первые 8 hex, из них выводится точка:
+        2³² / (int + 1), с маржой {Math.round(edge * 100)} % и потолком ×{CRASH.maxMultiplier}.
+      </p>
+      <div className="fairVerifierGrid">
+        <label className="field"><span>Серверный сид</span><input value={serverSeed} onChange={(event) => setServerSeed(event.target.value)} placeholder="раскрытый seed" /></label>
+        <label className="field"><span>Ваш сид</span><input value={clientSeed} onChange={(event) => setClientSeed(event.target.value)} /></label>
+        <label className="field"><span>Nonce</span><input type="number" min="0" value={nonce} onChange={(event) => setNonce(event.target.value)} /></label>
+        <label className="field"><span>ID раунда</span><input value={roundId} onChange={(event) => setRoundId(event.target.value)} placeholder="uuid из ответа" /></label>
+        <label className="field"><span>Хеш сида (необязательно)</span><input value={hashInput} onChange={(event) => setHashInput(event.target.value)} placeholder="sha256 серверного сида" /></label>
+      </div>
+      <div className="fairVerifierActions">
+        <button className="btn btnPrimary" onClick={() => void verify()} disabled={busy}>
+          {busy ? 'Считаем…' : 'Проверить'}
+        </button>
+        {result && (
+          <span className={result.hashOk === false ? 'fairBad' : 'fairGood'}>
+            {result.hashOk === null ? 'точка посчитана' : result.hashOk ? 'хеш сида совпал' : 'хеш сида не совпал'}
+          </span>
+        )}
+      </div>
+      {error && <p className="fairBad">{error}</p>}
+      {result && (
+        <div className="fairDiceResult">
+          <b>×{result.crashPoint.toFixed(2)}</b>
+          <span className="fairGood">точка краша · HMAC {result.roll.slice(0, 12)}…</span>
+        </div>
       )}
     </div>
   );
@@ -1015,6 +1084,8 @@ export function Fair() {
       <PlinkoVerifier edge={economy.plinkoEdge} />
 
       <DiceVerifier edge={economy.diceEdge} />
+
+      <CrashVerifier edge={economy.crashEdge} />
 
       <RollVerifier />
 

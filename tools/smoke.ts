@@ -287,6 +287,8 @@ async function main() {
     '/how',
     '/guides',
     '/guides/kak-proverit-chestnost',
+    '/guides/krash-mnozhitel-i-auto-keshaut',
+    '/crash',
     '/legal',
     '/terms',
     '/privacy',
@@ -307,8 +309,10 @@ async function main() {
   const sitemap = await (await fetch(`${BASE}/sitemap.xml`)).text();
   check(
     'гайды в sitemap',
-    sitemap.includes('/guides/kak-proverit-chestnost') && sitemap.includes('/guides/float-iznos-i-cena'),
-    'две статьи и раздел',
+    sitemap.includes('/guides/kak-proverit-chestnost') &&
+      sitemap.includes('/guides/float-iznos-i-cena') &&
+      sitemap.includes('/guides/krash-mnozhitel-i-auto-keshaut'),
+    'три статьи и раздел',
   );
 
   const homeHtml = await (await fetch(`${BASE}/`)).text();
@@ -374,6 +378,36 @@ async function main() {
   const dicePage = await fetch(`${BASE}/dice`);
   const diceHtml = await dicePage.text();
   check('кости: страница', dicePage.status === 200 && diceHtml.includes('Кости'), `HTTP ${dicePage.status}`);
+
+  // Краш: раунд, скрытая точка, кэшаут и отсутствие утечки в /api/me
+  const crashConfig = await alice.get<{ config?: { minStake?: number; rtp?: number; maxMultiplier?: number } }>('/api/crash');
+  check(
+    'краш: конфигурация',
+    crashConfig.status === 200 && (crashConfig.data.config?.rtp ?? 0) > 0.9 && crashConfig.data.config?.minStake === 10,
+    `RTP ${Math.round((crashConfig.data.config?.rtp ?? 0) * 100)}% · макс ×${crashConfig.data.config?.maxMultiplier ?? '?'}`,
+  );
+  const crashPage = await fetch(`${BASE}/crash`);
+  const crashHtml = await crashPage.text();
+  check('краш: страница', crashPage.status === 200 && crashHtml.includes('Краш'), `HTTP ${crashPage.status}`);
+  const crashStart = await alice.post<{ active?: { id?: string; current?: number } }>('/api/crash/start', { stake: 100 });
+  check(
+    'краш: раунд стартовал и точка скрыта',
+    crashStart.status === 200 && Boolean(crashStart.data.active?.id) && !JSON.stringify(crashStart.data).includes('crashPoint'),
+    `id ${crashStart.data.active?.id?.slice(0, 8) ?? '—'}`,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  const crashOut = await alice.post<{ crashPoint?: number; payout?: number; busted?: boolean }>('/api/crash/cashout', {});
+  check(
+    'краш: кэшаут раскрывает точку',
+    crashOut.status === 200 && typeof crashOut.data.crashPoint === 'number' && crashOut.data.crashPoint >= 1,
+    crashOut.data.busted ? 'в этом раунде был краш' : `выплата ${crashOut.data.payout ?? 0}`,
+  );
+  const aliceAfterCrash = await me(alice);
+  check(
+    'краш: активный раунд не утекает в /api/me',
+    !('crash' in aliceAfterCrash) && !('crashLast' in aliceAfterCrash),
+    Object.keys(aliceAfterCrash).filter((key) => key.startsWith('crash')).join(',') || 'поля скрыты',
+  );
 
   // Выход на всех устройствах
   const logout = await alice.post('/api/me/logout-all');

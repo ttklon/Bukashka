@@ -33,6 +33,8 @@
   Путь шарика — 12 бит HMAC-ролла; проверка прямо в браузере на `/fair`, RTP 95 %.
 - **Кости** (`/dice`): бросок 0–99,99, шанс 2–95 % и две стороны. Множитель виден до ставки,
   RTP 95 %, ролл и граница пересчитываются в браузере на `/fair`.
+- **Краш** (`/crash`): множитель растёт с ×1,00, точка краша выводится из HMAC, есть авто-кэшаут,
+  живой график и фоновый арбитр раундов. Сид и точка раскрываются после раунда, проверка — на `/fair`.
 - **Возврат игроков**: автопилот раз в 12 часов даёт небольшой бонус тем, кто
   пропал на 3–21 день, и не чаще раза в неделю на профиль.
 - **Уровни и XP** (`/rewards`): опыт за оборот, награда за каждый уровень через леджер.
@@ -127,7 +129,7 @@ npm run loadtest -- --play --users 24 --seconds 10   # открытия кейс
 Переменные окружения: `PORT`,`HOST`,`STATE_PATH`,`LOG_LEVEL`,`PUBLIC_URL`,`STEAM_REALM`,`STEAM_API_KEY`,
 `YOOKASSA_SHOP_ID`,`YOOKASSA_SECRET_KEY`,`ADMIN_TOKEN`,`ADMIN_NAME`,`UPGRADE_EDGE`,`WITHDRAW_MIN`,
 `WITHDRAW_MAX_ACTIVE`,`WITHDRAW_HOLD_HOURS`,`WITHDRAW_MIN_DEPOSIT`,`INGEST_PORT`,`ADMIN_TOTP_SECRET`,
-`PLINKO_EDGE`,`DICE_EDGE`,`DEPOSIT_BONUS_PERCENT`,`DEPOSIT_BONUS_MAX`,`YOOKASSA_WEBHOOK_IPS`,`YOOKASSA_WEBHOOK_UA`,`TRUST_PROXY`,`BATTLE_COUNTDOWN_MS`,`BATTLE_STEP_MS`,`COMPRESSION`,`STORE_DRIVER`,`DATABASE_URL`,`DATABASE_POOL`,`DATABASE_SSL`,`REDIS_URL`,`REDIS_CHANNEL`,`SSE_MAX_CLIENTS`,`SSE_MAX_PER_IP`,`SSE_MAX_BUFFERED`.
+`PLINKO_EDGE`,`DICE_EDGE`,`CRASH_EDGE`,`DEPOSIT_BONUS_PERCENT`,`DEPOSIT_BONUS_MAX`,`YOOKASSA_WEBHOOK_IPS`,`YOOKASSA_WEBHOOK_UA`,`TRUST_PROXY`,`BATTLE_COUNTDOWN_MS`,`BATTLE_STEP_MS`,`COMPRESSION`,`STORE_DRIVER`,`DATABASE_URL`,`DATABASE_POOL`,`DATABASE_SSL`,`REDIS_URL`,`REDIS_CHANNEL`,`SSE_MAX_CLIENTS`,`SSE_MAX_PER_IP`,`SSE_MAX_BUFFERED`.
 `DEV_LOGIN=on` включает тестовый вход только при `NODE_ENV!=production`.
 
 Хранилище: по умолчанию JSON-файл (`STATE_PATH`). Postgres включается `STORE_DRIVER=postgres` +

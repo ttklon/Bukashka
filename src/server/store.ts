@@ -311,6 +311,8 @@ export function createUser(input: {
     quests: emptyQuestState(),
     rakeback: emptyRakebackState(),
     welcomeBonusAt: null,
+    crash: null,
+    crashLast: null,
   };
   // Стартовый баланс (dev-вход) — тоже операция леджера, иначе сверка не сойдётся.
   const initial = Math.round(input.balance ?? 0);

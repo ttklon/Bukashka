@@ -276,11 +276,23 @@ export function Home() {
           <p>Выберите, что выпадет — меньше или больше. Низкий шанс платит больше.</p>
           <span className="modeCta">Бросить кость</span>
         </Link>
+        <Link className="modeCard modeCardCrash" to="/crash">
+          <span className="modeKicker">краш</span>
+          <b>Множитель растёт — заберите вовремя</b>
+          <p>Авто-кэшаут, график и раскрытие сида после раунда. Прогноз честности в один клик.</p>
+          <span className="modeCta">В раунд</span>
+        </Link>
         <Link className="modeCard" to="/bonus">
           <span className="modeKicker">бонусы</span>
           <b>Капля дня</b>
           <p>Ежедневные капли и промокоды без условий по депозиту.</p>
           <span className="modeCta">Забрать</span>
+        </Link>
+        <Link className="modeCard modeCardBattles" to="/battles">
+          <span className="modeKicker">баттлы</span>
+          <b>Один кейс — победитель забирает всё</b>
+          <p>Лобби на 2–4 игрока, приватные комнаты и живые зрители. Сид раскрывается после финала.</p>
+          <span className="modeCta">Собрать лобби</span>
         </Link>
         <Link className="modeCard modeCardRace" to="/race">
           <span className="modeKicker">гонка недели</span>

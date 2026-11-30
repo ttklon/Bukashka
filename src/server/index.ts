@@ -11,6 +11,7 @@ import type {
   Battle,
   CaseDetails,
   ContractResult,
+  CrashResult,
   DepositItem,
   DropEvent,
   HistoryEntry,
@@ -174,6 +175,13 @@ import {
   normalizeDiceDirection,
   type DiceDirection,
 } from '../shared/dice.ts';
+import {
+  CRASH,
+  crashMultiplierAt,
+  crashPayout,
+  crashPointFromHex,
+  normalizeCrashStake,
+} from '../shared/crash.ts';
 import { GUIDES, guideBySlug } from '../shared/guides.ts';
 import {
   flushMoneyDays,
@@ -234,6 +242,9 @@ const counters = {
   diceGames: 0,
   diceWagered: 0,
   dicePayout: 0,
+  crashGames: 0,
+  crashWagered: 0,
+  crashPayout: 0,
   retentionBonuses: 0,
   invoicesCreated: 0,
   invoicesPaid: 0,
@@ -284,6 +295,7 @@ function economyFromEnv(): Partial<EconomyConfig> {
   if (env.MINES_EDGE) partial.minesEdge = Number(env.MINES_EDGE);
   if (env.PLINKO_EDGE) partial.plinkoEdge = Number(env.PLINKO_EDGE);
   if (env.DICE_EDGE) partial.diceEdge = Number(env.DICE_EDGE);
+  if (env.CRASH_EDGE) partial.crashEdge = Number(env.CRASH_EDGE);
   if (env.DAILY_BONUS) partial.dailyBonus = Number(env.DAILY_BONUS);
   if (env.WELCOME_BONUS) partial.welcomeBonus = Number(env.WELCOME_BONUS);
   if (env.DEPOSIT_BONUS_PERCENT) partial.depositBonusPercent = Number(env.DEPOSIT_BONUS_PERCENT);
@@ -559,7 +571,7 @@ function requireUser(
  * serverSeedHash остаётся: он и так публичен по замыслу provably fair.
  */
 function publicUser(user: User) {
-  const { regIp: _regIp, lastIp: _lastIp, ...visible } = user;
+  const { regIp: _regIp, lastIp: _lastIp, crash: _crash, crashLast: _crashLast, ...visible } = user;
   return visible;
 }
 
@@ -815,6 +827,7 @@ app.get('/api/stats', async (req, reply) =>
   mines: { edge: economy().minesEdge, rtp: 1 - economy().minesEdge, minStake: MINES.minStake, maxStake: MINES.maxStake },
   plinko: { edge: economy().plinkoEdge, rtp: 1 - economy().plinkoEdge, minStake: PLINKO.minStake, maxStake: PLINKO.maxStake, rows: PLINKO.rows },
   dice: { edge: economy().diceEdge, rtp: 1 - economy().diceEdge, minStake: DICE.minStake, maxStake: DICE.maxStake, minChance: DICE.minChance, maxChance: DICE.maxChance },
+  crash: { edge: economy().crashEdge, rtp: 1 - economy().crashEdge, minStake: CRASH.minStake, maxStake: CRASH.maxStake, maxMultiplier: CRASH.maxMultiplier },
   depositBonus: { percent: economy().depositBonusPercent, max: economy().depositBonusMax },
   economy: publicEconomy(economy()),
   rewards: {
@@ -3457,6 +3470,346 @@ app.post('/api/dice', async (req, reply) => {
   return payload;
 });
 
+/* ─────────────────────────── краш ─────────────────────────── */
+
+interface CrashFeedEntry {
+  id: string;
+  name: string;
+  payout: number;
+  multiplier: number;
+  crashPoint: number;
+  at: string;
+}
+
+const crashStored = getSetting<{ feed?: CrashFeedEntry[] }>('crash_feed');
+let crashFeed: CrashFeedEntry[] = Array.isArray(crashStored?.feed)
+  ? crashStored.feed.filter((entry) => Number(entry?.multiplier) > 1).slice(0, 20)
+  : [];
+/** Активные раунды, которые нужно закрыть, даже если игрок закрыл вкладку. */
+const activeCrashIds = new Set(allUsers().filter((user) => user.crash).map((user) => user.id));
+
+const CRASH_RULES = {
+  minStake: CRASH.minStake,
+  maxStake: CRASH.maxStake,
+  minCashout: CRASH.minCashout,
+  maxMultiplier: CRASH.maxMultiplier,
+  growth: CRASH.growth,
+};
+
+function crashElapsed(round: { startedAt: string }, now = Date.now()): number {
+  return Math.max(0, now - new Date(round.startedAt).getTime());
+}
+
+/** Публичное представление активного раунда: без точки краша и без сида. */
+function crashActiveView(round: NonNullable<User['crash']>, now = Date.now()) {
+  const elapsed = crashElapsed(round, now);
+  return {
+    id: round.id,
+    stake: round.stake,
+    startedAt: round.startedAt,
+    elapsedMs: elapsed,
+    current: crashMultiplierAt(elapsed),
+    clientSeed: round.clientSeed,
+    serverSeedHash: round.serverSeedHash,
+    nonce: round.nonce,
+    autoCashout: round.autoCashout ?? null,
+    maxMultiplier: CRASH.maxMultiplier,
+    minCashout: CRASH.minCashout,
+    growth: CRASH.growth,
+  };
+}
+
+/** Цель авто-кэшаута: сотые, в пределах раунда; мусор превращается в «выключено». */
+function normalizeCrashAuto(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const target = Math.round(Number(value) * 100) / 100;
+  if (!Number.isFinite(target) || target < CRASH.minCashout || target > CRASH.maxMultiplier) return null;
+  return target;
+}
+
+/** Сид, точка и ролл раскрываются только после завершения раунда. */
+function crashReveal(round: NonNullable<User['crash']>) {
+  return {
+    id: round.id,
+    stake: round.stake,
+    crashPoint: round.crashPoint,
+    serverSeed: round.serverSeed,
+    serverSeedHash: round.serverSeedHash,
+    clientSeed: round.clientSeed,
+    nonce: round.nonce,
+  };
+}
+
+/**
+ * Раунд дожил до точки краша: ставка уже списана, выплаты нет.
+ * Пишем историю один раз и очищаем активный раунд.
+ */
+function settleCrashBust(user: User, round: NonNullable<User['crash']>, now = Date.now()): CrashResult {
+  const result: CrashResult = {
+    id: round.id,
+    stake: round.stake,
+    crashPoint: round.crashPoint,
+    multiplier: 0,
+    payout: 0,
+    at: new Date(now).toISOString(),
+    busted: true,
+    serverSeed: round.serverSeed,
+    clientSeed: round.clientSeed,
+    nonce: round.nonce,
+  };
+  user.crash = null;
+  user.crashLast = result;
+  activeCrashIds.delete(user.id);
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'crash',
+    title: `Краш: взрыв ×${round.crashPoint.toFixed(2)}`,
+    value: 0,
+    at: result.at,
+    detail: `ставка ${round.stake} капель · nonce ${round.nonce}`,
+  });
+  updateUser(user);
+  return result;
+}
+
+/** Общая выплата: ручной кэшаут и серверный авто-кэшаут идут одним путём. */
+function settleCrashCashout(
+  user: User,
+  round: NonNullable<User['crash']>,
+  multiplier: number,
+  now = Date.now(),
+): CrashResult {
+  const payout = crashPayout(round.stake, multiplier);
+  applyBalance(user, payout, 'game', `краш: выплата ×${multiplier.toFixed(2)}`);
+  user.stats.won += payout;
+  user.stats.best = Math.max(user.stats.best, payout);
+  counters.crashPayout += payout;
+  const result: CrashResult = {
+    id: round.id,
+    stake: round.stake,
+    crashPoint: round.crashPoint,
+    multiplier,
+    payout,
+    at: new Date(now).toISOString(),
+    busted: false,
+    serverSeed: round.serverSeed,
+    clientSeed: round.clientSeed,
+    nonce: round.nonce,
+  };
+  user.crash = null;
+  user.crashLast = result;
+  activeCrashIds.delete(user.id);
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'crash',
+    title: `Краш ×${multiplier.toFixed(2)}`,
+    value: payout,
+    at: result.at,
+    detail: `точка ×${round.crashPoint.toFixed(2)} · ставка ${round.stake} капель · nonce ${round.nonce}`,
+  });
+  if (payout > round.stake) {
+    crashFeed.unshift({
+      id: round.id,
+      name: user.name,
+      payout,
+      multiplier,
+      crashPoint: round.crashPoint,
+      at: result.at,
+    });
+    crashFeed = crashFeed.slice(0, 20);
+    saveSetting('crash_feed', { feed: crashFeed });
+  }
+  updateUser(user);
+  return result;
+}
+
+/**
+ * Сначала авто-кэшаут, потом краш: если цель ниже точки краша, она была
+ * достигнута раньше, и опоздавший клиент не должен терять выплату.
+ */
+function settleCrashIfDue(user: User, round: NonNullable<User['crash']>, now = Date.now()): CrashResult | null {
+  const current = crashMultiplierAt(crashElapsed(round, now));
+  if (round.autoCashout && round.autoCashout < round.crashPoint && current >= round.autoCashout) {
+    return settleCrashCashout(user, round, round.autoCashout, now);
+  }
+  if (current >= round.crashPoint) return settleCrashBust(user, round, now);
+  return null;
+}
+
+function crashConfigPayload() {
+  return {
+    minStake: CRASH.minStake,
+    maxStake: CRASH.maxStake,
+    minCashout: CRASH.minCashout,
+    maxMultiplier: CRASH.maxMultiplier,
+    growth: CRASH.growth,
+    edge: economy().crashEdge,
+    rtp: 1 - economy().crashEdge,
+  };
+}
+
+app.get('/api/crash', async (req, reply) => {
+  reply.header('cache-control', 'no-store');
+  const viewer = userBySession(req.cookies?.bubs_sid);
+  const now = Date.now();
+  if (viewer?.crash) settleCrashIfDue(viewer, viewer.crash, now);
+  return {
+    config: crashConfigPayload(),
+    rules: CRASH_RULES,
+    feed: crashFeed.slice(0, 12),
+    balance: viewer?.balance ?? null,
+    active: viewer?.crash ? crashActiveView(viewer.crash, now) : null,
+    last: viewer?.crashLast ?? null,
+    serverNow: now,
+  };
+});
+
+app.post('/api/crash/start', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const body = (req.body ?? {}) as { stake?: unknown; autoCashout?: unknown };
+  const stake = normalizeCrashStake(body.stake);
+  const autoCashout = normalizeCrashAuto(body.autoCashout);
+  if (stake === null) {
+    return reply.status(400).send({
+      error: `Ставка от ${CRASH.minStake} до ${CRASH.maxStake} капель`,
+      code: 'bad_stake',
+    });
+  }
+
+  const now = Date.now();
+  if (user.crash) {
+    if (!settleCrashIfDue(user, user.crash, now)) {
+      return reply.status(409).send({
+        error: 'Раунд уже идёт — заберите выплату или дождитесь краша',
+        code: 'crash_active',
+        active: crashActiveView(user.crash, now),
+        serverNow: now,
+      });
+    }
+  }
+  if (!guardPlay(user, reply, stake)) return;
+  if (limited(user.id, 4, 5000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  if (user.balance < stake) {
+    return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+  }
+
+  counters.crashGames += 1;
+  const id = randomUUID();
+  const seed = secretOf(user.id);
+  user.nonce += 1;
+  const nonce = user.nonce;
+  const roll = provableRoll(seed, user.clientSeed, nonce, `crash:${id}`);
+  const crashPoint = crashPointFromHex(roll, economy().crashEdge);
+
+  applyBalance(user, -stake, 'game', 'краш: ставка');
+  user.stats.spent += stake;
+  recordWager(user, stake);
+  counters.crashWagered += stake;
+  activeCrashIds.add(user.id);
+  user.crash = {
+    id,
+    stake,
+    startedAt: new Date(now).toISOString(),
+    crashPoint,
+    serverSeed: seed,
+    serverSeedHash: hash256(seed),
+    clientSeed: user.clientSeed,
+    nonce,
+    autoCashout,
+  };
+  updateUser(user);
+
+  return {
+    active: crashActiveView(user.crash, now),
+    balance: user.balance,
+    serverNow: now,
+  };
+});
+
+app.post('/api/crash/cashout', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const round = user.crash;
+  if (!round) {
+    return reply.status(409).send({ error: 'Активного раунда нет', code: 'no_round' });
+  }
+  const now = Date.now();
+  const elapsed = crashElapsed(round, now);
+  const current = crashMultiplierAt(elapsed);
+  const target = round.autoCashout;
+  const effective =
+    target && target < round.crashPoint && current >= target ? target : current;
+
+  if (target && target < round.crashPoint && current >= target) {
+    const last = settleCrashCashout(user, round, target, now);
+    return {
+      busted: false,
+      payout: last.payout,
+      multiplier: target,
+      balance: user.balance,
+      last,
+      ...crashReveal(round),
+      serverNow: now,
+    };
+  }
+
+  if (current >= round.crashPoint) {
+    const last = settleCrashBust(user, round, now);
+    return {
+      busted: true,
+      ...crashReveal(round),
+      current,
+      balance: user.balance,
+      last,
+      serverNow: now,
+    };
+  }
+  if (effective < CRASH.minCashout) {
+    return reply.status(400).send({
+      error: `Забирать можно с ×${CRASH.minCashout.toFixed(2)}`,
+      code: 'too_early',
+      current,
+    });
+  }
+
+  const result = settleCrashCashout(user, round, effective, now);
+  return {
+    busted: false,
+    payout: result.payout,
+    multiplier: effective,
+    balance: user.balance,
+    last: result,
+    ...crashReveal(round),
+    serverNow: now,
+  };
+});
+
+
+/**
+ * Фоновый арбитр: авто-кэшаут и краш закрываются без запроса клиента.
+ * Раз в 1,2 с проверяем только те профили, у которых есть активный раунд.
+ */
+const crashSweeper = setInterval(() => {
+  if (!activeCrashIds.size) return;
+  const now = Date.now();
+  for (const userId of [...activeCrashIds]) {
+    const player = userById(userId);
+    if (!player?.crash) {
+      activeCrashIds.delete(userId);
+      continue;
+    }
+    try {
+      settleCrashIfDue(player, player.crash, now);
+    } catch {
+      activeCrashIds.delete(userId);
+    }
+  }
+}, 1200);
+crashSweeper.unref?.();
+
 /* ─────────────────────────── бонусы ─────────────────────────── */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -3967,6 +4320,7 @@ function economyAdminPayload() {
       minesRtp: Math.round((1 - cfg.minesEdge) * 1000) / 10,
       plinkoRtp: Math.round((1 - cfg.plinkoEdge) * 1000) / 10,
       diceRtp: Math.round((1 - cfg.diceEdge) * 1000) / 10,
+      crashRtp: Math.round((1 - cfg.crashEdge) * 1000) / 10,
       manualPrices: cases.filter((entry) => entry.manual).length,
       // Сколько отдаём сверх ставок бонусами: рейкбек + дневной + средний уровень.
       giveaways: {
@@ -3996,6 +4350,9 @@ const ECONOMY_RANGES: Record<string, [number, number]> = {
   sellbackRate: [0.5, 1],
   upgradeEdge: [0, 0.3],
   minesEdge: [0, 0.3],
+  plinkoEdge: [0, 0.3],
+  diceEdge: [0, 0.3],
+  crashEdge: [0, 0.3],
   contractBandLow: [0.5, 0.95],
   contractBandHigh: [1, 1.4],
   dailyBonus: [0, 5000],
@@ -4431,7 +4788,7 @@ app.get('/api/admin/series', async (req, reply) => {
       if (bucket) bucket.newUsers += 1;
     }
     for (const entry of user.history) {
-      if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice'].includes(entry.kind) || entry.value <= 0) continue;
+      if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice', 'crash'].includes(entry.kind) || entry.value <= 0) continue;
       const bucket = buckets.get(dayKey(entry.at));
       if (bucket) bucket.payout += entry.value;
     }
@@ -4583,6 +4940,9 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_dice_games_total', 'Броски костей', 'counter', [['', counters.diceGames]]);
   metric('bubs_dice_wagered_total', 'Ставки в костях, капли', 'counter', [['', counters.diceWagered]]);
   metric('bubs_dice_payout_total', 'Выплаты в костях, капли', 'counter', [['', counters.dicePayout]]);
+  metric('bubs_crash_games_total', 'Раунды краша', 'counter', [['', counters.crashGames]]);
+  metric('bubs_crash_wagered_total', 'Ставки в краше, капли', 'counter', [['', counters.crashWagered]]);
+  metric('bubs_crash_payout_total', 'Выплаты в краше, капли', 'counter', [['', counters.crashPayout]]);
   metric('bubs_retention_bonuses_total', 'Бонусы за возвращение', 'counter', [['', counters.retentionBonuses]]);
   metric('bubs_battles_open', 'Открытые лобби баттлов', 'gauge', [['', allBattles().filter((battle) => battle.status === 'waiting').length]]);
   metric('bubs_battles_private_open', 'Открытые приватные лобби', 'gauge', [
@@ -4768,6 +5128,10 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
   '/mines': { title: 'Мины 5×5 — BUBS DROP', description: 'Открывай клетки, забирай выплату в любой момент: честный множитель, RTP 95 % и проверяемый HMAC-ролл.' },
   '/plinko': { title: 'Плинко — BUBS DROP', description: '12 рядов, 13 слотов и три уровня риска: честная монета на каждом шаге, RTP 95 % и выплата сразу.' },
   '/dice': { title: 'Кости — BUBS DROP', description: 'Один бросок 0–99,99: выберите шанс и сторону, множитель виден до ставки. RTP 95 % и проверяемый HMAC-ролл.' },
+  '/crash': {
+    title: 'Краш — множитель, авто-кэшаут и честность | BUBS DROP',
+    description: 'Множитель растёт каждую миллисекунду: заберите выплату до скрытой точки краша. Авто-кэшаут, RTP 95 % и раскрытие серверного сида после раунда.',
+  },
   '/top': {
     title: 'Топ дропов CS2 — BUBS DROP',
     description: 'Самые дорогие скины, выбитые на BUBS DROP за сутки, неделю и месяц. Только реальные дропы из инвентарей.',
@@ -4940,6 +5304,7 @@ app.get('/sitemap.xml', async (req, reply) => {
     '/mines',
     '/plinko',
     '/dice',
+    '/crash',
     '/contract',
     '/battles',
     '/top',
@@ -5299,7 +5664,7 @@ function trackRaceRefund(userId: string, amount: number) {
 // Каждый предмет, выданный игроку, сразу попадает в недельный GGR и в дневные деньги.
 setHistoryHook((user, entry) => {
   trackHistoryMoney(user.id, entry);
-  if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice'].includes(entry.kind)) return;
+  if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice', 'crash'].includes(entry.kind)) return;
   if (entry.value > 0) trackRacePayout(entry.value);
 });
 
@@ -5537,7 +5902,7 @@ function moneyWindow(fromMs: number, toMs = Date.now()) {
       else if (entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс') bonuses += entry.amount;
     }
     for (const entry of user.history) {
-      if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice'].includes(entry.kind) || entry.value <= 0) continue;
+      if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice', 'crash'].includes(entry.kind) || entry.value <= 0) continue;
       const at = new Date(entry.at).getTime();
       if (at >= fromMs && at <= toMs) payout += entry.value;
     }

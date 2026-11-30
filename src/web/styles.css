@@ -1921,8 +1921,8 @@ h3 {
     bottom: 0;
     z-index: 50;
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    padding: 0.35rem 0.4rem calc(0.35rem + env(safe-area-inset-bottom));
+    grid-template-columns: repeat(7, 1fr);
+    padding: 0.35rem 0.3rem calc(0.35rem + env(safe-area-inset-bottom));
     background: color-mix(in oklab, var(--bg) 94%, transparent);
     border-top: 1px solid var(--line);
     backdrop-filter: blur(12px);
@@ -1933,7 +1933,9 @@ h3 {
     gap: 2px;
     padding: 0.35rem 0;
     border-radius: var(--r-sm);
-    font-size: 0.62rem;
+    font-size: 0.54rem;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
     font-weight: 600;
     color: var(--muted);
   }
@@ -4398,6 +4400,7 @@ h3 {
 }
 
 .modeCardMain {
+  grid-column: span 2;
   background:
     radial-gradient(130% 120% at 8% 0%, rgb(255 61 110 / 0.16), transparent 58%),
     var(--surface);
@@ -4452,6 +4455,10 @@ h3 {
 @media (max-width: 900px) {
   .modeRail {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .modeCardMain {
+    grid-column: auto;
   }
 }
 
@@ -10153,6 +10160,17 @@ a.topRow:hover {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.modeCardBattles {
+  border-color: color-mix(in oklab, #8b7bff 30%, var(--line));
+  background:
+    radial-gradient(120% 140% at 100% 0%, color-mix(in oklab, #8b7bff 10%, transparent), transparent 65%),
+    var(--panel);
+}
+
+.modeCardBattles .modeKicker {
+  color: #b9adff;
+}
+
 .modeCardRace {
   border-color: color-mix(in oklab, var(--gold) 30%, var(--line));
   background:
@@ -11917,4 +11935,540 @@ a.topRow:hover {
   margin-block: 0.25rem 0.45rem;
   color: var(--muted);
   font-size: 0.7rem;
+}
+
+/* ─────────────────────────── краш ─────────────────────────── */
+
+.crashPage {
+  display: grid;
+  gap: 1.1rem;
+}
+
+.modeCardCrash {
+  border-color: color-mix(in oklab, var(--pink) 34%, var(--line));
+  background:
+    radial-gradient(120% 130% at 100% 0%, color-mix(in oklab, var(--pink) 10%, transparent), transparent 62%),
+    var(--surface);
+}
+
+.modeCardCrash .modeKicker {
+  color: #ff9ab0;
+}
+
+.crashLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 1rem;
+  align-items: start;
+}
+
+.crashStage {
+  display: grid;
+  gap: 0.7rem;
+  padding: 0.9rem;
+}
+
+.crashSky {
+  position: relative;
+  min-height: 430px;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--line) 80%, transparent);
+  border-radius: var(--r-lg);
+  background:
+    radial-gradient(80% 90% at 50% 110%, color-mix(in oklab, var(--pink) 13%, transparent), transparent 68%),
+    radial-gradient(55% 70% at 8% 0%, color-mix(in oklab, var(--gold) 7%, transparent), transparent 62%),
+    color-mix(in oklab, var(--bg) 78%, var(--surface));
+  isolation: isolate;
+  transition: border-color 0.25s, box-shadow 0.25s;
+}
+
+.crashSky::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 55%, color-mix(in oklab, var(--bg) 55%, transparent));
+}
+
+.crashSky.isLive {
+  border-color: color-mix(in oklab, var(--pink) 58%, var(--line));
+  box-shadow: inset 0 0 90px color-mix(in oklab, var(--pink) 10%, transparent);
+}
+
+.crashSky.isBust {
+  border-color: color-mix(in oklab, var(--danger) 62%, var(--line));
+  background:
+    radial-gradient(80% 90% at 50% 110%, color-mix(in oklab, var(--danger) 20%, transparent), transparent 68%),
+    color-mix(in oklab, var(--bg) 78%, var(--surface));
+}
+
+.crashSky.isWin {
+  border-color: color-mix(in oklab, var(--mint) 52%, var(--line));
+  background:
+    radial-gradient(80% 90% at 50% 110%, color-mix(in oklab, var(--mint) 13%, transparent), transparent 68%),
+    color-mix(in oklab, var(--bg) 78%, var(--surface));
+}
+
+.crashGrid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgb(255 255 255 / 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.045) 1px, transparent 1px);
+  background-size: 10% 12.5%;
+  mask-image: linear-gradient(180deg, transparent, #000 22%, #000 88%, transparent);
+}
+
+.crashChart {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.crashLine {
+  fill: none;
+  stroke: var(--pink);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 6px color-mix(in oklab, var(--pink) 70%, transparent));
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.crashSky.isBust .crashLine {
+  stroke: var(--danger);
+  filter: drop-shadow(0 0 7px color-mix(in oklab, var(--danger) 70%, transparent));
+}
+
+.crashSky.isWin .crashLine {
+  stroke: var(--mint);
+}
+
+.crashArea {
+  opacity: 0.8;
+}
+
+.crashTopline {
+  position: absolute;
+  z-index: 2;
+  inset: 0.7rem 0.8rem auto;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.crashLiveDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.crashSky.isLive .crashLiveDot {
+  background: var(--pink);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--pink) 18%, transparent);
+  animation: crashPulse 1.1s ease-in-out infinite;
+}
+
+.crashSky.isBust .crashLiveDot {
+  background: var(--danger);
+}
+
+.crashSky.isWin .crashLiveDot {
+  background: var(--mint);
+}
+
+@keyframes crashPulse {
+  50% { opacity: 0.35; transform: scale(0.82); }
+}
+
+.crashNonce {
+  margin-inline-start: auto;
+  letter-spacing: 0;
+  text-transform: none;
+  opacity: 0.7;
+}
+
+.crashReadout {
+  position: absolute;
+  z-index: 2;
+  inset: 15% 0 auto;
+  display: grid;
+  justify-items: center;
+  gap: 0.1rem;
+  pointer-events: none;
+  text-align: center;
+}
+
+.crashReadout > span {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.crashReadout b {
+  font-family: var(--font-display);
+  font-size: clamp(3.4rem, 8vw, 6rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.055em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  text-shadow: 0 0 46px color-mix(in oklab, var(--pink) 18%, transparent);
+  transition: color 0.2s;
+}
+
+.crashSky.isLive .crashReadout b {
+  color: #fff;
+}
+
+.crashSky.isBust .crashReadout b {
+  color: color-mix(in oklab, var(--danger) 80%, white);
+  text-shadow: 0 0 40px color-mix(in oklab, var(--danger) 32%, transparent);
+}
+
+.crashSky.isWin .crashReadout b {
+  color: var(--mint);
+}
+
+.crashReadout em {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.16rem 0.5rem;
+  border: 1px solid color-mix(in oklab, var(--line) 85%, transparent);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--bg) 60%, transparent);
+  font-size: 0.66rem;
+  font-style: normal;
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.crashRocket {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(140deg, var(--pink), #a11a46);
+  border: 1px solid rgb(255 255 255 / 0.35);
+  box-shadow: 0 0 24px color-mix(in oklab, var(--pink) 45%, transparent);
+  transform: translate(-50%, -50%) rotate(12deg);
+  transition: left 60ms linear, top 60ms linear;
+  animation: crashFloat 1.6s ease-in-out infinite;
+}
+
+.crashSky.isBust .crashRocket {
+  opacity: 0;
+}
+
+.crashSky.isIdle .crashRocket {
+  opacity: 0.45;
+}
+
+@keyframes crashFloat {
+  50% { transform: translate(-50%, calc(-50% - 4px)) rotate(7deg); }
+}
+
+.crashOverlay {
+  position: absolute;
+  z-index: 5;
+  inset: 62% 1rem auto;
+  display: grid;
+  justify-items: center;
+  gap: 0.22rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px dashed color-mix(in oklab, var(--line) 90%, transparent);
+  border-radius: var(--r-md);
+  background: color-mix(in oklab, var(--bg) 62%, transparent);
+  text-align: center;
+  color: var(--muted);
+}
+
+.crashOverlay svg {
+  color: var(--pink);
+}
+
+.crashOverlay b {
+  font-family: var(--font-display);
+  font-size: 0.86rem;
+  color: var(--ink);
+}
+
+.crashOverlay span {
+  font-size: 0.68rem;
+}
+
+.crashOverlayResult {
+  border-style: solid;
+  border-color: color-mix(in oklab, var(--line) 70%, transparent);
+}
+
+.crashSky.isBust .crashOverlayResult svg {
+  color: var(--danger);
+}
+
+.crashSky.isWin .crashOverlayResult svg {
+  color: var(--mint);
+}
+
+.crashRule {
+  position: absolute;
+  z-index: 5;
+  inset: auto 0.8rem 0.65rem auto;
+  display: flex;
+  gap: 0.5rem;
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: var(--muted);
+  opacity: 0.65;
+}
+
+.crashActionRow {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+
+.crashStart,
+.crashCashout {
+  min-height: 52px;
+  font-size: 0.94rem;
+}
+
+.crashCashout {
+  background: linear-gradient(120deg, var(--pink), #c92a55);
+  animation: cashoutBreathe 1.8s ease-in-out infinite;
+}
+
+@keyframes cashoutBreathe {
+  50% { box-shadow: 0 0 0 4px color-mix(in oklab, var(--pink) 13%, transparent); }
+}
+
+.crashRtp {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.crashSide {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.crashSide .panel {
+  padding: 0.9rem;
+}
+
+.crashSide h2 {
+  margin: 0 0 0.55rem;
+  font-size: 0.95rem;
+}
+
+.crashAuto {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-block: 0.75rem 0.45rem;
+}
+
+.crashToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  color: var(--ink-dim);
+  cursor: pointer;
+}
+
+.crashToggle input {
+  accent-color: var(--pink);
+}
+
+.crashAutoInput {
+  width: 96px;
+  margin: 0;
+}
+
+.crashAutoInput span {
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.crashFair p {
+  margin: 0.5rem 0;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.crashSeed {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--bg) 60%, transparent);
+  font-family: ui-monospace, monospace;
+  font-size: 0.58rem;
+  color: var(--ink-dim);
+}
+
+.crashLast {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-block-start: 0.55rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.crashLast b {
+  font-size: 0.82rem;
+}
+
+.crashFeedPanel ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.crashFeedPanel li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0.4rem;
+  align-items: center;
+  padding: 0.3rem 0.35rem;
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--bg) 55%, transparent);
+  font-size: 0.7rem;
+}
+
+.crashRules {
+  padding: 1rem;
+}
+
+.crashRules h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.6rem;
+  font-size: 0.95rem;
+}
+
+.crashRulesGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.crashRulesGrid p {
+  margin: 0;
+  padding: 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: color-mix(in oklab, var(--bg) 45%, transparent);
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.crashRulesGrid b {
+  color: var(--ink-dim);
+}
+
+.crashHistory {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.crashHistory span {
+  padding: 0.14rem 0.38rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  font-size: 0.64rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.crashHistory span.isWin {
+  border-color: color-mix(in oklab, var(--mint) 40%, var(--line));
+  color: var(--mint);
+}
+
+@media (max-width: 980px) {
+  .crashLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .crashRulesGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .crashSide {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .crashSide > .panel:first-child,
+  .crashFeedPanel {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 640px) {
+  .crashSky {
+    min-height: 340px;
+  }
+
+  .crashReadout {
+    inset-block-start: 20%;
+  }
+
+  .crashReadout b {
+    font-size: clamp(2.8rem, 16vw, 4rem);
+  }
+
+  .crashSide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .crashSide > .panel:first-child,
+  .crashFeedPanel {
+    grid-column: auto;
+  }
+
+  .crashOverlay {
+    inset-block-start: 60%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crashRocket,
+  .crashLiveDot,
+  .crashCashout {
+    animation: none;
+  }
 }

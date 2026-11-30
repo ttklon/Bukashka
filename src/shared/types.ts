@@ -137,7 +137,7 @@ export interface WithdrawalRequest {
 
 export interface HistoryEntry {
   id: string;
-  kind: 'open' | 'upgrade' | 'contract' | 'sale' | 'bonus' | 'withdraw' | 'deposit' | 'battle' | 'mines' | 'plinko' | 'dice';
+  kind: 'open' | 'upgrade' | 'contract' | 'sale' | 'bonus' | 'withdraw' | 'deposit' | 'battle' | 'mines' | 'plinko' | 'dice' | 'crash';
   title: string;
   item?: Item;
   value: number;
@@ -194,6 +194,36 @@ export interface User {
   rakeback: RakebackState;
   /** Когда выдан приветственный бонус; null — профиль создан до включения бонуса. */
   welcomeBonusAt: string | null;
+  /** Активный раунд краша: сервер хранит точку краша, клиент её не видит. */
+  crash: CrashRound | null;
+  /** Последний завершённый раунд краша — чтобы после перезагрузки был результат. */
+  crashLast: CrashResult | null;
+}
+
+export interface CrashRound {
+  id: string;
+  stake: number;
+  startedAt: string;
+  crashPoint: number;
+  serverSeed: string;
+  serverSeedHash: string;
+  clientSeed: string;
+  nonce: number;
+  /** Цель авто-кэшаута; сервер сам зафиксирует её, даже если клиент опоздал. */
+  autoCashout: number | null;
+}
+
+export interface CrashResult {
+  id: string;
+  stake: number;
+  crashPoint: number;
+  multiplier: number;
+  payout: number;
+  at: string;
+  busted: boolean;
+  serverSeed?: string;
+  clientSeed?: string;
+  nonce?: number;
 }
 
 /** Ежедневные квесты: прогресс живёт в профиле и сбрасывается по UTC. */
