@@ -126,8 +126,8 @@ import {
   reconcileLedger,
   revokeUserSessions,
   rotateSeed,
-  saveSetting,
   getSetting,
+  saveSetting,
   secretOf,
   sellItem,
   sessionCount,
@@ -851,11 +851,25 @@ app.post('/api/notifications/read', async (req, reply) => {
   return { ok: true, changed };
 });
 
+type ReferralClick = { clicks: number; lastAt: string };
+
+/** Клики по партнёрским ссылкам: без них нельзя посчитать конверсию партнёра. */
+function referralClicks(): Record<string, ReferralClick> {
+  return getSetting<Record<string, ReferralClick>>('referral_clicks') ?? {};
+}
+
 app.post('/api/referral/track', async (req, reply) => {
+  if (limited(`ref:${req.ip}`, 60, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком много переходов', code: 'rate_limited' });
+  }
   const { code } = (req.body ?? {}) as { code?: string };
   if (!code) return reply.status(400).send({ error: 'Нужен код', code: 'bad_code' });
   const referrer = userByRefCode(code);
   if (!referrer) return reply.status(404).send({ error: 'Код не найден', code: 'unknown_code' });
+  const clicks = referralClicks();
+  const current = clicks[referrer.refCode] ?? { clicks: 0, lastAt: '' };
+  clicks[referrer.refCode] = { clicks: current.clicks + 1, lastAt: new Date().toISOString() };
+  saveSetting('referral_clicks', clicks);
   reply.setCookie(REF_COOKIE, referrer.refCode, {
     path: '/',
     httpOnly: true,
@@ -879,6 +893,7 @@ app.get('/api/me/referral', async (req, reply) => {
     earned: user.referralEarned,
     invited: invitedUsers.length,
     credited: invitedUsers.filter((entry) => entry.referralCredited).length,
+    clicks: referralClicks()[user.refCode]?.clicks ?? 0,
     level2,
     percent: cfg.referralPercent,
     l2Percent: cfg.referralL2Percent,

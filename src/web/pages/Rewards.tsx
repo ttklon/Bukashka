@@ -57,6 +57,7 @@ interface ReferralPayload {
   earned: number;
   invited: number;
   credited: number;
+  clicks: number;
   level2: number;
   percent: number;
   l2Percent: number;
@@ -299,6 +300,10 @@ export function Rewards() {
                   <Copy size={14} aria-hidden="true" /> Скопировать ссылку
                 </button>
                 <dl className="referralStats">
+                  <div>
+                    <dt>клики</dt>
+                    <dd>{referral.clicks}</dd>
+                  </div>
                   <div>
                     <dt>пришло</dt>
                     <dd>{referral.invited}</dd>
