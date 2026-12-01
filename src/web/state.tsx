@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { User } from '../shared/types.ts';
 import { api, ApiError, setDevToken } from './lib/api.ts';
 import { isMuted, setMuted } from './lib/sound.ts';
-import { readLocal, readSession, writeLocal, writeSession } from './lib/storage.ts';
+import { readLocal, writeLocal } from './lib/storage.ts';
 
 type ToastKind = 'info' | 'ok' | 'error';
 interface Toast {
@@ -77,17 +77,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    const startedAt = Number(readSession('bubs:session-start') ?? 0) || Date.now();
-    writeSession('bubs:session-start', String(startedAt));
-    const elapsed = Date.now() - startedAt;
-    const remind = window.setTimeout(
-      () => toast('Вы с нами уже час. Сделайте паузу, если это перестало быть развлечением.', 'info'),
-      Math.max(60_000, 60 * 60_000 - elapsed),
-    );
-    return () => window.clearTimeout(remind);
-  }, [toast]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);

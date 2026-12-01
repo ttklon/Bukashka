@@ -9,7 +9,6 @@ import { Coins, DropGlyph } from './components/Coins.tsx';
 import type { CaseSummary, Item, NotificationItem } from '../shared/types.ts';
 import { useCountUp } from './lib/useCountUp.ts';
 import { getVolume, setVolume } from './lib/sound.ts';
-import { readLocal, readSession, writeLocal, writeSession } from './lib/storage.ts';
 import { Sidebar } from './components/Sidebar.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { Home } from './pages/Home.tsx';
@@ -841,23 +840,6 @@ function SettingsModal() {
           </button>
         </div>
         <div className="settingsRow">
-          <span>Проверка реальности</span>
-          <div className="realityChoices">
-            {[30, 60, 120].map((value) => (
-              <button
-                key={value}
-                className={`chip${(Number(readLocal(REALITY_KEY) ?? 60) || 60) === value ? ' isOn' : ''}`}
-                onClick={() => {
-                  writeLocal(REALITY_KEY, String(value));
-                  window.dispatchEvent(new Event('bubs:reality'));
-                }}
-              >
-                {value} мин
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="settingsRow">
           <span>Язык</span>
           <span className="settingsStatic">Русский</span>
         </div>
@@ -873,123 +855,6 @@ function SettingsModal() {
           «Меньше движения» отключает анимации рулетки, ленты и переходов — как системная настройка
           <code>prefers-reduced-motion</code>.
         </p>
-      </div>
-    </Overlay>
-  );
-}
-
-/* ─────────────────────────── проверка реальности ─────────────────────────── */
-
-const REALITY_KEY = 'bubs:reality-minutes';
-
-function RealityCheck() {
-  const { user, toast, refresh } = useApp();
-  const [open, setOpen] = useState(false);
-  const [cycle, setCycle] = useState(0);
-  const [stats, setStats] = useState<{ spent: number; loss: number } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [minutes, setMinutes] = useState(() => Number(readLocal(REALITY_KEY) ?? 60) || 60);
-  const [sessionMinutes, setSessionMinutes] = useState(0);
-
-  useEffect(() => {
-    const sync = () => setMinutes(Number(readLocal(REALITY_KEY) ?? 60) || 60);
-    window.addEventListener('bubs:reality', sync);
-    return () => window.removeEventListener('bubs:reality', sync);
-  }, []);
-
-  useEffect(() => {
-    if (!user) {
-      setOpen(false);
-      return;
-    }
-    const startedAt = Number(readSession('bubs:session-start') ?? 0) || Date.now();
-    writeSession('bubs:session-start', String(startedAt));
-    const elapsed = Date.now() - startedAt;
-    const timer = window.setTimeout(
-      () => setOpen(true),
-      Math.max(30_000, minutes * 60_000 - elapsed),
-    );
-    return () => window.clearTimeout(timer);
-  }, [user, minutes, cycle]);
-
-  useEffect(() => {
-    if (!open) return;
-    const startedAt = Number(readSession('bubs:session-start') ?? 0) || Date.now();
-    setSessionMinutes(Math.max(1, Math.round((Date.now() - startedAt) / 60_000)));
-    void api
-      .get<{ spentToday: number; lossToday: number }>('/api/me/limits')
-      .then((data) => setStats({ spent: data.spentToday, loss: data.lossToday }))
-      .catch(() => setStats(null));
-  }, [open]);
-
-  const resume = () => {
-    writeSession('bubs:session-start', String(Date.now()));
-    setOpen(false);
-    setCycle((value) => value + 1);
-  };
-
-  const takePause = async () => {
-    setBusy(true);
-    try {
-      await api.post('/api/me/self-exclusion', { hours: 24 });
-      toast('Пауза на 24 часа включена. Игра и пополнения закрыты.', 'ok');
-      await refresh();
-      setOpen(false);
-    } catch (error) {
-      toast(error instanceof ApiError ? error.message : 'Не получилось включить паузу', 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (!open || !user) return null;
-  return (
-    <Overlay onClose={resume}>
-      <div className="modalCard realityCard" role="dialog" aria-modal="true" aria-labelledby="reality-title">
-        <div className="modalHead">
-          <div>
-            <h2 id="reality-title">Проверка реальности</h2>
-            <p className="modalSub">Честный вопрос: это всё ещё развлечение?</p>
-          </div>
-          <button className="closeBtn" onClick={resume} aria-label="Закрыть">
-            <X size={17} />
-          </button>
-        </div>
-
-        <div className="realityFacts">
-          <div>
-            <span>На сайте</span>
-            <b>
-              {Math.floor(sessionMinutes / 60) > 0 ? `${Math.floor(sessionMinutes / 60)} ч ` : ''}
-              {sessionMinutes % 60} мин
-            </b>
-          </div>
-          <div>
-            <span>Потрачено сегодня</span>
-            <b>{stats ? money(stats.spent) : '—'}</b>
-          </div>
-          <div>
-            <span>Проигрыш сегодня</span>
-            <b className={stats && stats.loss > 0 ? 'realityLoss' : undefined}>{stats ? `−${money(stats.loss)}` : '—'}</b>
-          </div>
-        </div>
-
-        <p className="modalNote">
-          Мы не ограничиваем время молча. Если сумма выше стала неприятной — возьмите паузу: игра и пополнения
-          закроются на 24 часа, снять раньше нельзя. Лимиты трат и проигрыша — в профиле.
-        </p>
-
-        <div className="realityActions">
-          <button className="btn btnGreen" onClick={resume} disabled={busy}>
-            Всё под контролем
-          </button>
-          <button className="btn btnDanger" onClick={() => void takePause()} disabled={busy}>
-            {busy ? 'Включаем…' : 'Пауза 24 часа'}
-          </button>
-          <Link className="btn" to="/inventory" onClick={resume}>
-            К лимитам
-          </Link>
-        </div>
       </div>
     </Overlay>
   );
@@ -1187,7 +1052,6 @@ export function App() {
       <DepositModal />
       <AgeGate />
       <SettingsModal />
-      <RealityCheck />
       <Toasts />
     </div>
   );

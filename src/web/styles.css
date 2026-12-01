@@ -8859,67 +8859,13 @@ a.battleHint:hover {
   }
 }
 
-/* ─────────────────────────── лимиты и проверка реальности ─────────────────────────── */
+/* ─────────────────────────── лимиты ─────────────────────────── */
 
 .rgToday {
   margin-inline-start: auto;
   font-size: 0.74rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-}
-
-.realityCard {
-  width: min(100%, 480px);
-}
-
-.realityFacts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.5rem;
-  margin: 0.4rem 0 0.2rem;
-}
-
-.realityFacts > div {
-  padding: 0.6rem 0.65rem;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--bg-lift);
-}
-
-.realityFacts span {
-  display: block;
-  font-size: 0.58rem;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.realityFacts b {
-  font-size: 0.95rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.realityLoss {
-  color: var(--danger);
-}
-
-.realityActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.6rem;
-}
-
-.realityChoices {
-  display: flex;
-  gap: 0.3rem;
-  flex-wrap: wrap;
-}
-
-@media (max-width: 520px) {
-  .realityFacts {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* ─────────────────────────── топ дропов ─────────────────────────── */
