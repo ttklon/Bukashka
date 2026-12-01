@@ -39,6 +39,7 @@ interface OgCompare {
   local: { score: number; failed: string[]; tags: Record<string, string | null> };
   public: { score: number; failed: string[]; tags: Record<string, string | null> };
   differences: { key: string; local: string | null; public: string | null }[];
+  fetchedFrom: string | null;
 }
 
 interface OgResult {
@@ -78,6 +79,7 @@ export function AdminOg({ token }: { token: string }) {
   const [batch, setBatch] = useState<OgBatch | null>(null);
   const [batchBusy, setBatchBusy] = useState<string | null>(null);
   const [compareHtml, setCompareHtml] = useState('');
+  const [compareUrl, setCompareUrl] = useState('');
   const [compare, setCompare] = useState<OgCompare | null>(null);
   const [compareBusy, setCompareBusy] = useState(false);
 
@@ -108,7 +110,7 @@ export function AdminOg({ token }: { token: string }) {
       setCompare(
         await api.post<OgCompare>(
           '/api/admin/og/compare',
-          { path, html: compareHtml, origin: result?.origin },
+          { path, html: compareHtml, url: compareUrl.trim() || undefined, origin: result?.origin },
           { 'x-admin-token': token },
         ),
       );
@@ -250,10 +252,19 @@ export function AdminOg({ token }: { token: string }) {
       <details className="ogCompare">
         <summary>Сравнить с публичной страницей</summary>
         <p className="adminHint">
-          После деплоя выполните <code>curl -s https://ваш-домен{path} &gt; page.html</code> и вставьте HTML сюда.
-          Локальная оболочка рендерится тем же кодом, сравнение покажет расхождения title, OG, canonical и
-          JSON-LD — без запросов из админки наружу.
+          Укажите URL своей публичной страницы — сервер загрузит только свой origin (allowlist, без редиректов,
+          тело до 512 КБ). Или вставьте HTML из <code>curl -s https://ваш-домен{path} &gt; page.html</code>.
+          Сравнение покажет расхождения title, OG, canonical и JSON-LD.
         </p>
+        <label className="field">
+          <span>URL страницы на своём домене</span>
+          <input
+            value={compareUrl}
+            onChange={(event) => setCompareUrl(event.target.value)}
+            placeholder={`https://ваш-домен${path}`}
+            inputMode="url"
+          />
+        </label>
         <textarea
           value={compareHtml}
           onChange={(event) => setCompareHtml(event.target.value)}
@@ -262,8 +273,14 @@ export function AdminOg({ token }: { token: string }) {
           rows={6}
         />
         <div className="ogCompareFoot">
-          <span>{compareHtml.length.toLocaleString('ru-RU')} символов</span>
-          <button className="btn btnSm" onClick={() => void runCompare()} disabled={compareBusy || compareHtml.length < 100}>
+          <span>
+            {compareUrl.trim() ? `загрузка с ${compareUrl.trim()}` : `${compareHtml.length.toLocaleString('ru-RU')} символов`}
+          </span>
+          <button
+            className="btn btnSm"
+            onClick={() => void runCompare()}
+            disabled={compareBusy || (!compareUrl.trim() && compareHtml.length < 100)}
+          >
             {compareBusy ? 'Сравниваем…' : 'Сравнить'}
           </button>
         </div>
@@ -277,6 +294,7 @@ export function AdminOg({ token }: { token: string }) {
               </b>
               <span>
                 локально {compare.local.score} · публично {compare.public.score}
+                {compare.fetchedFrom ? ` · загружено ${compare.fetchedFrom}` : ''}
               </span>
             </div>
             {compare.differences.map((entry) => (

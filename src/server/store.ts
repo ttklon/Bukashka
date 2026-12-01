@@ -938,6 +938,39 @@ export function applyBalance(
   return entry;
 }
 
+/**
+ * Корректирующая строка леджера без изменения баланса. Нужна для сверки:
+ * баланс — источник истины, недостающая разница дописывается в append-only
+ * леджер, чтобы расхождение не «исчезало» и каждая копейка имела строку.
+ */
+export function appendLedgerCorrection(user: User, amount: number, note: string, ref: string): LedgerEntry {
+  const entry: LedgerEntry = {
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    kind: 'adjust',
+    amount: Math.round(amount),
+    balanceAfter: Math.round(user.balance),
+    ref,
+    note,
+  };
+  if (!user.ledger) user.ledger = [];
+  user.ledger.unshift(entry);
+  if (user.ledger.length > 200) user.ledger.length = 200;
+  updateUser(user);
+  pendingLedger.push({
+    id: entry.id,
+    userId: user.id,
+    kind: entry.kind,
+    amount: entry.amount,
+    balanceAfter: entry.balanceAfter,
+    ref: entry.ref,
+    note: entry.note,
+    at: entry.at,
+  });
+  flush();
+  return entry;
+}
+
 /* ─────────────────────────── настройки владельца ─────────────────────────── */
 
 /**

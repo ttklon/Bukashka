@@ -53,6 +53,27 @@ interface ReconcilePayload extends Omit<HistoryPayload, 'runs'> {
   mismatches: { name: string; userId: string; balance: number; ledger: number; diff: number }[];
 }
 
+interface RepairPlan {
+  userId: string;
+  name: string;
+  balance: number;
+  ledger: number;
+  amount: number;
+  note: string;
+  ref: string;
+}
+
+interface RepairResult {
+  ok: boolean;
+  dryRun: boolean;
+  plans?: RepairPlan[];
+  repaired?: { userId: string; name: string; amount: number; ref: string }[];
+  rejected?: string[];
+  reconcile: ReconcilePayload;
+  trend?: Trend;
+  message?: string;
+}
+
 const SOURCE_LABEL: Record<LedgerRun['source'], string> = {
   auto: 'авто',
   manual: 'руками',
@@ -69,6 +90,10 @@ export function AdminLedger({ token }: { token: string }) {
   const [data, setData] = useState<HistoryPayload | null>(null);
   const [mismatches, setMismatches] = useState<ReconcilePayload['mismatches']>([]);
   const [busy, setBusy] = useState(false);
+  const [reason, setReason] = useState('');
+  const [repairPlans, setRepairPlans] = useState<RepairPlan[] | null>(null);
+  const [repairReason, setRepairReason] = useState<string | null>(null);
+  const [repairBusy, setRepairBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -129,6 +154,59 @@ export function AdminLedger({ token }: { token: string }) {
       toast(error instanceof ApiError ? error.message : 'Backfill не прошёл', 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const previewRepair = async () => {
+    if (reason.trim().length < 10) {
+      toast('Опишите причину: минимум 10 символов', 'info');
+      return;
+    }
+    setRepairBusy(true);
+    try {
+      const result = await api.post<RepairResult>(
+        '/api/admin/ledger/repair',
+        { all: true, reason, dryRun: true },
+        { 'x-admin-token': token },
+      );
+      setRepairPlans(result.plans ?? []);
+      setRepairReason(reason.trim());
+      toast(result.message ?? `Предпросмотр: ${result.plans?.length ?? 0} коррекций`, 'info');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Предпросмотр коррекции не прошёл', 'error');
+    } finally {
+      setRepairBusy(false);
+    }
+  };
+
+  const applyRepair = async () => {
+    if (!repairPlans?.length || !repairReason) return;
+    if (repairReason !== reason.trim()) {
+      toast('Причина изменилась после предпросмотра — покажите план заново', 'info');
+      return;
+    }
+    if (!window.confirm(`Дописать ${repairPlans.length} коррекций в леджер? Балансы игроков не изменятся.`)) return;
+    setRepairBusy(true);
+    try {
+      const result = await api.post<RepairResult>(
+        '/api/admin/ledger/repair',
+        { all: true, reason: repairReason, dryRun: false, confirm: true },
+        { 'x-admin-token': token },
+      );
+      setMismatches(result.reconcile?.mismatches ?? []);
+      setRepairPlans(null);
+      setRepairReason(null);
+      await load();
+      toast(
+        result.ok
+          ? `Сверка сошлась: ${result.repaired?.length ?? 0} коррекций`
+          : `Остались расхождения: ${result.reconcile?.mismatches?.length ?? 0}`,
+        result.ok ? 'ok' : 'error',
+      );
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Коррекция не записалась', 'error');
+    } finally {
+      setRepairBusy(false);
     }
   };
 
@@ -242,9 +320,59 @@ export function AdminLedger({ token }: { token: string }) {
                 </div>
               ))}
               <p className="adminHint">
-                Положительная разница — баланс выше леджера. Не правьте баланс руками: сначала проверьте
-                ledger_backfill и последние операции в карточке игрока.
+                Положительная разница — баланс выше леджера. Баланс не правим руками: коррекция дописывает
+                недостающую разницу в append-only леджер, а сумма баланса остаётся прежней.
               </p>
+              <div className="ledgerRepair">
+                <label className="field">
+                  <span>Причина коррекции (попадёт в аудит)</span>
+                  <input
+                    value={reason}
+                    onChange={(event) => {
+                      setReason(event.target.value);
+                      setRepairPlans(null);
+                      setRepairReason(null);
+                    }}
+                    maxLength={200}
+                    placeholder="например: восстановление после сброса state на dev"
+                  />
+                </label>
+                <div className="ledgerRepairActions">
+                  <span>
+                    баланс не меняется · коррекций {repairPlans?.length ?? 0} · причина {reason.trim().length}/10
+                  </span>
+                  <button
+                    className="btn btnSm"
+                    onClick={() => void previewRepair()}
+                    disabled={repairBusy || reason.trim().length < 10}
+                  >
+                    Предпросмотр
+                  </button>
+                  <button
+                    className="btn btnSm"
+                    onClick={() => void applyRepair()}
+                    disabled={repairBusy || !repairPlans?.length}
+                  >
+                    <Wrench size={13} /> Записать коррекцию
+                  </button>
+                </div>
+                {repairPlans && repairPlans.length > 0 && (
+                  <div className="ledgerRepairPlans">
+                    {repairPlans.map((plan) => (
+                      <div key={plan.userId}>
+                        <b>{plan.name}</b>
+                        <span>
+                          баланс {plan.balance} · леджер {plan.ledger}
+                        </span>
+                        <em className={plan.amount > 0 ? 'moneyPlus' : 'moneyMinus'}>
+                          {plan.amount > 0 ? '+' : ''}
+                          {plan.amount} в леджер
+                        </em>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

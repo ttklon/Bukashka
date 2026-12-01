@@ -31,6 +31,7 @@ export interface OwnerDigestInput {
   ogStatus?: string;
   ledgerStatus?: string;
   streakStatus?: string;
+  funnelStatus?: string;
   alerts?: string[];
   adminUrl?: string;
 }
@@ -70,9 +71,9 @@ export function buildOwnerDigest(input: OwnerDigestInput): string {
   if ((input.giftCost7d ?? 0) > 0) {
     lines.push(`подарки 7 дн: ${n(input.giftCost7d ?? 0)} · ${(Number(input.giftShare7d) || 0).toFixed(1)}% оборота`);
   }
-  if (input.ogStatus || input.ledgerStatus || input.streakStatus) {
+  if (input.ogStatus || input.ledgerStatus || input.streakStatus || input.funnelStatus) {
     lines.push('');
-    for (const status of [input.ogStatus, input.ledgerStatus, input.streakStatus]) {
+    for (const status of [input.ogStatus, input.ledgerStatus, input.streakStatus, input.funnelStatus]) {
       const line = String(status ?? '').trim();
       if (line) lines.push(line);
     }

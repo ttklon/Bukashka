@@ -58,3 +58,27 @@ export function streakRewardStatus(
     reason,
   };
 }
+
+export interface StreakCostAlert {
+  level: 'amber' | 'red';
+  title: string;
+  detail: string;
+}
+
+/**
+ * Guardrail стоимости серии: награда не должна съедать больше 1,5 % GGR за
+ * 30 дней. Считаем только выплаченные награды, а не «готовые к выдаче»:
+ * иначе алерт срабатывает на людях, которые ещё ничего не забрали.
+ */
+export function streakCostAlert(cost: number, ggr: number, threshold = 1.5): StreakCostAlert | null {
+  const spent = Math.max(0, Math.round(Number(cost) || 0));
+  const gross = Math.max(0, Math.round(Number(ggr) || 0));
+  if (spent <= 0) return null;
+  const share = gross > 0 ? (spent / gross) * 100 : 100;
+  if (share < threshold) return null;
+  return {
+    level: share >= threshold * 2 ? 'red' : 'amber',
+    title: `Серия съедает ${Math.round(share * 10) / 10}% GGR`,
+    detail: `Награды ${spent} при GGR ${gross} за 30 дней. Порог ${threshold}%: снизьте STREAK_REWARD или удлините окно, RTP не трогайте.`,
+  };
+}

@@ -22,6 +22,7 @@ interface Funnel {
   minValue: number;
   sellbackRate: number;
   rules: { minValue: number; maxActive: number };
+  alert: { level: 'amber' | 'red'; title: string; detail: string; belowShare: number } | null;
 }
 
 export function AdminWithdrawFunnel({ token }: { token: string }) {
@@ -63,6 +64,12 @@ export function AdminWithdrawFunnel({ token }: { token: string }) {
           <RefreshCw size={13} /> Обновить
         </button>
       </div>
+      {data?.alert && (
+        <div className={`withdrawFunnelAlert is-${data.alert.level}`}>
+          <b>{data.alert.title}</b>
+          <span>{data.alert.detail}</span>
+        </div>
+      )}
       {!data ? (
         <p className="adminHint">Считаем предметы и заявки…</p>
       ) : (

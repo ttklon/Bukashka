@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Flame, RefreshCw } from 'lucide-react';
+import { Download, Flame, RefreshCw } from 'lucide-react';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
@@ -17,6 +17,8 @@ interface StreakReport {
   cohorts: { week: string; users: number; claims: number; cost: number }[];
   reward: number;
   days: number;
+  ggr30: number;
+  alert: { level: 'amber' | 'red'; title: string; detail: string } | null;
 }
 
 export function AdminStreakReport({ token }: { token: string }) {
@@ -42,6 +44,22 @@ export function AdminStreakReport({ token }: { token: string }) {
 
   const maxCost = data ? Math.max(1, ...data.cohorts.map((cohort) => cohort.cost)) : 1;
 
+  const download = async () => {
+    try {
+      const response = await fetch('/api/admin/streak/report.csv', { headers: { 'x-admin-token': token } });
+      if (!response.ok) throw new Error('CSV недоступен');
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `bubs-streak-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'CSV не скачался', 'error');
+    }
+  };
+
   return (
     <section className="panel adminStreak" aria-label="Экономика серии">
       <div className="historyHead">
@@ -53,10 +71,21 @@ export function AdminStreakReport({ token }: { token: string }) {
             {data?.days ?? 7} дней · {data?.reward ?? 50} капель за окно · только агрегаты, без имён
           </span>
         </div>
-        <button className="btn btnSm" onClick={() => void load()} disabled={busy}>
-          <RefreshCw size={13} /> Обновить
-        </button>
+        <div className="adminHeadActions">
+          <button className="btn btnSm" onClick={() => void download()} disabled={!data}>
+            <Download size={13} /> CSV
+          </button>
+          <button className="btn btnSm" onClick={() => void load()} disabled={busy}>
+            <RefreshCw size={13} /> Обновить
+          </button>
+        </div>
       </div>
+      {data?.alert && (
+        <div className={`streakAlert is-${data.alert.level}`}>
+          <b>{data.alert.title}</b>
+          <span>{data.alert.detail}</span>
+        </div>
+      )}
       {!data ? (
         <p className="adminHint">Считаем награды по леджеру…</p>
       ) : (

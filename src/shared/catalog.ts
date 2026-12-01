@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { CaseDetails, CaseItem, CaseSummary, Item, Rarity, Skin, Wear } from './types.ts';
 import { stableUnit } from './rng.ts';
 import { pickCaseItem, TIER_WEIGHTS, WEARS, wearFromFloat } from './provable.ts';
+import { wilsonInterval } from './stats.ts';
 
 export { TIER_WEIGHTS, WEARS, wearFromFloat } from './provable.ts';
 
@@ -432,6 +433,10 @@ export interface CaseSimulation {
   topPrice: number;
   topChance: number;
   topHits: number;
+  topObserved: number;
+  topChanceLow: number;
+  topChanceHigh: number;
+  topChanceMargin: number;
   averageDrop: number;
   medianMultiple: number;
   p90Multiple: number;
@@ -456,6 +461,7 @@ export function simulateCustomCase(
   if (!skins.length) {
     return {
       rolls: 0, price: 0, topName: '', topPrice: 0, topChance: 0, topHits: 0,
+      topObserved: 0, topChanceLow: 0, topChanceHigh: 100, topChanceMargin: 100,
       averageDrop: 0, medianMultiple: 0, p90Multiple: 0, lossRate: 0, profitRate: 0,
       best: null, worst: null, samples: [],
     };
@@ -503,6 +509,7 @@ export function simulateCustomCase(
   const median = multiples.length ? multiples[Math.floor(multiples.length / 2)] : 0;
   const p90 = multiples.length ? multiples[Math.min(multiples.length - 1, Math.floor(multiples.length * 0.9))] : 0;
   const achieved = multiples.length;
+  const interval = wilsonInterval(topHits, achieved);
   return {
     rolls: achieved,
     price: record.price,
@@ -510,6 +517,10 @@ export function simulateCustomCase(
     topPrice: top.price,
     topChance: Math.round((top.chance ?? 0) * 10000) / 100,
     topHits,
+    topObserved: achieved ? Math.round((topHits / achieved) * 1000) / 10 : 0,
+    topChanceLow: interval.low,
+    topChanceHigh: interval.high,
+    topChanceMargin: interval.margin,
     averageDrop: achieved ? Math.round((total / achieved) * 100) / 100 : 0,
     medianMultiple: median,
     p90Multiple: p90,

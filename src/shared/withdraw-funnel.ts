@@ -145,3 +145,29 @@ export function buildWithdrawFunnel(
 export function gapToMinimum(price: number, minValue: number): number {
   return Math.max(0, Math.round(Number(minValue) || 0) - Math.round(Number(price) || 0));
 }
+
+export interface FunnelAlert {
+  level: 'amber' | 'red';
+  title: string;
+  detail: string;
+  belowShare: number;
+}
+
+/**
+ * Алерт по воронке: не «мало вывели», а «слишком много стоимости застряло
+ * ниже минимума». Порог 1 000 капель отсекает шум на маленьком стенде; 90 %
+ * ниже минимума при 3 000+ — уже красный, это очередь тикетов.
+ */
+export function withdrawFunnelAlert(funnel: WithdrawFunnel): FunnelAlert | null {
+  if (!funnel.usersWithInventory || funnel.stuckSaleValue < 1000) return null;
+  const belowShare = Math.round((funnel.belowUsers / funnel.usersWithInventory) * 100);
+  const worst = [...funnel.buckets].sort((a, b) => b.gross - a.gross)[0];
+  const detail = `${funnel.belowUsers} из ${funnel.usersWithInventory} игроков (${belowShare}%) не могут вывести предметы; застряло ${funnel.stuckSaleValue} по sellback${worst ? `, крупнее всего «${worst.label}» — ${worst.gross}` : ''}. Минимум ${funnel.minValue}.`;
+  if (funnel.stuckSaleValue >= 10_000 || (belowShare >= 90 && funnel.stuckSaleValue >= 3000)) {
+    return { level: 'red', title: 'Вывод: стоимость застряла ниже минимума', detail, belowShare };
+  }
+  if (belowShare >= 50) {
+    return { level: 'amber', title: 'Вывод: много предметов ниже минимума', detail, belowShare };
+  }
+  return null;
+}

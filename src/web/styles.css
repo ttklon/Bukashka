@@ -21206,3 +21206,166 @@ html.isStreamOverlay body {
     gap: 0.2rem 0.5rem;
   }
 }
+
+/* P20: коррекция леджера, воронка, серия, импорт кейсов */
+.ledgerRepair {
+  display: grid;
+  gap: 0.35rem;
+  margin-block-start: 0.45rem;
+  padding-block-start: 0.5rem;
+  border-block-start: 1px dashed var(--line-soft);
+}
+.ledgerRepair .field {
+  max-width: 44ch;
+}
+.ledgerRepairActions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.ledgerRepairActions > span {
+  flex: 1 1 16ch;
+  color: var(--muted);
+  font-size: 0.55rem;
+  font-variant-numeric: tabular-nums;
+}
+.ledgerRepairPlans {
+  display: grid;
+  gap: 0.2rem;
+}
+.ledgerRepairPlans > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px 90px;
+  gap: 0.35rem;
+  align-items: center;
+  padding: 0.25rem 0.3rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  font-size: 0.58rem;
+}
+.ledgerRepairPlans b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ledgerRepairPlans span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ledgerRepairPlans em {
+  font-style: normal;
+  font-weight: 700;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.withdrawFunnelAlert,
+.streakAlert {
+  display: grid;
+  gap: 0.15rem;
+  margin-block-end: 0.45rem;
+  padding: 0.42rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--amber) 34%, var(--line));
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--amber) 7%, var(--surface));
+}
+.withdrawFunnelAlert.is-red,
+.streakAlert.is-red {
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--line));
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface));
+}
+.withdrawFunnelAlert b,
+.streakAlert b {
+  font-size: 0.62rem;
+}
+.withdrawFunnelAlert span,
+.streakAlert span {
+  color: var(--muted);
+  font-size: 0.56rem;
+  line-height: 1.45;
+}
+.caseImportPreview {
+  display: grid;
+  gap: 0.35rem;
+  margin-block: 0.45rem;
+  padding: 0.5rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg-lift);
+}
+.caseImportRows {
+  display: grid;
+  gap: 0.2rem;
+}
+.caseImportRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px 105px 24px 42px;
+  gap: 0.35rem;
+  align-items: center;
+  padding: 0.28rem 0.32rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  font-size: 0.58rem;
+}
+.caseImportRow b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.caseImportRow > span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.caseImportRow em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.caseImportRow em.isOk {
+  color: var(--lime);
+}
+.caseImportRow em.isBad {
+  color: var(--amber);
+}
+.caseImportRow small {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.12rem;
+  color: var(--amber);
+  font-variant-numeric: tabular-nums;
+}
+.caseImportRow small.caseImportBlocked {
+  color: var(--muted);
+  font-size: 0.5rem;
+}
+.caseImportRow.isBlocked {
+  opacity: 0.55;
+}
+.caseImportFoot {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.caseImportFoot > span {
+  flex: 1 1 20ch;
+  color: var(--muted);
+  font-size: 0.55rem;
+}
+@media (max-width: 420px) {
+  .ledgerRepairPlans > div,
+  .caseImportRow {
+    grid-template-columns: minmax(0, 1fr) 92px;
+  }
+  .ledgerRepairPlans > div em,
+  .caseImportRow em {
+    grid-column: 2;
+    text-align: end;
+  }
+  .caseImportRow small,
+  .caseImportRow small.caseImportBlocked {
+    grid-column: 2;
+  }
+}

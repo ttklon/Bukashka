@@ -77,6 +77,11 @@ export function ledgerTrend(history: LedgerRun[], now = Date.now(), hours = 24):
       level: 'warn',
       text: `${consecutiveBad} ${consecutiveBad === 1 ? 'сверка' : 'сверки'} с расхождениями · ждём следующий прогон`,
     };
+  } else if (runs >= 3 && badRuns / runs >= 0.5) {
+    alert = {
+      level: 'warn',
+      text: `сейчас сходится, но ${badRuns} из ${runs} прогонов с расхождениями · проверьте коррекции`,
+    };
   } else if (runs > 0) {
     alert = { level: 'ok', text: `сходится · ${runs} ${runs === 1 ? 'прогон' : runs < 5 ? 'прогона' : 'прогонов'} за ${safeHours} ч` };
   }

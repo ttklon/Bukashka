@@ -137,6 +137,10 @@ interface Simulation {
   topPrice: number;
   topChance: number;
   topHits: number;
+  topObserved: number;
+  topChanceLow: number;
+  topChanceHigh: number;
+  topChanceMargin: number;
   averageDrop: number;
   medianMultiple: number;
   p90Multiple: number;
@@ -162,6 +166,36 @@ interface Preview {
   warnings: string[];
 }
 
+interface ImportPreviewRow {
+  name: string;
+  itemIds: string[];
+  items: number;
+  price: number;
+  rtp: number;
+  deltaPp: number;
+  warnings: string[];
+  willCreate: boolean;
+}
+
+interface ImportPlan {
+  ok: boolean;
+  dryRun: boolean;
+  format: string;
+  planned: ImportPreviewRow[];
+  wouldCreate: number;
+  skipped: { name: string; reason: string }[];
+  unresolved: string[];
+  errors: string[];
+  available: number;
+  limit: number;
+  targetRtp: number;
+}
+
+interface ImportPayload {
+  format: 'csv' | 'json';
+  data: string;
+}
+
 const STATUS_LABEL: Record<CaseHealthRow['status'], string> = {
   ok: 'в норме',
   low: 'ниже цели',
@@ -184,6 +218,9 @@ export function AdminCases({ token }: { token: string }) {
   const [templates, setTemplates] = useState<CaseTemplateRow[]>([]);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [importBusy, setImportBusy] = useState(false);
+  const [importPlan, setImportPlan] = useState<ImportPlan | null>(null);
+  const [importPayload, setImportPayload] = useState<ImportPayload | null>(null);
+  const [templatePick, setTemplatePick] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
 
@@ -492,6 +529,7 @@ export function AdminCases({ token }: { token: string }) {
   };
 
   const applyTemplate = (templateId: string) => {
+    setTemplatePick(templateId);
     const template = templates.find((entry) => entry.id === templateId);
     if (!template) return;
     setSelected(template.items.map((item) => ({ ...item })));
@@ -525,19 +563,102 @@ export function AdminCases({ token }: { token: string }) {
     try {
       const data = await file.text();
       const format = file.name.toLowerCase().endsWith('.json') ? 'json' : 'csv';
-      const result = await api.post<{ created: { name: string }[]; skipped: { name: string; reason: string }[]; unresolved: string[]; errors: string[] }>(
+      const result = await api.post<ImportPlan>(
         '/api/admin/cases/custom/import',
-        { format, data, name: name.trim() || undefined },
+        { format, data, name: name.trim() || undefined, dryRun: true },
+        { 'x-admin-token': token },
+      );
+      setImportPlan(result);
+      setImportPayload({ format, data });
+      toast(
+        result.wouldCreate > 0
+          ? `Проверьте импорт: ${result.wouldCreate} кейсов, ${result.planned.reduce((sum, row) => sum + row.warnings.length, 0)} замечаний`
+          : 'Импорт не создаст ни одного кейса — смотрите причины',
+        result.wouldCreate > 0 ? 'info' : 'error',
+      );
+    } catch (error) {
+      setImportPlan(null);
+      setImportPayload(null);
+      toast(error instanceof ApiError ? error.message : 'Импорт не прошёл', 'error');
+    } finally {
+      setImportBusy(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const confirmImport = async () => {
+    if (!importPayload) return;
+    setImportBusy(true);
+    try {
+      const result = await api.post<{ created: { name: string }[]; skipped: { name: string; reason: string }[] }>(
+        '/api/admin/cases/custom/import',
+        { ...importPayload, name: name.trim() || undefined },
         { 'x-admin-token': token },
       );
       await load();
+      setImportPlan(null);
+      setImportPayload(null);
       const extra = result.skipped.length ? ` · пропущено ${result.skipped.length}` : '';
       toast(`Импортировано ${result.created.length} кейсов${extra}`, result.created.length ? 'ok' : 'info');
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Импорт не прошёл', 'error');
     } finally {
       setImportBusy(false);
-      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const cancelImport = () => {
+    setImportPlan(null);
+    setImportPayload(null);
+  };
+
+  const renameTemplate = async () => {
+    const template = templates.find((entry) => entry.id === templatePick);
+    if (!template) {
+      toast('Выберите шаблон в списке', 'info');
+      return;
+    }
+    const nextName = window.prompt('Новое имя шаблона', template.name);
+    if (!nextName || nextName.trim() === template.name) return;
+    setBusy('template');
+    try {
+      await api.put(
+        `/api/admin/cases/templates/${template.id}`,
+        { name: nextName.trim() },
+        { 'x-admin-token': token },
+      );
+      await load();
+      toast(`Шаблон переименован: «${nextName.trim()}»`, 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Шаблон не переименован', 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const updateTemplate = async () => {
+    const template = templates.find((entry) => entry.id === templatePick);
+    if (!template) {
+      toast('Выберите шаблон в списке', 'info');
+      return;
+    }
+    if (selected.length < 3) {
+      toast('Сначала добавьте минимум 3 предмета', 'info');
+      return;
+    }
+    setBusy('template');
+    try {
+      await api.put(
+        `/api/admin/cases/templates/${template.id}`,
+        { itemIds: selected.map((item) => item.id), price: Number(price) || 0 },
+        { 'x-admin-token': token },
+      );
+      await load();
+      toast(`Шаблон «${template.name}» обновлён`, 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Шаблон не обновился', 'error');
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -742,6 +863,62 @@ export function AdminCases({ token }: { token: string }) {
                   </button>
                 </div>
               </div>
+              {importPlan && (
+                <div className="caseImportPreview" aria-label="Предпросмотр импорта">
+                  <div className="caseBuilderSubhead">
+                    <span>Предпросмотр импорта · {importPlan.format.toUpperCase()}</span>
+                    <b>
+                      {importPlan.wouldCreate} из {importPlan.planned.length}
+                    </b>
+                  </div>
+                  {importPlan.planned.length === 0 ? (
+                    <p className="adminHint">Ни одного распознанного кейса. Проверьте формат и id предметов.</p>
+                  ) : (
+                    <div className="caseImportRows">
+                      {importPlan.planned.map((row, index) => (
+                        <div className={`caseImportRow ${row.willCreate ? '' : 'isBlocked'}`} key={`${row.name}-${index}`}>
+                          <b>{row.name}</b>
+                          <span>
+                            {row.items} предметов · цена {money(row.price)}
+                          </span>
+                          <em className={Math.abs(row.deltaPp) <= (data?.tolerancePp ?? 2) ? 'isOk' : 'isBad'}>
+                            RTP {row.rtp}% ({row.deltaPp > 0 ? '+' : ''}
+                            {row.deltaPp} п.п.)
+                          </em>
+                          {row.warnings.length > 0 && (
+                            <small title={row.warnings.join(' · ')}>
+                              <TriangleAlert size={11} /> {row.warnings.length}
+                            </small>
+                          )}
+                          {!row.willCreate && <small className="caseImportBlocked">лимит</small>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {(importPlan.unresolved.length > 0 || importPlan.errors.length > 0 || importPlan.skipped.length > 0) && (
+                    <p className="adminHint">
+                      Не распознано: {importPlan.unresolved.length} · ошибок: {importPlan.errors.length} ·
+                      пропущено: {importPlan.skipped.length}
+                      {importPlan.skipped[0] ? ` · ${importPlan.skipped[0].name}: ${importPlan.skipped[0].reason}` : ''}
+                    </p>
+                  )}
+                  <div className="caseImportFoot">
+                    <span>
+                      до подтверждения ничего не создаётся · свободно {importPlan.available} из {importPlan.limit}
+                    </span>
+                    <button className="btn btnSm" onClick={cancelImport} disabled={importBusy}>
+                      Отмена
+                    </button>
+                    <button
+                      className="btn btnSm"
+                      onClick={() => void confirmImport()}
+                      disabled={importBusy || importPlan.wouldCreate === 0}
+                    >
+                      <Upload size={13} /> {importBusy ? 'Импорт…' : `Импортировать ${importPlan.wouldCreate}`}
+                    </button>
+                  </div>
+                </div>
+              )}
               {custom.cases.length === 0 ? (
                 <p className="adminHint">
                   Соберите кейс из предметов каталога: минимум {custom.limits.itemsMin} предмета, RTP проверяется
@@ -877,7 +1054,11 @@ export function AdminCases({ token }: { token: string }) {
           <div className="caseBuilderTools">
             <label className="caseBuilderTool">
               <LayoutTemplate size={13} />
-              <select value="" onChange={(event) => applyTemplate(event.target.value)} aria-label="Загрузить шаблон">
+              <select
+                value={templatePick}
+                onChange={(event) => (event.target.value ? applyTemplate(event.target.value) : setTemplatePick(''))}
+                aria-label="Загрузить шаблон"
+              >
                 <option value="">Шаблон…</option>
                 {templates.map((template) => (
                   <option value={template.id} key={template.id}>
@@ -888,6 +1069,16 @@ export function AdminCases({ token }: { token: string }) {
             </label>
             <button className="btn btnSm" onClick={() => void saveTemplate()} disabled={selected.length < 3 || busy === 'template'}>
               Сохранить как шаблон
+            </button>
+            <button className="btn btnSm" onClick={() => void renameTemplate()} disabled={!templatePick || busy === 'template'}>
+              Переименовать
+            </button>
+            <button
+              className="btn btnSm"
+              onClick={() => void updateTemplate()}
+              disabled={!templatePick || selected.length < 3 || busy === 'template'}
+            >
+              Обновить шаблон
             </button>
             <button className="btn btnSm" onClick={() => void runSimulation()} disabled={selected.length < 3 || simBusy}>
               <Film size={13} /> {simBusy ? 'Крутим…' : 'Прокрутить 5 000'}
@@ -1012,7 +1203,8 @@ export function AdminCases({ token }: { token: string }) {
                 <div>
                   <b>Рил на {simulation.rolls.toLocaleString('ru-RU')} открытий</b>
                   <span>
-                    топ «{simulation.topName}» — {simulation.topChance}% · выпал {simulation.topHits} раз
+                    топ «{simulation.topName}» — {simulation.topChance}% · выпал {simulation.topHits} раз · по прогону{' '}
+                    {simulation.topObserved}% ± {simulation.topChanceMargin} п.п.
                   </span>
                 </div>
                 <button className="btn btnSm" onClick={() => void runSimulation()} disabled={simBusy}>

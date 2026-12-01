@@ -121,4 +121,6 @@ test('симулятор: детерминированный рил и веро�
   assert.equal(first.samples.length, 24);
   assert.ok(first.lossRate > 50);
   assert.ok(first.medianMultiple > 0);
+  assert.ok(first.topChanceLow <= first.topObserved && first.topObserved <= first.topChanceHigh);
+  assert.ok(first.topChanceMargin > 0 && first.topChanceMargin < 100);
 });

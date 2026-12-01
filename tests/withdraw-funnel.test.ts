@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildWithdrawFunnel } from '../src/shared/withdraw-funnel.ts';
+import { buildWithdrawFunnel, withdrawFunnelAlert } from '../src/shared/withdraw-funnel.ts';
 
 const now = Date.parse('2026-11-30T12:00:00.000Z');
 
@@ -44,4 +44,20 @@ test('воронка: последние 30 дней отделяют стары
   assert.equal(funnel.last30.saleCount, 1);
   assert.equal(funnel.last30.saleValue, 300);
   assert.equal(funnel.withdrawUsers, 1);
+});
+
+
+test('воронка: алерт ловит застрявшую стоимость, но молчит на пустом стенде', () => {
+  const empty = buildWithdrawFunnel([], { minValue: 100, sellbackRate: 0.9 });
+  assert.equal(withdrawFunnelAlert(empty), null);
+  const users = [
+    { inventory: Array.from({ length: 12 }, () => ({ price: 90 })), withdrawals: [], sales: [] },
+    { inventory: Array.from({ length: 4 }, () => ({ price: 80 })), withdrawals: [], sales: [] },
+    { inventory: [{ price: 120 }], withdrawals: [], sales: [] },
+  ];
+  const funnel = buildWithdrawFunnel(users, { minValue: 100, sellbackRate: 0.9 });
+  const alert = withdrawFunnelAlert(funnel);
+  assert.ok(alert);
+  assert.equal(alert?.level, 'amber');
+  assert.match(alert?.detail ?? '', /2 из 3|минимум 100/);
 });

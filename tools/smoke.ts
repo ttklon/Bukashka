@@ -734,6 +734,47 @@ async function main() {
       `шаблонов ${templates.data.templates?.length ?? '?'} · лимит ${templates.data.limit ?? '?'}`,
     );
 
+    const importPreview = targetIds.length >= 3
+      ? await new Client().post<{
+          dryRun?: boolean;
+          wouldCreate?: number;
+          planned?: { rtp?: number; warnings?: string[] }[];
+        }>(
+          '/api/admin/cases/custom/import',
+          {
+            format: 'json',
+            dryRun: true,
+            data: JSON.stringify({ cases: [{ name: 'Smoke preview', itemIds: targetIds, price: 0, published: false }] }),
+          },
+          { 'x-admin-token': ADMIN_TOKEN },
+        )
+      : { status: 0, data: {} };
+    check(
+      'конструктор: импорт только предпросмотром',
+      importPreview.status === 200 && importPreview.data.dryRun === true && (importPreview.data.planned?.length ?? 0) === 1,
+      `создастся ${importPreview.data.wouldCreate ?? '?'} · RTP ${importPreview.data.planned?.[0]?.rtp ?? '?'}% · замечаний ${importPreview.data.planned?.[0]?.warnings?.length ?? '?'}`,
+    );
+    const templateName = `Смоук ${Date.now().toString(36)}`;
+    const templateCreated = targetIds.length >= 3
+      ? await new Client().post<{ ok?: boolean; template?: { id?: string; name?: string } }>(
+          '/api/admin/cases/templates',
+          { name: templateName, itemIds: targetIds, price: 0 },
+          { 'x-admin-token': ADMIN_TOKEN },
+        )
+      : { status: 0, data: {} };
+    check(
+      'конструктор: шаблон создаётся и удаляется',
+      templateCreated.status === 200 && Boolean(templateCreated.data.template?.id),
+      `шаблон ${templateCreated.data.template?.name ?? '?'}`,
+    );
+    if (templateCreated.data.template?.id) {
+      await new Client().post(
+        `/api/admin/cases/templates/${templateCreated.data.template.id}/delete`,
+        {},
+        { 'x-admin-token': ADMIN_TOKEN },
+      );
+    }
+
     const og = await new Client().get<{ score?: number; matched?: boolean; failed?: string[] }>(
       '/api/admin/og/debug?path=%2Fgames',
       { 'x-admin-token': ADMIN_TOKEN },
@@ -752,6 +793,33 @@ async function main() {
       ogBatch.status === 200 && (ogBatch.data.checked ?? 0) > 0 && (ogBatch.data.average ?? 0) >= 90,
       `${ogBatch.data.checked ?? '?'} страниц · средний ${ogBatch.data.average ?? '?'} · замечаний ${ogBatch.data.failed ?? '?'}`,
     );
+    const ogCompare = await new Client().post<{
+      identical?: boolean;
+      fetchedFrom?: string | null;
+      local?: { score?: number };
+      public?: { score?: number };
+    }>(
+      '/api/admin/og/compare',
+      { path: '/games', url: `${BASE}/games` },
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'OG: загрузка своей страницы по URL',
+      ogCompare.status === 200 && Boolean(ogCompare.data.fetchedFrom) && ogCompare.data.identical === true,
+      `загружено ${ogCompare.data.fetchedFrom ?? '?'} · локально ${ogCompare.data.local?.score ?? '?'} · публично ${ogCompare.data.public?.score ?? '?'}`,
+    );
+
+    const repairPreview = await new Client().post<{ dryRun?: boolean; reconcile?: { mismatchCount?: number }; plans?: unknown[] }>(
+      '/api/admin/ledger/repair',
+      { all: true, reason: 'смоук: проверка предпросмотра коррекции', dryRun: true },
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'леджер: предпросмотр коррекции без записи',
+      repairPreview.status === 200 && repairPreview.data.dryRun === true && typeof repairPreview.data.reconcile?.mismatchCount === 'number',
+      `расхождений ${repairPreview.data.reconcile?.mismatchCount ?? '?'} · коррекций ${repairPreview.data.plans?.length ?? 0} · запись не выполнена`,
+    );
+
     const ledgerHistory = await new Client().get<{ summary?: { total?: number }; runs?: unknown[]; trend?: { buckets?: unknown[] } }>(
       '/api/admin/ledger/history',
       { 'x-admin-token': ADMIN_TOKEN },
@@ -782,6 +850,14 @@ async function main() {
       funnel.status === 200 && (funnel.data.minValue ?? 0) > 0 && typeof funnel.data.conversion === 'number',
       `минимум ${funnel.data.minValue ?? '?'} · дошли до заявки ${funnel.data.conversion ?? '?'}% · с инвентарём ${funnel.data.usersWithInventory ?? '?'}`,
     );
+    const streakCsv = await fetch(`${BASE}/api/admin/streak/report.csv`, { headers: { 'x-admin-token': ADMIN_TOKEN } });
+    const streakCsvText = await streakCsv.text();
+    check(
+      'серия: CSV отчёта',
+      streakCsv.status === 200 && streakCsvText.includes('метрика') && streakCsvText.includes('когорта'),
+      `CSV ${streakCsv.status} · ${streakCsvText.length} символов`,
+    );
+
     const streakReport = await new Client().get<{ claims?: number; readyNow?: number; shareOfGgr30?: number }>(
       '/api/admin/streak/report',
       { 'x-admin-token': ADMIN_TOKEN },

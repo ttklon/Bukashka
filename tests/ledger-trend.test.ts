@@ -42,3 +42,15 @@ test('тренд: пустая история не поднимает ложны
   assert.equal(trend.runs, 0);
   assert.equal(trend.alert, null);
 });
+
+test('тренд: после коррекции зелёный не врёт про грязную историю', () => {
+  const history = [
+    run('2026-11-30T09:00:00.000Z', false, 2),
+    run('2026-11-30T10:00:00.000Z', false, 2),
+    run('2026-11-30T11:00:00.000Z', true),
+  ];
+  const trend = ledgerTrend(history, now);
+  assert.equal(trend.consecutiveBad, 0);
+  assert.equal(trend.alert?.level, 'warn');
+  assert.match(trend.alert?.text ?? '', /2 из 3|коррекции/);
+});

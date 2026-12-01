@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildOwnerDigest } from '../src/shared/digest.ts';
+import { streakCostAlert } from '../src/shared/streak.ts';
 
 const base = {
   day: '30.11',
@@ -89,8 +90,20 @@ test('дайджест: здоровье OG, леджера и серии печ
     ogStatus: 'OG 52/52 · средний 100 · замечаний 0',
     ledgerStatus: 'леджер: совпадение 100% за 24 ч',
     streakStatus: 'серия: наград 3 · 150 капель',
+    funnelStatus: 'вывод: 111/120 ниже минимума · застряло 4206',
   });
   assert.match(text, /OG 52\/52/);
   assert.match(text, /совпадение 100%/);
   assert.match(text, /серия: наград 3/);
+  assert.match(text, /вывод: 111\/120/);
+});
+
+test('серия: алерт стоимости срабатывает только после порога', () => {
+  assert.equal(streakCostAlert(0, 10_000), null);
+  assert.equal(streakCostAlert(100, 10_000), null);
+  const amber = streakCostAlert(200, 10_000);
+  assert.equal(amber?.level, 'amber');
+  const red = streakCostAlert(400, 10_000);
+  assert.equal(red?.level, 'red');
+  assert.match(red?.detail ?? '', /STREAK_REWARD/);
 });
