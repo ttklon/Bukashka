@@ -332,7 +332,7 @@ export function createUser(input: {
     balance: 0,
     inventory: [],
     history: [],
-    stats: { opened: 0, spent: 0, won: 0, best: 0, upgrades: 0, contracts: 0 },
+    stats: { opened: 0, spent: 0, won: 0, best: 0, upgrades: 0, contracts: 0, battles: 0, sales: 0 },
     clientSeed: newClientSeed(),
     serverSeedHash: hash256(serverSeed),
     nonce: 0,

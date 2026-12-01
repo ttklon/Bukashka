@@ -186,7 +186,17 @@ export interface User {
   balance: number;
   inventory: InventoryItem[];
   history: HistoryEntry[];
-  stats: { opened: number; spent: number; won: number; best: number; upgrades: number; contracts: number };
+  stats: {
+    opened: number;
+    spent: number;
+    won: number;
+    best: number;
+    upgrades: number;
+    contracts: number;
+    /** Пожизненные счётчики для достижений: история обрезается, счётчик — нет. */
+    battles?: number;
+    sales?: number;
+  };
   clientSeed: string;
   serverSeedHash: string;
   nonce: number;

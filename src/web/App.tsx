@@ -19,6 +19,7 @@ import { Home } from './pages/Home.tsx';
  */
 const CasePage = lazy(() => import('./pages/CasePage.tsx').then((module) => ({ default: module.CasePage })));
 const Inventory = lazy(() => import('./pages/Inventory.tsx').then((module) => ({ default: module.Inventory })));
+const Profile = lazy(() => import('./pages/Profile.tsx').then((module) => ({ default: module.Profile })));
 const Fair = lazy(() => import('./pages/Fair.tsx').then((module) => ({ default: module.Fair })));
 const HowItWorks = lazy(() => import('./pages/HowItWorks.tsx').then((module) => ({ default: module.HowItWorks })));
 const Upgrade = lazy(() => import('./pages/Upgrade.tsx').then((module) => ({ default: module.Upgrade })));
@@ -220,7 +221,7 @@ function Header() {
                 <Search size={17} />
               </button>
               <NotificationBell />
-              <Link to="/inventory" className="iconBtn" aria-label={`Профиль ${user.name}`} title={user.name}>
+              <Link to="/profile" className="iconBtn" aria-label={`Профиль ${user.name}`} title={`Профиль ${user.name}`}>
                 <span className={`avatarDot${user.avatar ? ' avatarDotImage' : ''}`} aria-hidden="true">
                   {user.avatar ? (
                     <img loading="lazy" decoding="async" src={user.avatar} alt="" referrerPolicy="no-referrer" />
@@ -498,7 +499,7 @@ function TabBar() {
     { to: '/games', label: 'Игры', icon: <Gamepad2 size={18} /> },
     { to: '/battles', label: 'Баттлы', icon: <Swords size={18} /> },
     { to: '/inventory', label: 'Склад', icon: <Backpack size={18} /> },
-    { to: '/rewards', label: 'Награды', icon: <Trophy size={18} /> },
+    { to: '/profile', label: 'Профиль', icon: <Trophy size={18} /> },
   ];
   return (
     <nav className="tabbar" aria-label="Навигация по разделам">
@@ -553,6 +554,7 @@ function Footer() {
             </nav>
             <nav aria-label="Аккаунт">
               <span>Аккаунт</span>
+              <Link to="/profile">Профиль и достижения</Link>
               <Link to="/inventory">Инвентарь</Link>
               <Link to="/deposit">Пополнение</Link>
               <Link to="/daily">Кейс дня</Link>
@@ -1046,6 +1048,7 @@ function Routes() {
   if (path === '/privacy') return <Policy kind="privacy" />;
   if (path === '/refunds') return <Policy kind="refunds" />;
   if (path === '/inventory') return <Inventory />;
+  if (path === '/profile') return <Profile />;
   if (path === '/fair') return <Fair />;
   if (path === '/how') return <HowItWorks />;
   if (path === '/guides') return <Guides />;

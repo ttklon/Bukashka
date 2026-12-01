@@ -42,6 +42,9 @@ interface DailyPayload {
   wagerProgress: number;
   nextAt: string | null;
   msLeft: number;
+  streak: number;
+  claims: number;
+  lastClaimAt: string | null;
   rules: { minDeposit: number; minWager: number; cooldownHours: number };
   case: {
     name: string;
@@ -159,6 +162,9 @@ export function DailyCase() {
             </span>
             <span>
               <Sparkles size={13} aria-hidden="true" /> EV ≈ {data?.case ? money(Math.round(data.case.ev)) : '…'}
+            </span>
+            <span>
+              <CalendarCheck size={13} aria-hidden="true" /> серия {data?.streak ?? 0} · выдач {data?.claims ?? 0}
             </span>
           </div>
         </div>
@@ -345,6 +351,9 @@ export function DailyCase() {
               )}
               <span className="dailyActionFoot">
                 <ShieldCheck size={12} /> без списания баланса · 18+
+              </span>
+              <span className="dailyActionFoot">
+                <CalendarCheck size={12} /> серия — отметка привычки, без дополнительных выплат
               </span>
             </>
           )}

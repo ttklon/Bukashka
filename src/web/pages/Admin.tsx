@@ -37,6 +37,10 @@ interface AdminUser {
   vip?: { tier: { id: string; name: string; color: string }; progress: number; boost: number };
   withdrawals: number;
   risk: number;
+  riskLevel?: 'low' | 'medium' | 'high' | 'critical';
+  riskReasons?: string[];
+  bonusReceived?: number;
+  pendingWithdrawalAmount?: number;
   lastIp: string | null;
   sameIp: number;
   flags: string[];
@@ -165,6 +169,74 @@ interface Overview {
   audit: AuditEntry[];
   feed: { userName: string; caseName: string; item: { name: string; price: number } }[];
 }
+
+interface AdminGiftCategory {
+  id: string;
+  label: string;
+  amount: number;
+  count: number;
+  share: number;
+}
+
+interface AdminGiftReport {
+  days: number;
+  from: string;
+  to: string;
+  ledgerTotal: number;
+  ledgerCount: number;
+  freeCaseValue: number;
+  freeCaseCount: number;
+  totalCost: number;
+  uniqueUsers: number;
+  categories: AdminGiftCategory[];
+  series: { date: string; ledger: number; freeCases: number; total: number }[];
+  top: { userId: string; name: string; amount: number; count: number }[];
+  turnover: number;
+  shareOfTurnover: number;
+  averagePerUser: number;
+}
+
+interface AdminRiskRow {
+  id: string;
+  name: string;
+  avatar: string;
+  score: number;
+  level: 'low' | 'medium' | 'high' | 'critical';
+  reasons: string[];
+  ageDays: number;
+  depositedTotal: number;
+  balance: number;
+  inventoryValue: number;
+  bonusReceived: number;
+  sameIp: number;
+  pendingWithdrawals: number;
+  pendingWithdrawalAmount: number;
+  withdrawals24h: number;
+  kyc: 'none' | 'pending' | 'verified' | 'rejected';
+  blocked: boolean;
+}
+
+interface AdminRiskPayload {
+  generatedAt: string;
+  thresholds: { medium: number; high: number; critical: number };
+  levels: Record<'low' | 'medium' | 'high' | 'critical', number>;
+  totals: {
+    users: number;
+    flagged: number;
+    pendingWithdrawals: number;
+    pendingAmount: number;
+    riskyPendingAmount: number;
+  };
+  queue: AdminRiskRow[];
+  watchlist: AdminRiskRow[];
+}
+
+const RISK_LABEL: Record<AdminRiskRow['level'], string> = {
+  low: 'низкий',
+  medium: 'средний',
+  high: 'высокий',
+  critical: 'критический',
+};
 
 interface AdminPromo {
   id: string;
@@ -320,6 +392,10 @@ export function Admin() {
   const [sessionsBusy, setSessionsBusy] = useState(false);
   const [economy, setEconomy] = useState<EconomyPayload | null>(null);
   const [economyDraft, setEconomyDraft] = useState<EconomyConfigView | null>(null);
+  const [gifts, setGifts] = useState<AdminGiftReport | null>(null);
+  const [giftDays, setGiftDays] = useState(30);
+  const [giftBusy, setGiftBusy] = useState(false);
+  const [risk, setRisk] = useState<AdminRiskPayload | null>(null);
   const [economyBusy, setEconomyBusy] = useState<'save' | 'reset' | null>(null);
 
   const fail = useCallback(
@@ -448,7 +524,7 @@ export function Admin() {
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list, queue, skinQueue, ticketQueue, chart, promoList, economyData, auto, digestData, raceData, partnerData] = await Promise.all([
+        const [head, list, queue, skinQueue, ticketQueue, chart, promoList, economyData, auto, digestData, raceData, partnerData, giftData, riskData] = await Promise.all([
           api.get<Overview>('/api/admin/overview', adminHeaders(key)),
           api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, adminHeaders(key)),
           api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', adminHeaders(key)),
@@ -461,6 +537,8 @@ export function Admin() {
           api.get<AdminDigest>('/api/admin/digest', adminHeaders(key)),
           api.get<AdminRace>('/api/admin/race', adminHeaders(key)),
           api.get<PartnerReport>('/api/admin/partners', adminHeaders(key)).catch(() => null),
+          api.get<AdminGiftReport>(`/api/admin/gifts?days=${giftDays}`, adminHeaders(key)).catch(() => null),
+          api.get<AdminRiskPayload>('/api/admin/risk', adminHeaders(key)).catch(() => null),
         ]);
         setOverview(head);
         setUsers(list.users);
@@ -476,6 +554,8 @@ export function Admin() {
         setRace(raceData);
         setRaceDraft(raceData.config);
         setPartners(partnerData);
+        setGifts(giftData);
+        setRisk(riskData);
         setSelected((current) => {
           if (!current) return current;
           const fresh = list.users.find((user) => user.id === current.id);
@@ -485,8 +565,45 @@ export function Admin() {
         fail(error);
       }
     },
-    [fail],
+    [fail, giftDays],
   );
+
+  const changeGiftDays = async (days: number) => {
+    if (!token) return;
+    setGiftDays(days);
+    setGiftBusy(true);
+    try {
+      setGifts(await api.get<AdminGiftReport>(`/api/admin/gifts?days=${days}`, adminHeaders(token)));
+    } catch (error) {
+      fail(error);
+    } finally {
+      setGiftBusy(false);
+    }
+  };
+
+  const openRiskUser = async (row: AdminRiskRow) => {
+    let match = users.find((user) => user.id === row.id);
+    if (!match && token) {
+      // В топ-50 по обороту риск-профиль может не попасть: ищем его точечно,
+      // иначе кнопка «Открыть» из очереди вела бы в пустоту.
+      try {
+        const found = await api.get<{ users: AdminUser[] }>(
+          `/api/admin/users?limit=20&q=${encodeURIComponent(row.id)}`,
+          adminHeaders(token),
+        );
+        match = found.users.find((user) => user.id === row.id);
+      } catch (error) {
+        fail(error);
+        return;
+      }
+    }
+    if (!match) {
+      toast('Профиль не найден — обновите очередь риска и попробуйте снова', 'info');
+      return;
+    }
+    setSelected(match);
+    document.getElementById('admin-users')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const clawbackReferral = async (userId: string, name: string) => {
     const reason = window.prompt(`Почему отзываем комиссию за ${name}?`, 'депозит не подтвердился');
@@ -891,9 +1008,11 @@ export function Admin() {
         <a href="#admin-autopilot">Автопилот</a>
         <a href="#admin-partners">Партнёры</a>
         <a href="#admin-economy">Экономика</a>
+        <a href="#admin-gifts">Подарки</a>
         <a href="#admin-ledger">Леджер</a>
         <a href="#admin-users">Игроки</a>
         <a href="#admin-withdrawals">Выводы</a>
+        <a href="#admin-risk">Риск</a>
         <a href="#admin-deposits">Депозиты</a>
         <a href="#admin-tickets">Поддержка</a>
         <a href="#admin-audit">Аудит</a>
@@ -1736,6 +1855,130 @@ export function Admin() {
             </section>
           )}
 
+          {gifts && (
+            <section className="panel adminGifts" id="admin-gifts" aria-label="Отчёт по подаркам">
+              <div className="historyHead">
+                <div>
+                  <h2>Подарки за период</h2>
+                  <span className="historyHint">
+                    леджер + стоимость кейсов дня · {gifts.from.slice(0, 10)} — {gifts.to.slice(0, 10)}
+                  </span>
+                </div>
+                <div className="adminHeadActions">
+                  {[7, 30, 90].map((days) => (
+                    <button
+                      key={days}
+                      className={`chip${giftDays === days ? ' isOn' : ''}`}
+                      onClick={() => void changeGiftDays(days)}
+                      disabled={giftBusy}
+                    >
+                      {days} дн.
+                    </button>
+                  ))}
+                  <button
+                    className="btn btnSm"
+                    onClick={() => void download(`/api/admin/export-gifts.csv?days=${giftDays}`, 'bubs-gifts.csv')}
+                  >
+                    CSV
+                  </button>
+                </div>
+              </div>
+
+              <div className="statTiles">
+                <div className="statTile">
+                  <span>Всего подарено</span>
+                  <b>{money(gifts.totalCost)}</b>
+                </div>
+                <div className="statTile">
+                  <span>Из леджера</span>
+                  <b>{money(gifts.ledgerTotal)}</b>
+                </div>
+                <div className="statTile">
+                  <span>Кейс дня, предметами</span>
+                  <b>{money(gifts.freeCaseValue)}</b>
+                </div>
+                <div className="statTile">
+                  <span>Доля оборота</span>
+                  <b>{gifts.shareOfTurnover}%</b>
+                </div>
+                <div className="statTile">
+                  <span>Получателей</span>
+                  <b>{gifts.uniqueUsers}</b>
+                </div>
+                <div className="statTile">
+                  <span>В среднем на игрока</span>
+                  <b>{money(gifts.averagePerUser)}</b>
+                </div>
+              </div>
+
+              {gifts.shareOfTurnover > 100 && (
+                <p className="adminHint adminGiftWarn">
+                  Доля выше 100 %: в базе остались тестовые приветственные бонусы и dev-стартовые
+                  балансы. Для решения по акциям смотрите реальные когорты, а не этот стенд.
+                </p>
+              )}
+
+              <div className="adminGiftGrid">
+                <div className="adminGiftCats">
+                  <div className="adminRiskHead">
+                    <h3>Куда уходят подарки</h3>
+                    <span>{gifts.ledgerCount} операций</span>
+                  </div>
+                  {gifts.categories.length === 0 && <p className="adminHint">За период подарков не было.</p>}
+                  {gifts.categories.map((category) => (
+                    <div className="adminGiftCat" key={category.id}>
+                      <span>{category.label}</span>
+                      <span className="adminGiftBar" aria-hidden="true">
+                        <i style={{ width: `${Math.max(2, category.share)}%` }} />
+                      </span>
+                      <b>{money(category.amount)}</b>
+                      <em>{category.share}%</em>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="adminGiftChart">
+                  <div className="adminRiskHead">
+                    <h3>По дням</h3>
+                    <span>высота — сумма подарков</span>
+                  </div>
+                  <div className="adminGiftBars" role="img" aria-label="Подарки по дням">
+                    {gifts.series.map((day) => {
+                      const max = Math.max(1, ...gifts.series.map((row) => row.total));
+                      return (
+                        <span
+                          className="adminGiftCol"
+                          key={day.date}
+                          title={`${day.date}: бонусы ${money(day.ledger)}, кейс дня ${money(day.freeCases)}`}
+                        >
+                          <i style={{ height: `${Math.max(2, Math.round((day.total / max) * 100))}%` }} />
+                          {gifts.days <= 30 && <em>{day.date.slice(8)}</em>}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="adminGiftTop">
+                <h3>Кому больше всего</h3>
+                {gifts.top.length === 0 ? (
+                  <p className="adminHint">Нет данных за выбранный период.</p>
+                ) : (
+                  <ol>
+                    {gifts.top.slice(0, 5).map((row) => (
+                      <li key={row.userId}>
+                        <span>{row.name}</span>
+                        <b>{money(row.amount)}</b>
+                        <em>{row.count} операций</em>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </section>
+          )}
+
           {series && (
             <div className="panel adminChart">
               <div className="historyHead">
@@ -1992,6 +2235,9 @@ export function Admin() {
                         </span>
                       )}
                       {user.sameIp >= 2 && <span className="badgeRisk">IP ×{user.sameIp}</span>}
+                      {user.risk >= 20 && (
+                        <span className={`riskPill risk-${user.riskLevel ?? 'medium'}`}>риск {user.risk}</span>
+                      )}
                       {user.kyc.status === 'pending' && <span className="badgeKyc">KYC</span>}
                     </span>
                     <span className="adminNum">{money(user.balance)}</span>
@@ -2058,6 +2304,22 @@ export function Admin() {
                         {selected.deposits24h} / {selected.withdrawals24h}
                       </dd>
                     </div>
+                    <div>
+                      <dt>Скор риска</dt>
+                      <dd>
+                        <span className={`riskPill risk-${selected.riskLevel ?? 'low'}`}>
+                          {selected.risk} · {RISK_LABEL[selected.riskLevel ?? 'low']}
+                        </span>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Бонусов получено</dt>
+                      <dd>{money(selected.bonusReceived ?? 0)}</dd>
+                    </div>
+                    <div>
+                      <dt>На выводе</dt>
+                      <dd>{money(selected.pendingWithdrawalAmount ?? 0)}</dd>
+                    </div>
                   </dl>
 
                   {(overview.totals.kycThreshold > 0 || selected.kyc.status !== 'none') && (
@@ -2096,6 +2358,17 @@ export function Admin() {
                       {sessionsBusy ? 'Закрываем…' : `Закрыть сессии (${selected.sessions})`}
                     </button>
                   </div>
+
+                  {selected.riskReasons && selected.riskReasons.length > 0 && (
+                    <div className="adminRiskReasons">
+                      <span>Почему такой скор</span>
+                      <ul>
+                        {selected.riskReasons.map((reason) => (
+                          <li key={reason}>{reason}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
 
                   {selected.flags.length > 0 && (
                     <div className="adminFlags">
@@ -2247,6 +2520,114 @@ export function Admin() {
               )}
             </div>
           </section>
+
+          {risk && (
+            <section className="section" id="admin-risk">
+              <div className="panel adminRisk">
+                <div className="historyHead">
+                  <div>
+                    <h2>Риск и очередь вывода</h2>
+                    <span className="historyHint">
+                      скор 0–100 · это подсказка, а не авто-блокировка · обновлено {when(risk.generatedAt)}
+                    </span>
+                  </div>
+                  <span className="adminRiskLegend">
+                    <i className="risk-low" /> низкий
+                    <i className="risk-medium" /> средний
+                    <i className="risk-high" /> высокий
+                    <i className="risk-critical" /> критический
+                  </span>
+                </div>
+
+                <div className="statTiles">
+                  <div className="statTile">
+                    <span>Высокий и критический</span>
+                    <b>{risk.totals.flagged}</b>
+                  </div>
+                  <div className="statTile">
+                    <span>Заявок на выводе</span>
+                    <b>{risk.totals.pendingWithdrawals}</b>
+                  </div>
+                  <div className="statTile">
+                    <span>Сумма в очереди</span>
+                    <b>{money(risk.totals.pendingAmount)}</b>
+                  </div>
+                  <div className="statTile">
+                    <span>Из них с риском ≥ 40</span>
+                    <b className={risk.totals.riskyPendingAmount > 0 ? 'moneyMinus' : undefined}>
+                      {money(risk.totals.riskyPendingAmount)}
+                    </b>
+                  </div>
+                </div>
+
+                <p className="adminHint">
+                  Причины складываются из депозитов, возраста аккаунта, общего IP, бонусов и проверки личности.
+                  Совпадение IP бывает и у семьи за одним Wi-Fi — поэтому решение принимает человек.
+                </p>
+
+                {risk.queue.length === 0 ? (
+                  <>
+                    <p className="adminEmpty">Очередь чистая: ни одной заявки и ни одного профиля с высоким риском.</p>
+                    {risk.watchlist.length > 0 && (
+                      <div className="adminRiskWatch">
+                        <b>Наблюдение</b>
+                        <span>средний скор, без заявок на вывод</span>
+                        <div>
+                          {risk.watchlist.map((row) => (
+                            <button key={row.id} className="riskPill risk-medium" onClick={() => void openRiskUser(row)}>
+                              {row.name} · {row.score}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="adminRiskRows">
+                    <div className="adminRiskRow adminRiskRowHead" aria-hidden="true">
+                      <span>профиль</span>
+                      <span>скор</span>
+                      <span>почему</span>
+                      <span>вывод</span>
+                      <span>KYC</span>
+                      <span />
+                    </div>
+                    {risk.queue.map((row) => (
+                      <div className={`adminRiskRow risk-${row.level}`} key={row.id}>
+                        <span className="adminRiskWho">
+                          <b>{row.name}</b>
+                          <small>
+                            депозит {money(row.depositedTotal)} · баланс {money(row.balance)} · {row.ageDays} дн.
+                          </small>
+                        </span>
+                        <span className={`riskScore risk-${row.level}`}>
+                          {row.score}
+                          <small>{RISK_LABEL[row.level]}</small>
+                        </span>
+                        <span className="adminRiskWhy" title={row.reasons.join(' · ')}>
+                          {row.reasons.length ? row.reasons.slice(0, 3).join(' · ') : 'нет явных признаков'}
+                        </span>
+                        <span className="adminRiskMoney">
+                          {row.pendingWithdrawals > 0 ? (
+                            <>
+                              <b>{money(row.pendingWithdrawalAmount)}</b>
+                              <small>{row.pendingWithdrawals} заявк.</small>
+                            </>
+                          ) : (
+                            <em>нет</em>
+                          )}
+                        </span>
+                        <span className={`statusChip kyc-${row.kyc}`}>{KYC_LABEL[row.kyc]}</span>
+                        <button className="btn btnSm" onClick={() => void openRiskUser(row)}>
+                          Открыть
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
 
           <section className="section" id="admin-tickets">
             <div className="panel">

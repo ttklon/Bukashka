@@ -194,6 +194,14 @@ import {
 } from '../shared/crash.ts';
 import { GUIDES, guideBySlug } from '../shared/guides.ts';
 import { firstCaseGuarantee } from '../shared/first-case.ts';
+import { achievementViews, dailyClaimStreak, nextAchievement, type AchievementFacts } from '../shared/achievements.ts';
+import {
+  buildGiftReport,
+  giftReportCsv,
+  type FreeCaseGiftRow,
+  type GiftLedgerRow,
+} from '../shared/gift-report.ts';
+import { riskScore, type RiskFacts, type RiskView } from '../shared/risk.ts';
 import { buildOwnerDigest } from '../shared/digest.ts';
 import {
   buildPartnerReport,
@@ -989,6 +997,43 @@ app.get('/api/me', async (req, reply) => {
   const user = currentUser(req);
   if (!user) return reply.status(401).send({ error: 'Гость', code: 'unauthorized' });
   return { user: publicUser(user) };
+});
+
+/**
+ * Достижения и данные для нового профиля. Отдаём только то, что уже есть в
+ * профиле и истории: без новых таблиц и без права «дорисовать» себе ачивку.
+ */
+app.get('/api/me/achievements', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const referral = referralOverview(user);
+  const facts: AchievementFacts = {
+    opens: user.stats.opened,
+    best: user.stats.best,
+    upgrades: user.stats.upgrades,
+    contracts: user.stats.contracts,
+    battles: playerStat(user, 'battles'),
+    sales: playerStat(user, 'sales'),
+    depositedTotal: user.depositedTotal,
+    inventoryCount: user.inventory.length,
+    creditedInvites: referral.credited,
+    level: levelProgress(user.xp).level,
+    dailyStreak: dailyClaimStreak(user.freeCaseLog ?? []),
+  };
+  const achievements = achievementViews(facts);
+  return {
+    achievements,
+    unlocked: achievements.filter((entry) => entry.unlocked).length,
+    total: achievements.length,
+    next: nextAchievement(achievements),
+    facts: {
+      ...facts,
+      inventoryValue: inventoryValueOf(user),
+      bonusReceived: bonusReceivedOf(user),
+      dailyClaims: (user.freeCaseLog ?? []).length,
+      lastDailyAt: user.freeCaseLog?.[0]?.at ?? null,
+    },
+  };
 });
 
 /** VIP-клуб: текущий статус, все уровни и эффективные прибавки одним запросом. */
@@ -2868,6 +2913,7 @@ app.post('/api/inventory/:uid/sell', async (req, reply) => {
   const { uid } = req.params as { uid: string };
   const sold = sellItem(user, uid, economy().sellbackRate);
   if (!sold) return reply.status(404).send({ error: 'Предмет не найден', code: 'not_found' });
+  bumpPlayerStat(user, 'sales');
   trackAction(user, 'sales', 1);
   updateUser(user);
   return { balance: user.balance, sold };
@@ -2903,6 +2949,7 @@ app.post('/api/inventory/sell-batch', async (req, reply) => {
   if (soldUids.length === 0) {
     return reply.status(404).send({ error: 'Предметы не найдены в инвентаре', code: 'not_found' });
   }
+  bumpPlayerStat(user, 'sales', soldUids.length);
   trackAction(user, 'sales', soldUids.length);
   addHistory(user, {
     id: randomUUID(),
@@ -3267,6 +3314,14 @@ function settleBattle(battle: Battle) {
       body: `${battle.caseName} · ${battle.players.length} участника`,
     });
     updateUser(owner);
+  }
+
+  for (const player of battle.players) {
+    const participant = player.userId === winner.userId ? owner : userById(player.userId);
+    if (participant) {
+      bumpPlayerStat(participant, 'battles');
+      updateUser(participant);
+    }
   }
 
   for (const player of battle.players) {
@@ -4676,6 +4731,10 @@ function freeCasePayload(user: User | null) {
     available: FREE_CASE_ENABLED && progress.ready,
     rules: FREE_CASE_RULES,
     ...progress,
+    /** Серия — витрина привычки, а не дополнительная выплата. */
+    streak: dailyClaimStreak(user?.freeCaseLog ?? []),
+    claims: (user?.freeCaseLog ?? []).length,
+    lastClaimAt: user?.freeCaseLog?.[0]?.at ?? null,
     case: {
       name: 'Кейс дня',
       ev: Math.round(record.ev),
@@ -5176,11 +5235,115 @@ app.post('/api/admin/session', async (req, reply) => {
   return { ok: true, totp: Boolean(ADMIN_TOTP_SECRET), expiresIn: 8 * 3600 };
 });
 
-function adminView(user: User, everyone: User[] = allUsers()) {
+function inventoryValueOf(user: User): number {
+  return user.inventory.reduce((sum, entry) => sum + entry.item.price, 0);
+}
+
+/** Бонусы, которые реально были подарены. Dev-стартовый баланс — не подарок. */
+function bonusReceivedOf(user: User): number {
+  return user.ledger
+    .filter((entry) => entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс')
+    .reduce((sum, entry) => sum + entry.amount, 0);
+}
+
+/** Пожизненный счётчик: старые профили без поля считаем по истории (лучшее, что есть). */
+function playerStat(user: User, key: 'battles' | 'sales'): number {
+  const stored = user.stats[key];
+  if (typeof stored === 'number' && Number.isFinite(stored)) return stored;
+  const historyKind = key === 'sales' ? 'sale' : 'battle';
+  return user.history.filter((entry) => entry.kind === historyKind).length;
+}
+
+function bumpPlayerStat(user: User, key: 'battles' | 'sales', amount = 1) {
+  user.stats[key] = playerStat(user, key) + Math.max(0, amount);
+}
+
+function accountAgeDays(user: User, now = Date.now()): number {
+  const created = user.createdAt ? new Date(user.createdAt).getTime() : Number.NaN;
+  if (!Number.isFinite(created)) return 0;
+  return Math.max(0, Math.floor((now - created) / 86_400_000));
+}
+
+function sameIpCount(user: User, everyone: User[], index?: Map<string, number>): number {
+  if (!user.regIp) return 0;
+  if (index) return Math.max(0, (index.get(user.regIp) ?? 0) - 1);
+  return everyone.filter(
+    (entry) => entry.id !== user.id && (entry.regIp === user.regIp || entry.lastIp === user.regIp),
+  ).length;
+}
+
+/**
+ * Один проход по профилям вместо `everyone.filter` на каждого пользователя.
+ * Раньше очередь риска и список игроков были O(n²) и на 10k профилей считались
+ * бы секундами; теперь индекс IP строится за O(n).
+ */
+function sameIpIndex(everyone: User[]): Map<string, number> {
+  const index = new Map<string, number>();
+  for (const entry of everyone) {
+    const ips = new Set<string>();
+    if (entry.regIp) ips.add(entry.regIp);
+    if (entry.lastIp) ips.add(entry.lastIp);
+    for (const ip of ips) index.set(ip, (index.get(ip) ?? 0) + 1);
+  }
+  return index;
+}
+
+function regIpIndex(everyone: User[]): Map<string, number> {
+  const index = new Map<string, number>();
+  for (const entry of everyone) {
+    if (entry.regIp) index.set(entry.regIp, (index.get(entry.regIp) ?? 0) + 1);
+  }
+  return index;
+}
+
+function pendingWithdrawalAmount(user: User): number {
+  return user.withdrawals
+    .filter((request) => request.status === 'pending' || request.status === 'sent')
+    .reduce((sum, request) => sum + request.item.item.price, 0);
+}
+
+function riskFactsOf(
+  user: User,
+  everyone: User[],
+  now = Date.now(),
+  ipIndex?: Map<string, number>,
+): RiskFacts {
+  const dayAgo = now - 24 * 3_600_000;
+  return {
+    ageDays: accountAgeDays(user, now),
+    depositedTotal: user.depositedTotal,
+    balance: user.balance,
+    inventoryValue: inventoryValueOf(user),
+    spent: user.stats.spent,
+    bonusReceived: bonusReceivedOf(user),
+    sameIp: sameIpCount(user, everyone, ipIndex),
+    pendingWithdrawals: user.withdrawals.filter(
+      (request) => request.status === 'pending' || request.status === 'sent',
+    ).length,
+    pendingWithdrawalAmount: pendingWithdrawalAmount(user),
+    withdrawals24h: user.withdrawals.filter((request) => new Date(request.createdAt).getTime() > dayAgo).length,
+    deposits24h: user.ledger.filter(
+      (entry) => entry.kind === 'deposit' && new Date(entry.at).getTime() > dayAgo,
+    ).length,
+    kycStatus: user.kyc.status,
+    blocked: user.blocked,
+    selfExclusion: Boolean(user.limits.selfExclusionUntil),
+  };
+}
+
+function userRisk(
+  user: User,
+  everyone: User[],
+  now = Date.now(),
+  ipIndex?: Map<string, number>,
+): RiskView {
+  return riskScore(riskFactsOf(user, everyone, now, ipIndex));
+}
+
+function adminView(user: User, everyone: User[] = allUsers(), ipIndex = sameIpIndex(everyone)) {
   const dayAgo = Date.now() - 24 * 3_600_000;
-  const sameIp = user.regIp
-    ? everyone.filter((entry) => entry.id !== user.id && (entry.regIp === user.regIp || entry.lastIp === user.regIp)).length
-    : 0;
+  const sameIp = sameIpCount(user, everyone, ipIndex);
+  const risk = userRisk(user, everyone, Date.now(), ipIndex);
   const flags: string[] = [];
   if (sameIp >= 2) flags.push('мультиаккаунты');
   if (user.blocked) flags.push('заблокирован');
@@ -5197,7 +5360,7 @@ function adminView(user: User, everyone: User[] = allUsers()) {
     blocked: user.blocked,
     tradeUrl: user.tradeUrl,
     inventory: user.inventory.length,
-    inventoryValue: user.inventory.reduce((sum, entry) => sum + entry.item.price, 0),
+    inventoryValue: inventoryValueOf(user),
     stats: user.stats,
     xp: user.xp,
     level: levelProgress(user.xp).level,
@@ -5208,7 +5371,12 @@ function adminView(user: User, everyone: User[] = allUsers()) {
     depositedTotal: user.depositedTotal,
     vip: vipFor(user),
     withdrawals: user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length,
-    risk: user.history.filter((entry) => entry.kind === 'upgrade').length,
+    /** Скор риска 0–100, а не число апгрейдов: на него смотрит очередь вывода. */
+    risk: risk.score,
+    riskLevel: risk.level,
+    riskReasons: risk.reasons,
+    bonusReceived: bonusReceivedOf(user),
+    pendingWithdrawalAmount: pendingWithdrawalAmount(user),
     lastIp: user.lastIp,
     sameIp,
     flags,
@@ -5221,6 +5389,8 @@ function adminView(user: User, everyone: User[] = allUsers()) {
 app.get('/api/admin/overview', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const users = allUsers();
+  const ipIndex = sameIpIndex(users);
+  const regIp = regIpIndex(users);
   const spentTotal = users.reduce((sum, user) => sum + user.stats.spent, 0);
   const wonTotal = users.reduce((sum, user) => sum + user.stats.won, 0);
   const bonusCost = users.reduce(
@@ -5264,19 +5434,150 @@ app.get('/api/admin/overview', async (req, reply) => {
       openTickets: allTickets().filter((ticket) => ticket.status !== 'closed').length,
       kycThreshold: KYC_THRESHOLD,
       kycPending: users.filter((user) => user.kyc.status === 'pending').length,
-      multiIp: users.filter((user) => {
-        if (!user.regIp) return false;
-        return users.filter((entry) => entry.id !== user.id && entry.regIp === user.regIp).length >= 2;
-      }).length,
+      multiIp: [...regIp.values()].filter((count) => count >= 3).reduce((sum, count) => sum + count, 0),
     },
     users: users
       .slice()
       .sort((a, b) => b.stats.spent - a.stats.spent)
       .slice(0, 24)
-      .map((user) => adminView(user, users)),
+      .map((user) => adminView(user, users, ipIndex)),
     audit: auditSnapshot(20),
     feed: feedSnapshot(8),
   };
+});
+
+/* ─────────────────────────── подарки и риск ─────────────────────────── */
+
+function giftReportFor(rawDays: unknown) {
+  const days = Math.min(180, Math.max(1, Math.round(Number(rawDays)) || 30));
+  const now = Date.now();
+  const today = new Date(now);
+  const todayStart = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  const start = todayStart - (days - 1) * 86_400_000;
+  const ledger: GiftLedgerRow[] = [];
+  const freeCases: FreeCaseGiftRow[] = [];
+  let turnover = 0;
+  for (const user of allUsers()) {
+    for (const entry of user.ledger) {
+      const at = new Date(entry.at).getTime();
+      if (!Number.isFinite(at) || at < start) continue;
+      // Оборот — реальные ставки, а не продажи предметов: продажа возвращает
+      // игроку деньги и не должна раздувать базу для доли подарков.
+      if (entry.amount < 0 && (entry.kind === 'purchase' || entry.kind === 'game' || entry.kind === 'battle')) {
+        turnover += Math.abs(entry.amount);
+      }
+      if (entry.kind !== 'bonus' || entry.amount <= 0) continue;
+      ledger.push({
+        userId: user.id,
+        userName: user.name,
+        at: entry.at,
+        amount: entry.amount,
+        note: entry.note ?? '',
+        kind: entry.kind,
+      });
+    }
+    for (const claim of user.freeCaseLog ?? []) {
+      const at = new Date(claim.at).getTime();
+      if (!Number.isFinite(at) || at < start) continue;
+      freeCases.push({
+        userId: user.id,
+        userName: user.name,
+        at: claim.at,
+        value: claim.value,
+      });
+    }
+  }
+  return buildGiftReport({ ledger, freeCases, days, now, turnover });
+}
+
+/** Сколько отдали бонусами, кейсами дня и акциями — в одном срезе. */
+app.get('/api/admin/gifts', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const query = (req.query ?? {}) as { days?: string };
+  return giftReportFor(query.days);
+});
+
+app.get('/api/admin/export-gifts.csv', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const query = (req.query ?? {}) as { days?: string };
+  const report = giftReportFor(query.days);
+  reply.header('content-type', 'text/csv; charset=utf-8');
+  reply.header('content-disposition', 'attachment; filename="bubs-gifts.csv"');
+  return giftReportCsv(report);
+});
+
+function riskPayload() {
+  const now = Date.now();
+  const users = allUsers();
+  const ipIndex = sameIpIndex(users);
+  const rows = users.map((user) => {
+    const risk = userRisk(user, users, now, ipIndex);
+    return {
+      id: user.id,
+      name: user.name,
+      avatar: user.avatar,
+      score: risk.score,
+      level: risk.level,
+      reasons: risk.reasons,
+      ageDays: accountAgeDays(user, now),
+      depositedTotal: user.depositedTotal,
+      balance: user.balance,
+      inventoryValue: inventoryValueOf(user),
+      bonusReceived: bonusReceivedOf(user),
+      sameIp: sameIpCount(user, users, ipIndex),
+      pendingWithdrawals: user.withdrawals.filter(
+        (request) => request.status === 'pending' || request.status === 'sent',
+      ).length,
+      pendingWithdrawalAmount: pendingWithdrawalAmount(user),
+      withdrawals24h: user.withdrawals.filter(
+        (request) => new Date(request.createdAt).getTime() > now - 86_400_000,
+      ).length,
+      kyc: user.kyc.status,
+      blocked: user.blocked,
+      flags: [
+        ...(user.blocked ? ['заблокирован'] : []),
+        ...(user.limits.selfExclusionUntil ? ['самоисключение'] : []),
+      ],
+    };
+  });
+  const levels = { low: 0, medium: 0, high: 0, critical: 0 };
+  for (const row of rows) levels[row.level] += 1;
+  const sorted = rows.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.pendingWithdrawalAmount - a.pendingWithdrawalAmount ||
+      b.balance - a.balance,
+  );
+  const queue = sorted
+    .filter((row) => row.score >= 40 || row.pendingWithdrawals > 0)
+    .slice(0, 40);
+  // Средний скор — не очередь на блокировку, но владельцу полезно видеть,
+  // кто приближается к порогу, если появится заявка на вывод.
+  const watchlist = sorted
+    .filter((row) => row.score >= 20 && row.score < 40 && row.pendingWithdrawals === 0)
+    .slice(0, 8);
+  return {
+    generatedAt: new Date(now).toISOString(),
+    thresholds: { medium: 20, high: 40, critical: 60 },
+    levels,
+    totals: {
+      users: rows.length,
+      flagged: rows.filter((row) => row.score >= 40).length,
+      pendingWithdrawals: rows.reduce((sum, row) => sum + row.pendingWithdrawals, 0),
+      pendingAmount: rows.reduce((sum, row) => sum + row.pendingWithdrawalAmount, 0),
+      riskyPendingAmount: rows
+        .filter((row) => row.score >= 40 && row.pendingWithdrawals > 0)
+        .reduce((sum, row) => sum + row.pendingWithdrawalAmount, 0),
+    },
+    queue,
+    watchlist,
+  };
+}
+
+/** Очередь риска: подсказка, кого проверить перед выводом. Не авто-блокировка. */
+app.get('/api/admin/risk', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return riskPayload();
 });
 
 /* ─────────────────────────── экономика в админке ─────────────────────────── */
@@ -5530,6 +5831,7 @@ app.get('/api/admin/users', async (req, reply) => {
   const needle = (q ?? '').trim().toLowerCase();
   const size = Math.min(100, Math.max(1, Number(limit) || 50));
   const everyone = allUsers();
+  const ipIndex = sameIpIndex(everyone);
   const list = everyone
     .filter((user) => {
       if (!needle) return true;
@@ -5541,7 +5843,7 @@ app.get('/api/admin/users', async (req, reply) => {
     })
     .sort((a, b) => b.stats.spent - a.stats.spent)
     .slice(0, size)
-    .map((user) => adminView(user, everyone));
+    .map((user) => adminView(user, everyone, ipIndex));
   return { users: list, total: allUsers().length };
 });
 
@@ -6103,6 +6405,14 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_xp_total', 'Суммарный опыт игроков', 'gauge', [['', users.reduce((sum, user) => sum + user.xp, 0)]]);
   metric('bubs_deposits_pending', 'Заявок на депозит в очереди', 'gauge', [['', allDeposits().filter((deposit) => deposit.status === 'pending').length]]);
   metric('bubs_tickets_open', 'Открытых обращений', 'gauge', [['', allTickets().filter((ticket) => ticket.status !== 'closed').length]]);
+  // Подарки и риск — те же цифры, что в админке: Grafana не должна считать их иначе.
+  const giftMetrics = giftReportFor(30);
+  metric('bubs_gifts_30d_cost', 'Подарки за 30 дней, капель', 'gauge', [['', giftMetrics.totalCost]]);
+  metric('bubs_gifts_30d_share', 'Доля подарков от оборота за 30 дней, %', 'gauge', [['', giftMetrics.shareOfTurnover]]);
+  metric('bubs_free_case_value_30d', 'Стоимость кейсов дня за 30 дней, капель', 'gauge', [['', giftMetrics.freeCaseValue]]);
+  const riskMetrics = riskPayload();
+  metric('bubs_risk_high', 'Профили с высоким и критическим риском', 'gauge', [['', riskMetrics.totals.flagged]]);
+  metric('bubs_risk_pending_amount', 'Сумма заявок на выводе у рискующих, капель', 'gauge', [['', riskMetrics.totals.riskyPendingAmount]]);
   reply.type('text/plain; version=0.0.4; charset=utf-8');
   return `${lines.join('\n')}\n`;
 });

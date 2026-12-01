@@ -170,16 +170,36 @@ async function main() {
   );
 
   // Открытие и продажа
-  const open = await alice.post<{ item: InventoryItem; balance: number }>(`/api/cases/${cheapest.id}/open`, {});
+  const open = await alice.post<{
+    item: InventoryItem;
+    balance: number;
+    guarantee?: { amount: number } | null;
+  }>(`/api/cases/${cheapest.id}/open`, {});
   const afterOpen = await me(alice);
   check(
     'открытие кейса',
     open.status === 200 &&
       Boolean(open.data.item?.item?.name) &&
-      afterOpen.balance === aliceStart.balance - cheapest.price &&
+      afterOpen.balance === aliceStart.balance - cheapest.price + (open.data.guarantee?.amount ?? 0) &&
       afterOpen.inventory.length === 1,
     `${open.data.item?.item?.name ?? '—'} · баланс ${afterOpen.balance}`,
   );
+  const achievements = await alice.get<{
+    achievements?: { id: string; unlocked: boolean }[];
+    unlocked?: number;
+    total?: number;
+    facts?: { opens?: number };
+  }>('/api/me/achievements');
+  const firstOpen = achievements.data.achievements?.find((entry) => entry.id === 'first-open');
+  check(
+    'профиль: достижения считаются',
+    achievements.status === 200 &&
+      (achievements.data.total ?? 0) >= 10 &&
+      firstOpen?.unlocked === true &&
+      (achievements.data.facts?.opens ?? 0) >= 1,
+    `${achievements.data.unlocked ?? '?'} из ${achievements.data.total ?? '?'} · открытий ${achievements.data.facts?.opens ?? '?'}`,
+  );
+
   const drop = open.data.item;
   const sell = await alice.post<{ balance: number }>(`/api/inventory/${drop.uid}/sell`);
   const afterSell = await me(alice);
@@ -469,6 +489,8 @@ async function main() {
     enabled?: boolean;
     available?: boolean;
     rules?: { minDeposit?: number; minWager?: number };
+    streak?: number;
+    claims?: number;
     case?: { top?: unknown[] };
   }>('/api/bonus/free-case');
   const dailyPage = await fetch(`${BASE}/daily`);
@@ -480,6 +502,8 @@ async function main() {
       dailyGuest.data.available === false &&
       (dailyGuest.data.case?.top?.length ?? 0) >= 3 &&
       (dailyGuest.data.rules?.minDeposit ?? 0) > 0 &&
+      dailyGuest.data.streak === 0 &&
+      dailyGuest.data.claims === 0 &&
       dailyPage.status === 200 &&
       dailyHtml.includes('Кейс дня'),
     `${dailyGuest.data.rules?.minDeposit ?? '?'} депозит · ${dailyGuest.data.rules?.minWager ?? '?'} оборот`,
@@ -608,6 +632,37 @@ async function main() {
       'x-admin-token': ADMIN_TOKEN,
     });
     check('админка: сводка', overview.status === 200, `пользователей ${overview.data.totals?.users ?? '?'}`);
+    const gifts = await new Client().get<{
+      totalCost?: number;
+      categories?: unknown[];
+      series?: unknown[];
+      days?: number;
+    }>('/api/admin/gifts?days=30', { 'x-admin-token': ADMIN_TOKEN });
+    check(
+      'админка: подарки за период',
+      gifts.status === 200 &&
+        gifts.data.days === 30 &&
+        typeof gifts.data.totalCost === 'number' &&
+        (gifts.data.series?.length ?? 0) === 30,
+      `${gifts.data.totalCost ?? '?'} капель · ${gifts.data.categories?.length ?? 0} категорий`,
+    );
+    const giftsAnon = await new Client().get('/api/admin/gifts');
+    check('подарки: только с токеном', giftsAnon.status === 401, `код ${giftsAnon.status}`);
+    const risk = await new Client().get<{
+      totals?: { users?: number; flagged?: number };
+      queue?: unknown[];
+      watchlist?: unknown[];
+    }>('/api/admin/risk', { 'x-admin-token': ADMIN_TOKEN });
+    check(
+      'админка: риск и очередь вывода',
+      risk.status === 200 &&
+        (risk.data.totals?.users ?? 0) > 0 &&
+        Array.isArray(risk.data.queue) &&
+        Array.isArray(risk.data.watchlist),
+      `профилей ${risk.data.totals?.users ?? '?'} · очередь ${risk.data.queue?.length ?? 0} · наблюдение ${risk.data.watchlist?.length ?? 0}`,
+    );
+    const riskAnon = await new Client().get('/api/admin/risk');
+    check('риск: только с токеном', riskAnon.status === 401, `код ${riskAnon.status}`);
     const audit = await new Client().get<{ audit: unknown[] }>('/api/admin/audit', { 'x-admin-token': ADMIN_TOKEN });
     check('админка: аудит', audit.status === 200 && (audit.data.audit?.length ?? 0) > 0, `${audit.data.audit?.length ?? 0} записей`);
     const autopilot = await new Client().get<{ jobs?: unknown[]; health?: { store?: string } }>('/api/admin/autopilot', {
