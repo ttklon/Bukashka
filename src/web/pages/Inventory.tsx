@@ -7,6 +7,7 @@ import { Coins } from '../components/Coins.tsx';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
+import { holdReasonView } from '../../shared/withdrawals.ts';
 
 const WEAR_CODE: Record<string, string> = {
   'Factory New': 'FN',
@@ -65,6 +66,7 @@ const LEDGER_LABEL: Record<string, string> = {
 
 const STATUS_LABEL: Record<WithdrawalRequest['status'], string> = {
   pending: 'ждёт отправки',
+  hold: 'на проверке',
   sent: 'оффер отправлен',
   done: 'выдан',
   cancelled: 'отменён',
@@ -587,10 +589,15 @@ export function Inventory() {
                   <span>
                     {money(request.item.item.price)} капель · создана {when(request.createdAt)}
                     {request.note ? ` · ${request.note}` : ''}
+                    {request.status === 'hold' && holdReasonView(request.holdReason) && (
+                      <em className="withdrawHold">
+                        {holdReasonView(request.holdReason)!.label}: {holdReasonView(request.holdReason)!.player}
+                      </em>
+                    )}
                   </span>
                 </div>
                 <span className={`statusChip status-${request.status}`}>{STATUS_LABEL[request.status]}</span>
-                {request.status === 'pending' ? (
+                {request.status === 'pending' || request.status === 'hold' ? (
                   <button className="btn btnSm" onClick={() => void cancelWithdraw(request.id)}>
                     Отменить
                   </button>

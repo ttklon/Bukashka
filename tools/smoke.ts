@@ -24,7 +24,7 @@ class Client {
   private readonly cookies = new Map<string, string>();
 
   async request<T = Record<string, unknown>>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     path: string,
     body?: unknown,
     headers: Record<string, string> = {},
@@ -61,6 +61,10 @@ class Client {
 
   post<T = Record<string, unknown>>(path: string, body?: unknown, headers?: Record<string, string>) {
     return this.request<T>('POST', path, body, headers);
+  }
+
+  put<T = Record<string, unknown>>(path: string, body?: unknown, headers?: Record<string, string>) {
+    return this.request<T>('PUT', path, body, headers);
   }
 }
 
@@ -663,6 +667,57 @@ async function main() {
     );
     const riskAnon = await new Client().get('/api/admin/risk');
     check('риск: только с токеном', riskAnon.status === 401, `код ${riskAnon.status}`);
+
+    const health = await new Client().get<{
+      targetRtp?: number;
+      summary?: { total?: number; ok?: number; high?: number; low?: number; invalid?: number };
+      cases?: unknown[];
+    }>('/api/admin/cases/health', { 'x-admin-token': ADMIN_TOKEN });
+    const summary = health.data.summary;
+    check(
+      'RTP-контроль: сводка по всем кейсам',
+      health.status === 200 &&
+        (summary?.total ?? 0) > 0 &&
+        (summary?.ok ?? 0) + (summary?.high ?? 0) + (summary?.low ?? 0) + (summary?.invalid ?? 0) ===
+          summary?.total,
+      `${summary?.ok ?? '?'} в норме · ${summary?.high ?? '?'} выше · ${summary?.low ?? '?'} ниже · цель ${health.data.targetRtp ?? '?'}%`,
+    );
+    const healthAnon = await new Client().get('/api/admin/cases/health');
+    check('RTP-контроль: только с токеном', healthAnon.status === 401, `код ${healthAnon.status}`);
+
+    const macros = await new Client().get<{ macros?: { label?: string; text?: string }[] }>(
+      '/api/admin/support/macros',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'поддержка: шаблоны ответов',
+      macros.status === 200 && (macros.data.macros?.length ?? 0) >= 6 && Boolean(macros.data.macros?.[0]?.text),
+      `${macros.data.macros?.length ?? '?'} шаблонов`,
+    );
+    const macrosAnon = await new Client().get('/api/admin/support/macros');
+    check('поддержка: шаблоны только с токеном', macrosAnon.status === 401, `код ${macrosAnon.status}`);
+    const macrosBad = await new Client().put(
+      '/api/admin/support/macros',
+      { macros: [{ id: 'broken', label: 'x', text: '' }] },
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check('поддержка: пустой шаблон отклонён', macrosBad.status === 400, `код ${macrosBad.status}`);
+
+    const status = await new Client().get<{
+      ok?: boolean;
+      version?: string;
+      components?: { id?: string; state?: string }[];
+    }>('/api/status');
+    check(
+      'статус: компоненты и версия',
+      status.status === 200 &&
+        typeof status.data.ok === 'boolean' &&
+        (status.data.components?.length ?? 0) === 5 &&
+        Boolean(status.data.components?.every((item) => item.id && item.state)),
+      `${status.data.ok ? 'ok' : 'degraded'} · ${status.data.components?.length ?? 0} компонентов · v${status.data.version ?? '?'}`,
+    );
+    const publicClosed = await new Client().get('/api/public/users/not-a-user');
+    check('витрина: закрытый профиль — 404', publicClosed.status === 404, `код ${publicClosed.status}`);
     const audit = await new Client().get<{ audit: unknown[] }>('/api/admin/audit', { 'x-admin-token': ADMIN_TOKEN });
     check('админка: аудит', audit.status === 200 && (audit.data.audit?.length ?? 0) > 0, `${audit.data.audit?.length ?? 0} записей`);
     const autopilot = await new Client().get<{ jobs?: unknown[]; health?: { store?: string } }>('/api/admin/autopilot', {

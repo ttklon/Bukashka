@@ -20,6 +20,8 @@ import { Home } from './pages/Home.tsx';
 const CasePage = lazy(() => import('./pages/CasePage.tsx').then((module) => ({ default: module.CasePage })));
 const Inventory = lazy(() => import('./pages/Inventory.tsx').then((module) => ({ default: module.Inventory })));
 const Profile = lazy(() => import('./pages/Profile.tsx').then((module) => ({ default: module.Profile })));
+const PublicProfile = lazy(() => import('./pages/PublicProfile.tsx').then((module) => ({ default: module.PublicProfile })));
+const Status = lazy(() => import('./pages/Status.tsx').then((module) => ({ default: module.Status })));
 const Fair = lazy(() => import('./pages/Fair.tsx').then((module) => ({ default: module.Fair })));
 const HowItWorks = lazy(() => import('./pages/HowItWorks.tsx').then((module) => ({ default: module.HowItWorks })));
 const Upgrade = lazy(() => import('./pages/Upgrade.tsx').then((module) => ({ default: module.Upgrade })));
@@ -565,6 +567,7 @@ function Footer() {
               <Link to="/privacy">Данные</Link>
               <Link to="/refunds">Оплата и возвраты</Link>
               <Link to="/legal">Правила и 18+</Link>
+              <Link to="/status">Статус сервиса</Link>
               <Link to="/admin">Админка</Link>
               <a href="mailto:support@bubsdrop.fan">Поддержка</a>
             </nav>
@@ -574,8 +577,8 @@ function Footer() {
           <span className="ageBadge" aria-label="Только для совершеннолетних">
             18+
           </span>
-          <strong>Демонстрационная сборка.</strong> Сейчас пополнение имитируется: капли начисляются без оплаты,
-          вывод скинов отключён. Проект независимый и не связан с Valve Corporation; Counter-Strike и Steam —
+          <strong>Сборка без боевых ключей.</strong> Касса честно выключена, пока не настроен платёжный провайдер;
+          вывод скинов идёт через ручную проверку. Проект независимый и не связан с Valve Corporation; Counter-Strike и Steam —
           товарные знаки Valve. Скины в инвентаре — виртуальные предметы. Азартные игры доступны только
           совершеннолетним и только там, где это разрешено законом: если игра перестала приносить удовольствие,
           остановитесь. Каталог предметов: ByMykel/CSGO-API, изображения — Steam CDN.
@@ -1020,10 +1023,12 @@ function Routes() {
   const caseMatch = path.match(/^\/case\/([^/]+)$/);
   const dropMatch = path.match(/^\/drop\/([^/]+)$/);
   const battleMatch = path.match(/^\/battle\/([^/]+)$/);
+  const publicProfileMatch = path.match(/^\/u\/([^/]+)$/);
 
   if (caseMatch) return <CasePage id={decodeURIComponent(caseMatch[1])} />;
   if (dropMatch) return <Drop id={decodeURIComponent(dropMatch[1])} />;
   if (battleMatch) return <Battle id={decodeURIComponent(battleMatch[1])} />;
+  if (publicProfileMatch) return <PublicProfile id={decodeURIComponent(publicProfileMatch[1])} />;
   if (path === '/games') return <Games />;
   if (path === '/upgrade') return <Upgrade />;
   if (path === '/mines') return <Mines />;
@@ -1049,6 +1054,7 @@ function Routes() {
   if (path === '/refunds') return <Policy kind="refunds" />;
   if (path === '/inventory') return <Inventory />;
   if (path === '/profile') return <Profile />;
+  if (path === '/status') return <Status />;
   if (path === '/fair') return <Fair />;
   if (path === '/how') return <HowItWorks />;
   if (path === '/guides') return <Guides />;

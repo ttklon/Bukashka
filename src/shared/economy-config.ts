@@ -164,7 +164,7 @@ export function normalizeEconomyConfig(
 }
 
 /**
- * Цена кейса по правилам владельца. Округляем до 5 капель, чтобы в интерфейсе
+ * Цена кейса по правилам владельца. В target-rtp округляем до капли, а не до 5:
  * не появлялись цены вида 137,3, и не опускаемся ниже 25.
  */
 export function casePriceOf(
@@ -176,7 +176,7 @@ export function casePriceOf(
   const manual = config.casePriceOverrides[caseId];
   if (Number.isFinite(manual) && manual > 0) return Math.max(5, Math.round(manual));
   if (config.casePriceMode === 'target-rtp' && ev > 0) {
-    return Math.max(25, Math.round(ev / Math.max(0.8, config.targetRtp) / 5) * 5);
+    return Math.max(25, Math.round(ev / Math.max(0.8, config.targetRtp)));
   }
   return catalogPrice;
 }

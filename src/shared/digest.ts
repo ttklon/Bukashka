@@ -19,6 +19,9 @@ export interface OwnerDigestInput {
   partnerWeekSource?: string;
   freeCaseClaims?: number;
   freeCaseValue?: number;
+  /** Подарки за 7 дней: стоимость и доля оборота. */
+  giftCost7d?: number;
+  giftShare7d?: number;
   pendingWithdrawals: number;
   oldestWithdrawalHours: number;
   pendingDeposits: number;
@@ -59,6 +62,9 @@ export function buildOwnerDigest(input: OwnerDigestInput): string {
   }
   if ((input.freeCaseClaims ?? 0) > 0) {
     lines.push(`кейс дня ${n(input.freeCaseClaims ?? 0)} · выдано ${n(input.freeCaseValue ?? 0)}`);
+  }
+  if ((input.giftCost7d ?? 0) > 0) {
+    lines.push(`подарки 7 дн: ${n(input.giftCost7d ?? 0)} · ${(Number(input.giftShare7d) || 0).toFixed(1)}% оборота`);
   }
   lines.push(
     '',

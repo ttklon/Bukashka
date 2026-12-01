@@ -5,6 +5,11 @@ import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
+import { AdminCases } from './AdminCases.tsx';
+import { SupportMacros } from './SupportMacros.tsx';
+import { insertSupportMacro } from '../../shared/support.ts';
+import { HOLD_REASONS, holdReasonView, withdrawalStatusRu } from '../../shared/withdrawals.ts';
+import type { HoldReason } from '../../shared/types.ts';
 import { publicEconomy, type EconomyConfig } from '../../shared/economy-config.ts';
 import { resetEconomyCache } from '../lib/economy.ts';
 import type { PartnerReport } from '../../shared/partner-report.ts';
@@ -194,6 +199,7 @@ interface AdminGiftReport {
   turnover: number;
   shareOfTurnover: number;
   averagePerUser: number;
+  alert: { level: 'amber' | 'red'; title: string; detail: string } | null;
 }
 
 interface AdminRiskRow {
@@ -362,6 +368,7 @@ export function Admin() {
   const [busy, setBusy] = useState(false);
   const [withdrawals, setWithdrawals] = useState<AdminWithdrawal[]>([]);
   const [adminNote, setAdminNote] = useState('');
+  const [wdReason, setWdReason] = useState<HoldReason>('kyc');
   const [offerUrl, setOfferUrl] = useState('');
   const [wdBusy, setWdBusy] = useState<string | null>(null);
   const [deposits, setDeposits] = useState<AdminDeposit[]>([]);
@@ -807,10 +814,26 @@ export function Admin() {
     try {
       await api.post(
         `/api/admin/withdrawals/${id}/status`,
-        { status, note: adminNote || undefined, offerUrl: offerUrl || undefined },
+        {
+          status,
+          note: adminNote || undefined,
+          reason: status === 'hold' ? wdReason : undefined,
+          offerUrl: offerUrl || undefined,
+        },
         adminHeaders(token),
       );
-      toast(status === 'done' ? 'Вывод закрыт как выданный' : status === 'sent' ? 'Оффер помечен отправленным' : 'Заявка отклонена', 'ok');
+      toast(
+        status === 'done'
+          ? 'Вывод закрыт как выданный'
+          : status === 'sent'
+            ? 'Оффер помечен отправленным'
+            : status === 'hold'
+              ? 'Пауза: игрок увидит причину и что делать'
+              : status === 'pending'
+                ? 'Заявка вернулась в очередь'
+                : 'Заявка отклонена, предмет вернётся',
+        'ok',
+      );
       setAdminNote('');
       setOfferUrl('');
       void load(token, query);
@@ -1008,6 +1031,7 @@ export function Admin() {
         <a href="#admin-autopilot">Автопилот</a>
         <a href="#admin-partners">Партнёры</a>
         <a href="#admin-economy">Экономика</a>
+        <a href="#admin-cases">Кейсы и RTP</a>
         <a href="#admin-gifts">Подарки</a>
         <a href="#admin-ledger">Леджер</a>
         <a href="#admin-users">Игроки</a>
@@ -1855,6 +1879,8 @@ export function Admin() {
             </section>
           )}
 
+          <AdminCases token={token} />
+
           {gifts && (
             <section className="panel adminGifts" id="admin-gifts" aria-label="Отчёт по подаркам">
               <div className="historyHead">
@@ -1910,6 +1936,13 @@ export function Admin() {
                   <b>{money(gifts.averagePerUser)}</b>
                 </div>
               </div>
+
+              {gifts.alert && (
+                <div className={`adminGiftAlert is-${gifts.alert.level}`} role="status">
+                  <strong>{gifts.alert.title}</strong>
+                  <span>{gifts.alert.detail}</span>
+                </div>
+              )}
 
               {gifts.shareOfTurnover > 100 && (
                 <p className="adminHint adminGiftWarn">
@@ -2440,7 +2473,7 @@ export function Admin() {
               <div className="historyHead">
                 <h2>Очередь вывода</h2>
                 <span className="historyHint">
-                  активных: {withdrawals.filter((entry) => entry.status === 'pending' || entry.status === 'sent').length}
+                  активных: {withdrawals.filter((entry) => entry.status === 'pending' || entry.status === 'hold' || entry.status === 'sent').length}
                 </span>
               </div>
               <div className="adminNoteGrid">
@@ -2454,7 +2487,17 @@ export function Admin() {
                   />
                 </label>
                 <label className="field adminNoteField">
-                  <span>Комментарий</span>
+                  <span>Причина паузы (видит игрок)</span>
+                  <select value={wdReason} onChange={(event) => setWdReason(event.target.value as HoldReason)}>
+                    {HOLD_REASONS.map((reason) => (
+                      <option value={reason.id} key={reason.id}>
+                        {reason.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field adminNoteField">
+                  <span>Комментарий (обязателен для отказа)</span>
                   <input
                     value={adminNote}
                     maxLength={160}
@@ -2482,18 +2525,49 @@ export function Admin() {
                         <span>
                           {request.userName} · {money(request.item.item.price)} · {when(request.createdAt)}
                           {request.note ? ` · ${request.note}` : ''}
+                          {request.status === 'hold' && holdReasonView(request.holdReason) && (
+                            <em className="adminWithdrawHold">{holdReasonView(request.holdReason)!.label}</em>
+                          )}
                         </span>
                       </div>
-                      <span className={`statusChip status-${request.status}`}>{request.status}</span>
+                      <span className={`statusChip status-${request.status}`}>{withdrawalStatusRu(request.status)}</span>
                       <span className="adminWithdrawActions">
                         {request.status === 'pending' && (
-                          <button
-                            className="btn btnSm"
-                            onClick={() => void setWithdrawStatus(request.id, 'sent')}
-                            disabled={wdBusy === request.id}
-                          >
-                            Оффер отправлен
-                          </button>
+                          <>
+                            <button
+                              className="btn btnSm"
+                              onClick={() => void setWithdrawStatus(request.id, 'hold')}
+                              disabled={wdBusy === request.id}
+                              title={holdReasonView(wdReason)?.player}
+                            >
+                              На паузу
+                            </button>
+                            <button
+                              className="btn btnSm"
+                              onClick={() => void setWithdrawStatus(request.id, 'sent')}
+                              disabled={wdBusy === request.id}
+                            >
+                              Оффер отправлен
+                            </button>
+                          </>
+                        )}
+                        {request.status === 'hold' && (
+                          <>
+                            <button
+                              className="btn btnSm"
+                              onClick={() => void setWithdrawStatus(request.id, 'pending')}
+                              disabled={wdBusy === request.id}
+                            >
+                              Вернуть в очередь
+                            </button>
+                            <button
+                              className="btn btnSm"
+                              onClick={() => void setWithdrawStatus(request.id, 'sent')}
+                              disabled={wdBusy === request.id}
+                            >
+                              Оффер отправлен
+                            </button>
+                          </>
                         )}
                         {request.status === 'sent' && (
                           <button
@@ -2504,11 +2578,12 @@ export function Admin() {
                             Выдан
                           </button>
                         )}
-                        {(request.status === 'pending' || request.status === 'sent') && (
+                        {(request.status === 'pending' || request.status === 'hold' || request.status === 'sent') && (
                           <button
                             className="btn btnSm btnDanger"
                             onClick={() => void setWithdrawStatus(request.id, 'failed')}
-                            disabled={wdBusy === request.id}
+                            disabled={wdBusy === request.id || adminNote.trim().length < 3}
+                            title={adminNote.trim().length < 3 ? 'Сначала напишите причину отказа' : undefined}
                           >
                             Отклонить
                           </button>
@@ -2667,6 +2742,10 @@ export function Admin() {
                             ))}
                             {ticket.status !== 'closed' && (
                               <div className="ticketReply">
+                                <SupportMacros
+                                  token={token}
+                                  onPick={(text) => setTicketReply((current) => insertSupportMacro(current, text))}
+                                />
                                 <textarea
                                   rows={3}
                                   value={ticketReply}

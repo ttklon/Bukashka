@@ -74,6 +74,7 @@ function normalizeUser(raw: User): User {
       upgrades: raw.stats?.upgrades ?? 0,
       contracts: raw.stats?.contracts ?? 0,
     },
+    publicProfile: raw.publicProfile === true,
     dailyClaimedAt: raw.dailyClaimedAt ?? null,
     freeCaseAt: raw.freeCaseAt ?? null,
     freeCaseWagerBase: Math.max(0, Math.round(Number(raw.freeCaseWagerBase) || 0)),

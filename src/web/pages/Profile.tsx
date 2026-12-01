@@ -6,6 +6,9 @@ import {
   CalendarCheck,
   Check,
   Download,
+  Eye,
+  EyeOff,
+  ExternalLink,
   Gamepad2,
   Gift,
   KeyRound,
@@ -106,6 +109,8 @@ export function Profile() {
   const [data, setData] = useState<AchievementPayload | null>(null);
   const [referral, setReferral] = useState<ReferralSummary | null>(null);
   const [busy, setBusy] = useState(false);
+  const [publicOn, setPublicOn] = useState(Boolean(user?.publicProfile));
+  const [publicBusy, setPublicBusy] = useState(false);
 
   useEffect(() => {
     if (!user) {
@@ -130,6 +135,10 @@ export function Profile() {
       alive = false;
     };
   }, [user?.id, toast]);
+
+  useEffect(() => {
+    setPublicOn(Boolean(user?.publicProfile));
+  }, [user?.publicProfile]);
 
   const progress = useMemo(() => levelProgress(user?.xp ?? 0), [user?.xp]);
   const link = referral && typeof window !== 'undefined' ? referralLink(window.location.origin, referral.code) : '';
@@ -160,6 +169,37 @@ export function Profile() {
       toast('Не удалось закрыть сессии', 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const togglePublic = async () => {
+    const next = !publicOn;
+    setPublicBusy(true);
+    try {
+      await api.post('/api/me/public-profile', { enabled: next });
+      setPublicOn(next);
+      await refresh();
+      toast(next ? 'Витрина открыта — ссылкой можно делиться' : 'Витрина закрыта, публичная ссылка больше не работает', 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не удалось изменить витрину', 'error');
+    } finally {
+      setPublicBusy(false);
+    }
+  };
+
+  const sharePublic = async () => {
+    if (!user) return;
+    const url = `${window.location.origin}/u/${encodeURIComponent(user.id)}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: `${user.name} — BUBS DROP`, text: 'Моя витрина дропов в BUBS DROP.', url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      toast('Ссылка на витрину скопирована', 'ok');
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      toast('Не удалось скопировать ссылку', 'error');
     }
   };
 
@@ -432,6 +472,32 @@ export function Profile() {
                 <Download size={13} /> CSV
               </a>
             </div>
+            <div className={`profilePublic ${publicOn ? 'isOn' : ''}`}>
+              <div>
+                <b>{publicOn ? 'Витрина открыта' : 'Публичная витрина'}</b>
+                <span>
+                  {publicOn
+                    ? 'Друзья видят уровень, статистику и лучшие дропы. Баланс и платежи — нет.'
+                    : 'Показывайте лучшие дропы по ссылке. Баланс, KYC и история остаются закрытыми.'}
+                </span>
+              </div>
+              <div className="profilePublicActions">
+                <button className="btn btnSm" onClick={() => void togglePublic()} disabled={publicBusy}>
+                  {publicBusy ? 'Сохраняем…' : publicOn ? <><EyeOff size={13} /> Закрыть</> : <><Eye size={13} /> Открыть</>}
+                </button>
+                {publicOn && (
+                  <>
+                    <Link className="btn btnSm" to={`/u/${encodeURIComponent(user.id)}`}>
+                      <ExternalLink size={13} /> Витрина
+                    </Link>
+                    <button className="btn btnSm" onClick={() => void sharePublic()}>
+                      <Share2 size={13} /> Ссылка
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
             <button className="profileLogoutAll" onClick={() => void logoutAll()} disabled={busy}>
               <Lock size={13} /> {busy ? 'Закрываем…' : 'Выйти на всех устройствах'}
             </button>

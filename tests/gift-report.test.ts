@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildGiftReport, giftCategory, giftReportCsv, type GiftLedgerRow } from '../src/shared/gift-report.ts';
+import {
+  buildGiftReport,
+  giftCategory,
+  giftReportCsv,
+  giftShareAlert,
+  type GiftLedgerRow,
+} from '../src/shared/gift-report.ts';
 
 const now = new Date('2026-11-30T12:00:00.000Z').getTime();
 const row = (
@@ -78,4 +84,25 @@ test('подарки: пустой период и CSV без падения', (
   assert.equal(csv.charCodeAt(0), 0xfeff);
   assert.match(csv, /Всего подарено;0/);
   assert.match(csv, /день;бонусы;кейс дня;всего/);
+});
+
+test('подарки: алерт срабатывает по доле и не шумит на мелких суммах', () => {
+  const report = {
+    ...buildGiftReport({ ledger: [], days: 7, turnover: 10_000 }),
+    totalCost: 3_000,
+    turnover: 10_000,
+    shareOfTurnover: 30,
+  };
+  assert.equal(giftShareAlert(report), null);
+
+  const loud = { ...report, totalCost: 8_000, shareOfTurnover: 80 };
+  const alert = giftShareAlert(loud);
+  assert.equal(alert?.level, 'red');
+  assert.match(alert?.title ?? '', /80/);
+
+  const amber = { ...report, totalCost: 6_000, shareOfTurnover: 24 };
+  assert.equal(giftShareAlert(amber)?.level, 'amber');
+
+  const noTurnover = { ...report, totalCost: 6_000, turnover: 0, shareOfTurnover: 0 };
+  assert.equal(giftShareAlert(noTurnover)?.id, 'gift_share_no_turnover');
 });

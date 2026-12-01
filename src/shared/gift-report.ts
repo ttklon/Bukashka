@@ -260,3 +260,40 @@ export function giftReportCsv(report: GiftReport): string {
   // BOM и CRLF: Excel не ломает кириллицу и открывает файл двойным кликом.
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
+
+/**
+ * Алерт по доле подарков. Порог 20% — не догма, а сигнал: при RTP 94% и
+ * подарках пятой части оборота маржа уже почти исчезает. Владелец видит
+ * конкретную стоимость и период, а не абстрактное «много бонусов».
+ */
+export interface GiftShareAlert {
+  id: string;
+  level: 'amber' | 'red';
+  title: string;
+  detail: string;
+}
+
+export const GIFT_SHARE_WARN = 20;
+export const GIFT_SHARE_CRITICAL = 35;
+
+export function giftShareAlert(report: GiftReport): GiftShareAlert | null {
+  const share = Number(report.shareOfTurnover) || 0;
+  const cost = Math.max(0, Number(report.totalCost) || 0);
+  // Мелкие суммы не поднимают тревогу: на старте доля скачет из-за одного бонуса.
+  if (cost < 5_000) return null;
+  if (report.turnover <= 0 && cost > 0) {
+    return {
+      id: 'gift_share_no_turnover',
+      level: 'red',
+      title: 'Подарки есть, оборота нет',
+      detail: `За ${report.days} дн. начислено ${Math.round(cost)} капель подарков при нулевом обороте. Проверьте, не раздаются ли бонусы без игры.`,
+    };
+  }
+  if (share <= GIFT_SHARE_WARN) return null;
+  return {
+    id: 'gift_share',
+    level: share > GIFT_SHARE_CRITICAL ? 'red' : 'amber',
+    title: `Подарки ${share.toFixed(1)}% оборота за ${report.days} дн.`,
+    detail: `Начислено ${Math.round(cost)} капель при обороте ${Math.round(report.turnover)}. Сначала урежьте промокоды и возврат, потом приветственный бонус; RTP не трогайте до разбора.`,
+  };
+}

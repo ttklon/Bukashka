@@ -23,7 +23,7 @@ test('настройки по умолчанию валидны и дают це
 test('цена кейса в режиме target-rtp держится около целевого возврата', () => {
   const config = { ...DEFAULT_ECONOMY, targetRtp: 0.94 };
   const price = casePriceOf('c1', 100, 1000, config);
-  assert.equal(price, 1065); // 1000 / 0.94 ≈ 1064, округление до 5
+  assert.equal(price, 1064); // 1000 / 0.94 ≈ 1063,8; округляем до капли
   const rtp = caseRtp(1000, price);
   assert.ok(rtp > 0.93 && rtp < 0.95, `RTP ${rtp}`);
   assert.ok(caseMargin(1000, price) > 5 && caseMargin(1000, price) < 7);

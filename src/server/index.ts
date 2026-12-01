@@ -1,4 +1,5 @@
 import Fastify, { type FastifyReply } from 'fastify';
+import fastifyHelmet from '@fastify/helmet';
 import fastifyStatic from '@fastify/static';
 import fastifyCookie from '@fastify/cookie';
 import fastifyCompress from '@fastify/compress';
@@ -45,6 +46,21 @@ import {
   skinByMarketHashName,
 } from '../shared/catalog.ts';
 import { CURRENCY } from '../shared/currency.ts';
+import type { PublicProfileView } from '../shared/public-profile.ts';
+import type { PublicStatus, ServiceComponent } from '../shared/status.ts';
+import { canTransitionWithdrawal, holdReasonView, normalizeHoldReason } from '../shared/withdrawals.ts';
+import {
+  DEFAULT_SUPPORT_MACROS,
+  normalizeSupportMacros,
+  SUPPORT_MACRO_LIMIT,
+  type SupportMacro,
+} from '../shared/support.ts';
+import {
+  CASE_RTP_TOLERANCE,
+  evaluateCase,
+  fitCasePrice,
+  summariseCases,
+} from '../shared/case-health.ts';
 import {
   DEFAULT_ECONOMY,
   caseMargin,
@@ -198,6 +214,7 @@ import { achievementViews, dailyClaimStreak, nextAchievement, type AchievementFa
 import {
   buildGiftReport,
   giftReportCsv,
+  giftShareAlert,
   type FreeCaseGiftRow,
   type GiftLedgerRow,
 } from '../shared/gift-report.ts';
@@ -466,6 +483,20 @@ onSessionChange((event) => {
 await app.register(fastifyCookie);
 
 /**
+ * Базовые заголовки безопасности. CSP и X-Frame-Options ставит собственный
+ * onSend ниже (там же исключение для /overlay), поэтому у Helmet они выключены:
+ * два источника политик легко расходятся. Helmet добавляет то, чего не было:
+ * nosniff, DNS-prefetch, download options, permitted cross-domain policies.
+ */
+await app.register(fastifyHelmet, {
+  contentSecurityPolicy: false,
+  xFrameOptions: false,
+  crossOriginEmbedderPolicy: false,
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+});
+
+/**
  * Cookie могла прийти на реплику, которая этот вход не создавала. Один запрос
  * в общий Postgres — и сессия с пользователем оказываются в локальном кэше.
  * Для JSON-драйвера ничего не делает.
@@ -540,9 +571,10 @@ app.addHook('onSend', async (req, reply, payload) => {
     reply.header('Cache-Control', 'no-cache');
   }
   reply.header('X-Content-Type-Options', 'nosniff');
-  // /overlay встраивается только в наш же /stream; чужие сайты кадр не получат.
+  // /overlay встраивается только в наш же /stream; страницы — только в превью
+  // Arena (e2b) и собственный фрейм. Чужие сайты кадр не получат.
   const overlayFrame = req.url.startsWith('/overlay');
-  reply.header('X-Frame-Options', overlayFrame ? 'SAMEORIGIN' : 'DENY');
+  if (overlayFrame) reply.header('X-Frame-Options', 'SAMEORIGIN');
   reply.header('Cross-Origin-Opener-Policy', 'same-origin');
   reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
   reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(self)');
@@ -553,14 +585,16 @@ app.addHook('onSend', async (req, reply, payload) => {
     'Content-Security-Policy',
     [
       "default-src 'self'",
-      "img-src 'self' data: https://community.akamai.steamstatic.com https://community.cloudflare.steamstatic.com https://avatars.steamstatic.com",
+      "img-src 'self' data: https://community.akamai.steamstatic.com https://community.cloudflare.steamstatic.com https://avatars.akamai.steamstatic.com https://avatars.cloudflare.steamstatic.com https://avatars.steamstatic.com",
       "style-src 'self' 'unsafe-inline'",
       "script-src 'self'",
       "font-src 'self'",
       "connect-src 'self'",
       "base-uri 'self'",
       "form-action 'self' https://steamcommunity.com",
-      `frame-ancestors ${overlayFrame ? "'self'" : "'none'"}`,
+      `frame-ancestors ${
+        overlayFrame ? "'self'" : "'self' https://arena.ai https://*.arena.ai https://*.e2b.app"
+      }`,
       "object-src 'none'",
       "manifest-src 'self'",
       "worker-src 'self'",
@@ -599,6 +633,48 @@ app.get('/api/health', async (_req, reply) => {
   };
   // Docker/Caddy видят 503 и не пускают трафик в инстанс без базы.
   if (!storeOk) reply.status(503);
+  return payload;
+});
+
+/** Публичный статус: только доступность, без денег и персональных данных. */
+app.get('/api/status', async () => {
+  const storeOk = await storeHealthy();
+  const ledger = jobStates.get('ledger');
+  const components: ServiceComponent[] = [
+    { id: 'api', label: 'Сайт и API', state: 'ok', detail: 'отвечает на запросы' },
+    {
+      id: 'store',
+      label: 'Профили и история',
+      state: storeOk ? 'ok' : 'degraded',
+      detail: storeOk ? 'чтение и запись в порядке' : 'хранилище недоступно, часть операций может не сохраниться',
+    },
+    {
+      id: 'realtime',
+      label: 'Живая лента и баттлы',
+      state: pubsub.healthy() ? 'ok' : 'degraded',
+      detail: pubsub.healthy() ? 'события доставляются' : 'канал событий переподключается',
+    },
+    {
+      id: 'steam',
+      label: 'Вход через Steam',
+      state: process.env.STEAM_REALM ? 'ok' : 'off',
+      detail: process.env.STEAM_REALM ? 'Steam OpenID настроен' : 'вход через Steam ещё не настроен',
+    },
+    {
+      id: 'ledger',
+      label: 'Сверка леджера',
+      state: ledger?.lastOk === false ? 'degraded' : 'ok',
+      detail: ledger?.lastOk === false ? 'есть расхождение, идёт ручная сверка' : 'балансы сверяются автоматически',
+    },
+  ];
+  const payload: PublicStatus = {
+    ok: components.every((component) => component.state !== 'degraded'),
+    checkedAt: new Date().toISOString(),
+    uptimeSeconds: Math.round(process.uptime()),
+    version: PACKAGE_VERSION,
+    components,
+    note: 'Плановых работ нет. Если что-то не работает — напишите в поддержку из профиля.',
+  };
   return payload;
 });
 
@@ -997,6 +1073,94 @@ app.get('/api/me', async (req, reply) => {
   const user = currentUser(req);
   if (!user) return reply.status(401).send({ error: 'Гость', code: 'unauthorized' });
   return { user: publicUser(user) };
+});
+
+/** Включение публичной витрины — только сам игрок, с записью в аудит. */
+app.post('/api/me/public-profile', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  const { enabled } = (req.body ?? {}) as { enabled?: unknown };
+  if (typeof enabled !== 'boolean') {
+    return reply.status(400).send({ error: 'Нужно enabled: true или false', code: 'bad_request' });
+  }
+  if (enabled === Boolean(user.publicProfile)) {
+    return { ok: true, publicProfile: Boolean(user.publicProfile) };
+  }
+  user.publicProfile = enabled;
+  updateUser(user);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: user.name,
+    action: enabled ? 'public_profile_on' : 'public_profile_off',
+    target: `${user.name} (${user.id.slice(0, 8)})`,
+    detail: enabled ? 'витрина профиля открыта' : 'витрина профиля закрыта',
+  });
+  return { ok: true, publicProfile: enabled };
+});
+
+function publicProfilePayload(user: User): PublicProfileView {
+  const facts: AchievementFacts = {
+    opens: user.stats.opened,
+    best: user.stats.best,
+    upgrades: user.stats.upgrades,
+    contracts: user.stats.contracts,
+    battles: playerStat(user, 'battles'),
+    sales: playerStat(user, 'sales'),
+    depositedTotal: user.depositedTotal,
+    inventoryCount: user.inventory.length,
+    creditedInvites: referralOverview(user).credited,
+    level: levelProgress(user.xp).level,
+    dailyStreak: dailyClaimStreak(user.freeCaseLog ?? []),
+  };
+  const achievements = achievementViews(facts);
+  const next = nextAchievement(achievements);
+  const drops = [...user.inventory]
+    .sort((a, b) => b.item.price - a.item.price || b.obtainedAt.localeCompare(a.obtainedAt))
+    .slice(0, 6)
+    .map((entry) => ({
+      uid: entry.uid,
+      caseName: entry.caseName,
+      obtainedAt: entry.obtainedAt,
+      item: entry.item,
+    }));
+  return {
+    id: user.id,
+    name: user.name,
+    avatar: user.avatar,
+    createdAt: user.createdAt ?? null,
+    level: levelProgress(user.xp).level,
+    vip: vipFor(user),
+    stats: {
+      opened: user.stats.opened,
+      won: user.stats.won,
+      best: user.stats.best,
+      upgrades: user.stats.upgrades,
+      contracts: user.stats.contracts,
+      inventoryCount: user.inventory.length,
+      inventoryValue: Math.round(inventoryValueOf(user)),
+    },
+    achievements: {
+      unlocked: achievements.filter((entry) => entry.unlocked).length,
+      total: achievements.length,
+      next: next
+        ? { title: next.title, description: next.description, progress: Math.round(next.progress * 100) / 100 }
+        : null,
+    },
+    drops,
+  };
+}
+
+app.get('/api/public/users/:id', async (req, reply) => {
+  if (limited(`public-profile:${req.ip}`, 120, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const user = userById((req.params as { id: string }).id);
+  if (!user || user.blocked || !user.publicProfile || !user.ageConfirmedAt) {
+    return reply.status(404).send({ error: 'Витрина закрыта', code: 'not_found' });
+  }
+  return publicProfilePayload(user);
 });
 
 /**
@@ -3101,8 +3265,8 @@ app.post('/api/withdrawals/:id/cancel', async (req, reply) => {
   const { id } = req.params as { id: string };
   const request = user.withdrawals.find((entry) => entry.id === id);
   if (!request) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
-  if (request.status !== 'pending') {
-    return reply.status(409).send({ error: 'Отменить можно только заявку до отправки ботом', code: 'bad_status' });
+  if (request.status !== 'pending' && request.status !== 'hold') {
+    return reply.status(409).send({ error: 'Отменить можно только заявку до отправки оффера', code: 'bad_status' });
   }
   request.status = 'cancelled';
   request.updatedAt = new Date().toISOString();
@@ -5494,7 +5658,8 @@ function giftReportFor(rawDays: unknown) {
 app.get('/api/admin/gifts', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const query = (req.query ?? {}) as { days?: string };
-  return giftReportFor(query.days);
+  const report = giftReportFor(query.days);
+  return { ...report, alert: giftShareAlert(report) };
 });
 
 app.get('/api/admin/export-gifts.csv', async (req, reply) => {
@@ -5731,6 +5896,113 @@ app.post('/api/admin/economy/reset', async (req, reply) => {
   return { ok: true, ...economyAdminPayload() };
 });
 
+/* ─────────────────────── RTP-контроль кейсов ─────────────────────── */
+
+/** Фактический RTP каждого кейса при текущей цене, а не только в конфиге. */
+function caseHealthPayload() {
+  const targetRtp = economy().targetRtp;
+  const rows = caseEconomy()
+    .map((entry) => {
+      const override = economy().casePriceOverrides[entry.id] ?? null;
+      const price = priceResolver(entry.id, entry.basePrice, entry.ev);
+      const health = evaluateCase(
+        {
+          id: entry.id,
+          name: entry.name,
+          price,
+          ev: entry.ev,
+          basePrice: entry.basePrice,
+          override,
+        },
+        targetRtp,
+      );
+      return {
+        ...health,
+        items: entry.items,
+        topPrice: entry.topPrice,
+        source: override ? 'manual' : economy().casePriceMode === 'target-rtp' ? 'target' : 'catalog',
+      };
+    })
+    .sort((a, b) => {
+      const rank = { invalid: 0, high: 1, low: 2, ok: 3 } as const;
+      return rank[a.status] - rank[b.status] || Math.abs(b.deltaPp) - Math.abs(a.deltaPp);
+    });
+  return {
+    targetRtp: Math.round(targetRtp * 1000) / 10,
+    tolerancePp: Math.round(CASE_RTP_TOLERANCE * 1000) / 10,
+    mode: economy().casePriceMode,
+    priceSource,
+    overrides: Object.keys(economy().casePriceOverrides).length,
+    summary: summariseCases(rows, targetRtp),
+    cases: rows,
+  };
+}
+
+app.get('/api/admin/cases/health', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return caseHealthPayload();
+});
+
+/**
+ * Возвращает кейс к целевой марже: в режиме target-rtp убирает ручную цену,
+ * в режиме catalog — ставит цену, решённую от EV. Никаких скрытых округлений:
+ * цена и результат сразу видны в таблице.
+ */
+app.post('/api/admin/cases/:id/fit-price', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const found = caseEconomy().find((entry) => entry.id === id);
+  if (!found) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  const targetRtp = economy().targetRtp;
+  const fitted = fitCasePrice(found.ev, targetRtp);
+  if (!(fitted > 0)) return reply.status(409).send({ error: 'У кейса нет EV — цену не рассчитать', code: 'no_ev' });
+
+  const overrides = { ...economy().casePriceOverrides };
+  let action = 'manual';
+  if (economy().casePriceMode === 'target-rtp') {
+    delete overrides[id];
+    action = 'dynamic';
+  } else {
+    overrides[id] = fitted;
+  }
+  economyConfig = {
+    ...economy(),
+    casePriceOverrides: overrides,
+    updatedAt: new Date().toISOString(),
+    updatedBy: 'admin',
+  };
+  saveSetting('economy', economyConfig);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'admin',
+    action: 'case_price_fit',
+    target: found.name,
+    detail: `${action}: цена ${fitted} капель при EV ${Math.round(found.ev)} и цели ${Math.round(targetRtp * 100)}%`,
+  });
+  return { ok: true, case: caseHealthPayload().cases.find((entry) => entry.id === id) ?? null };
+});
+
+app.post('/api/admin/cases/reset-prices', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const removed = Object.keys(economy().casePriceOverrides).length;
+  economyConfig = {
+    ...economy(),
+    casePriceOverrides: {},
+    updatedAt: new Date().toISOString(),
+    updatedBy: 'admin',
+  };
+  saveSetting('economy', economyConfig);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'admin',
+    action: 'case_prices_reset',
+    detail: `убрано ручных цен: ${removed}`,
+  });
+  return { ok: true, removed, ...caseHealthPayload() };
+});
+
 /** Партнёрская сводка: воронка, стоимость депозита и концентрация каналов. */
 app.get('/api/admin/partners', async (req, reply) => {
   if (adminDenied(req, reply)) return;
@@ -5927,29 +6199,43 @@ app.get('/api/admin/withdrawals', async (req, reply) => {
 app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const { id } = req.params as { id: string };
-  const { status, note, offerId, offerUrl } = (req.body ?? {}) as {
+  const { status, note, reason, offerId, offerUrl } = (req.body ?? {}) as {
     status?: WithdrawalStatus;
     note?: string;
+    reason?: string;
     offerId?: string;
     offerUrl?: string;
-  };
-  const allowed: Record<string, WithdrawalStatus[]> = {
-    pending: ['sent', 'failed'],
-    sent: ['done', 'failed'],
   };
   const owner = allUsers().find((user) => user.withdrawals.some((request) => request.id === id));
   const request = owner?.withdrawals.find((entry) => entry.id === id);
   if (!owner || !request) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
-  if (!status || !(allowed[request.status] ?? []).includes(status)) {
+  if (!status || !canTransitionWithdrawal(request.status, status)) {
     return reply.status(409).send({
       error: `Из статуса ${request.status} нельзя перейти в ${status ?? '—'}`,
       code: 'bad_transition',
     });
   }
 
+  if (status === 'hold' && !normalizeHoldReason(reason)) {
+    return reply.status(400).send({
+      error: 'Для паузы выберите причину — игрок должен понимать, что происходит',
+      code: 'reason_required',
+    });
+  }
+  if (status === 'failed' && (note ?? '').trim().length < 3) {
+    return reply.status(400).send({
+      error: 'Отказ без причины нельзя: напишите, что именно не так',
+      code: 'note_required',
+    });
+  }
+
+  const previous = request.status;
   request.status = status;
   request.updatedAt = new Date().toISOString();
+  if (status === 'hold') request.holdReason = normalizeHoldReason(reason) ?? undefined;
+  else if (status !== 'pending') delete request.holdReason;
   if (note) request.note = note.slice(0, 200);
+  else if (status === 'pending') delete request.note;
   if (offerId) request.offerId = offerId.slice(0, 64);
   if (offerUrl && /^https:\/\/steamcommunity\.com\/tradeoffer\//.test(offerUrl)) {
     request.offerUrl = offerUrl.slice(0, 300);
@@ -5957,14 +6243,17 @@ app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
 
   if (status === 'failed') returnWithdrawalItem(owner, request);
   const statusTitle: Record<string, string> = {
+    hold: 'Вывод на проверке',
+    pending: 'Вывод вернулся в очередь',
     sent: 'Обмен по выводу отправлен',
     done: 'Вывод завершён',
     failed: 'Вывод отклонён, предмет вернулся',
   };
+  const hold = holdReasonView(request.holdReason);
   notify(owner, {
     kind: 'withdraw',
     title: statusTitle[status] ?? `Заявка на вывод: ${status}`,
-    body: request.item.item.name,
+    body: status === 'hold' && hold ? `${request.item.item.name} · ${hold.player}` : request.item.item.name,
   });
   addHistory(owner, {
     id: randomUUID(),
@@ -5974,11 +6263,20 @@ app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
         ? `Вывод выполнен: ${request.item.item.name}`
         : status === 'sent'
           ? `Оффер отправлен: ${request.item.item.name}`
-          : `Вывод не удался: ${request.item.item.name}`,
+          : status === 'hold'
+            ? `Вывод на проверке: ${request.item.item.name}`
+            : status === 'pending'
+              ? `Вывод вернулся в очередь: ${request.item.item.name}`
+              : `Вывод не удался: ${request.item.item.name}`,
     item: request.item.item,
     value: request.item.item.price,
     at: request.updatedAt,
-    detail: status === 'failed' ? `предмет возвращён · ${note ?? 'без причины'}` : (note ?? undefined),
+    detail:
+      status === 'hold' && hold
+        ? `${hold.label} · ${hold.player}`
+        : status === 'failed'
+          ? `предмет возвращён · ${note ?? 'без причины'}`
+          : (note ?? undefined),
   });
   updateUser(owner);
   addAudit({
@@ -5987,9 +6285,48 @@ app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
     actor: process.env.ADMIN_NAME ?? 'admin',
     action: `withdraw_${status}`,
     target: `${owner.name} (${owner.id.slice(0, 8)})`,
-    detail: `${request.item.item.name} · ${request.item.item.price}${note ? ` · ${note}` : ''}`,
+    detail: `${request.item.item.name} · ${request.item.item.price}${previous !== request.status ? ` · ${previous} → ${status}` : ''}${hold ? ` · ${hold.label}` : ''}${note ? ` · ${note}` : ''}`,
   });
   return { request };
+});
+
+/* ─────────────────────── быстрые ответы поддержки ─────────────────────── */
+
+function supportMacros(): SupportMacro[] {
+  return normalizeSupportMacros(getSetting('support_macros') ?? DEFAULT_SUPPORT_MACROS);
+}
+
+app.get('/api/admin/support/macros', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return { macros: supportMacros() };
+});
+
+app.put('/api/admin/support/macros', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { macros } = (req.body ?? {}) as { macros?: unknown };
+  if (!Array.isArray(macros)) {
+    return reply.status(400).send({ error: 'Нужен массив macros', code: 'bad_macros' });
+  }
+  if (macros.length > SUPPORT_MACRO_LIMIT) {
+    return reply.status(400).send({ error: `Не больше ${SUPPORT_MACRO_LIMIT} шаблонов`, code: 'too_many' });
+  }
+  const normalized = normalizeSupportMacros(macros);
+  if (normalized.length !== macros.length) {
+    return reply.status(400).send({
+      error: 'Каждый шаблон должен иметь название 2–40 символов и текст 2–600 символов',
+      code: 'bad_macros',
+    });
+  }
+  saveSetting('support_macros', normalized);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'support_macros_updated',
+    target: 'поддержка',
+    detail: `шаблонов: ${normalized.length}`,
+  });
+  return { ok: true, macros: normalized };
 });
 
 app.get('/api/admin/tickets', async (req, reply) => {
@@ -6405,6 +6742,13 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_xp_total', 'Суммарный опыт игроков', 'gauge', [['', users.reduce((sum, user) => sum + user.xp, 0)]]);
   metric('bubs_deposits_pending', 'Заявок на депозит в очереди', 'gauge', [['', allDeposits().filter((deposit) => deposit.status === 'pending').length]]);
   metric('bubs_tickets_open', 'Открытых обращений', 'gauge', [['', allTickets().filter((ticket) => ticket.status !== 'closed').length]]);
+  metric('bubs_public_profiles', 'Профили с открытой витриной', 'gauge', [['', users.filter((user) => user.publicProfile).length]]);
+  metric(
+    'bubs_withdrawals_on_hold',
+    'Заявки на выводе в паузе',
+    'gauge',
+    [['', users.reduce((sum, user) => sum + user.withdrawals.filter((request) => request.status === 'hold').length, 0)]],
+  );
   // Подарки и риск — те же цифры, что в админке: Grafana не должна считать их иначе.
   const giftMetrics = giftReportFor(30);
   metric('bubs_gifts_30d_cost', 'Подарки за 30 дней, капель', 'gauge', [['', giftMetrics.totalCost]]);
@@ -6600,6 +6944,7 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
     description: 'Короткие разборы: проверяемый ролл, float и износ, RTP и множители, продажа скинов и вывод. Без обещаний дохода.',
   },
   '/fair': { title: 'Проверяемая честность — BUBS DROP', description: 'Формула ролла, сиды и nonce: проверьте любой дроп сами.' },
+  '/status': { title: 'Статус сервиса — BUBS DROP', description: 'Доступность сайта, профилей, живой ленты и Steam-входа в реальном времени.' },
   '/how': { title: 'Как это работает — BUBS DROP', description: 'Как устроены кейсы, капли, шансы и вывод скинов.' },
   '/legal': { title: 'Правила и 18+ — BUBS DROP', description: 'Правила площадки, капли, вывод скинов и ответственная игра.' },
   '/terms': { title: 'Пользовательское соглашение — BUBS DROP', description: 'Условия использования: аккаунт, капли, честность, ограничения и споры.' },
@@ -6619,19 +6964,37 @@ function publicOrigin(req: { protocol: string; headers: Record<string, unknown> 
 
 function renderShell(
   req: { protocol: string; headers: Record<string, unknown> },
-  meta: { title: string; description: string; image?: string; path: string; jsonLd?: unknown; noindex?: boolean },
+  meta: {
+    title: string;
+    description: string;
+    image?: string;
+    path: string;
+    jsonLd?: unknown;
+    noindex?: boolean;
+    type?: 'website' | 'article' | 'profile' | 'product';
+  },
 ): string | null {
   if (!existsSync(SHELL_PATH)) return null;
   const origin = publicOrigin(req);
-  const image = meta.image ? (meta.image.startsWith('http') ? meta.image : `${origin}${meta.image}`) : `${origin}/art/mascot.png`;
+  const image = meta.image ? (meta.image.startsWith('http') ? meta.image : `${origin}${meta.image}`) : `${origin}/art/og-default.png`;
+  const isDefaultImage = image === `${origin}/art/og-default.png`;
   let html = readFileSync(SHELL_PATH, 'utf8');
   html = html.replace(/<title>.*?<\/title>/, `<title>${esc(meta.title)}</title>`);
   html = html.replace(/(<meta name="description" content=")[^"]*(")/, `$1${esc(meta.description)}$2`);
   html = html.replace(/(<meta property="og:title" content=")[^"]*(")/, `$1${esc(meta.title)}$2`);
   html = html.replace(/(<meta property="og:description" content=")[^"]*(")/, `$1${esc(meta.description)}$2`);
   html = html.replace(/(<meta property="og:image" content=")[^"]*(")/, `$1${esc(image)}$2`);
+  html = html.replace(/(<meta property="og:type" content=")[^"]*(")/, `$1${meta.type ?? 'website'}$2`);
+  html = html.replace(/(<meta name="twitter:title" content=")[^"]*(")/, `$1${esc(meta.title)}$2`);
+  html = html.replace(/(<meta name="twitter:description" content=")[^"]*(")/, `$1${esc(meta.description)}$2`);
+  html = html.replace(/(<meta name="twitter:image" content=")[^"]*(")/, `$1${esc(image)}$2`);
+  if (!isDefaultImage) {
+    html = html.replace(/\n\s*<meta property="og:image:(?:width|height)"[^>]*>/g, '');
+  }
   const extra = [
     `<meta property="og:url" content="${esc(origin + meta.path)}" />`,
+    `<meta property="og:image:alt" content="${esc(meta.title)}" />`,
+    `<meta name="twitter:image:alt" content="${esc(meta.title)}" />`,
     `<link rel="canonical" href="${esc(origin + meta.path)}" />`,
     meta.jsonLd ? `<script type="application/ld+json">${JSON.stringify(meta.jsonLd)}</script>` : '',
     meta.noindex ? '<meta name="robots" content="noindex, nofollow" />' : '',
@@ -6673,6 +7036,21 @@ app.setNotFoundHandler(async (req, reply) => {
         if (html) return reply.type('text/html; charset=utf-8').send(html);
       }
     }
+    if (path.startsWith('/u/')) {
+      const user = userById(decodeURIComponent(path.slice('/u/'.length)));
+      if (user && user.publicProfile && user.ageConfirmedAt && !user.blocked) {
+        const best = [...user.inventory].sort((a, b) => b.item.price - a.item.price)[0];
+        const html = renderShell(req, {
+          title: `${user.name} — витрина BUBS DROP`,
+          description: `Уровень ${levelProgress(user.xp).level}, ${user.stats.opened} открытий, лучший дроп ${user.stats.best} капель. Публичная витрина игрока.`,
+          image: user.avatar || best?.item.image || undefined,
+          path,
+          noindex: true,
+          type: 'profile',
+        });
+        if (html) return reply.type('text/html; charset=utf-8').send(html);
+      }
+    }
     if (path.startsWith('/guides/')) {
       const guide = guideBySlug(decodeURIComponent(path.slice('/guides/'.length)));
       if (guide) {
@@ -6680,6 +7058,7 @@ app.setNotFoundHandler(async (req, reply) => {
           title: `${guide.title} — гайд BUBS DROP`,
           description: guide.description,
           path,
+          type: 'article',
           jsonLd: {
             '@context': 'https://schema.org',
             '@type': 'Article',
@@ -6700,6 +7079,7 @@ app.setNotFoundHandler(async (req, reply) => {
           description: `${details.name}: ${details.items} предметов, цена ${details.price} капель, шансы Valve и проверяемый ролл.`,
           image: details.image,
           path,
+          type: 'product',
           jsonLd: {
             '@context': 'https://schema.org',
             '@type': 'Product',
@@ -6756,6 +7136,7 @@ app.get('/sitemap.xml', async (req, reply) => {
     '/contract',
     '/battles',
     '/top',
+    '/status',
     '/race',
     '/bonus',
     '/rewards',
@@ -6975,10 +7356,13 @@ function ownerDigestText(): string {
   }
   const weekSource = [...weekSourceCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
   const freeToday = freeCaseWindow(start.getTime());
+  const gift7 = giftReportFor(7);
+  const giftAlert = giftShareAlert(gift7);
   const alerts: string[] = [];
   if (!anyPaymentsConfigured()) alerts.push('Оплата не настроена — касса не принимает деньги');
   if (pending.length > 0 && oldestWithdrawalHours >= 2) alerts.push(`Вывод ждёт ${Math.round(oldestWithdrawalHours)} ч`);
   if (jobStates.get('ledger')?.lastOk === false) alerts.push('Леджер не сходится — нужна сверка');
+  if (giftAlert) alerts.push(giftAlert.title);
   if (today.stakes >= 1000 && today.bonuses > today.stakes * 0.03) alerts.push('Бонусы выше 3% оборота');
   return buildOwnerDigest({
     day: `${String(now.getUTCDate()).padStart(2, '0')}.${String(now.getUTCMonth() + 1).padStart(2, '0')}`,
@@ -6996,6 +7380,8 @@ function ownerDigestText(): string {
     partnerWeekSource: weekSource,
     freeCaseClaims: freeToday.claims,
     freeCaseValue: freeToday.value,
+    giftCost7d: gift7.totalCost,
+    giftShare7d: gift7.shareOfTurnover,
     pendingWithdrawals: pending.length,
     oldestWithdrawalHours,
     pendingDeposits: allDeposits().filter((deposit) => deposit.status === 'pending').length,
@@ -7583,6 +7969,11 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       title: 'Оплата не настроена',
       detail: 'Нет ключей ЮKassa или Crypto Pay: касса не принимает деньги. Пока это так, заработка нет.',
     });
+  }
+  const gift7 = giftReportFor(7);
+  const giftAlert = giftShareAlert(gift7);
+  if (giftAlert) {
+    alerts.push({ ...giftAlert, to: '#admin-gifts' });
   }
   if (pendingWithdrawals.length > 0 && oldestWithdrawalHours >= 2) {
     alerts.push({

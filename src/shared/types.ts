@@ -70,7 +70,16 @@ export interface InventoryItem {
   obtainedAt: string;
 }
 
-export type WithdrawalStatus = 'pending' | 'sent' | 'done' | 'cancelled' | 'failed';
+export type WithdrawalStatus = 'pending' | 'hold' | 'sent' | 'done' | 'cancelled' | 'failed';
+
+/** Причина паузы вывода: её видит игрок, а не только админ. */
+export type HoldReason =
+  | 'kyc'
+  | 'trade_link'
+  | 'steam_guard'
+  | 'fraud_check'
+  | 'payment_check'
+  | 'manual_review';
 
 export type LedgerKind =
   | 'deposit'
@@ -128,6 +137,8 @@ export interface WithdrawalRequest {
   id: string;
   item: InventoryItem;
   status: WithdrawalStatus;
+  /** Заполняется только на паузе, очищается при отправке оффера. */
+  holdReason?: HoldReason;
   createdAt: string;
   updatedAt: string;
   tradeUrl: string;
@@ -201,6 +212,8 @@ export interface User {
   serverSeedHash: string;
   nonce: number;
   dailyClaimedAt: string | null;
+  /** Публичная витрина профиля: по умолчанию выключена, включается игроком. */
+  publicProfile?: boolean;
   /** Последняя выдача «Кейса дня»; null — ещё не получал. */
   freeCaseAt?: string | null;
   /** Снимок stats.spent на момент прошлой выдачи: нужен оборот после неё. */
