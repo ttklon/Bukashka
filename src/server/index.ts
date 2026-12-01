@@ -775,8 +775,13 @@ app.get('/api/status', async () => {
 
 /* ─────────────────────────── сессии ─────────────────────────── */
 
-function currentUser(req: { cookies: Record<string, string | undefined> }): User | null {
-  return userBySession(req.cookies[SESSION_COOKIE]);
+function currentUser(req: {
+  cookies: Record<string, string | undefined>;
+  headers?: Record<string, unknown>;
+}): User | null {
+  const header = String(req.headers?.authorization ?? '');
+  const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  return userBySession(bearer || req.cookies[SESSION_COOKIE]);
 }
 
 function requireUser(
@@ -811,10 +816,65 @@ function publicUser(user: User) {
  * роут отвечает 404, если NODE_ENV=production или DEV_LOGIN не включён.
  */
 const DEV_LOGIN = process.env.NODE_ENV !== 'production' && process.env.DEV_LOGIN === 'on';
+/**
+ * Предпросмотр владельца: первый заход в браузере сразу создаёт/открывает
+ * тестовый профиль с подтверждённым 18+ и большим балансом. Только dev:
+ * флаг работает лишь вместе с DEV_LOGIN и не существует в production.
+ */
+const DEV_AUTO_LOGIN = DEV_LOGIN && process.env.DEV_AUTO_LOGIN === 'on';
+const DEV_PREVIEW_STEAM_ID = 'dev-preview-owner';
+const DEV_PREVIEW_NAME = process.env.DEV_AUTO_LOGIN_NAME ?? 'bubs_preview';
+const DEV_PREVIEW_BALANCE = Number(process.env.DEV_AUTO_LOGIN_BALANCE ?? 1_000_000);
+const DEV_PREVIEW_DEPOSITS = Number(process.env.DEV_AUTO_LOGIN_DEPOSITS ?? 250_000);
 /** Совпадение IP с партнёром — на ручную проверку. `off` оставляет только self-click. */
 const REFERRAL_IP_GUARD = process.env.REFERRAL_IP_GUARD !== 'off';
 
-app.get('/api/auth/dev/available', async () => ({ available: DEV_LOGIN }));
+app.get('/api/auth/dev/available', async () => ({ available: DEV_LOGIN, auto: DEV_AUTO_LOGIN }));
+
+if (DEV_AUTO_LOGIN) {
+  app.addHook('onRequest', async (req, reply) => {
+    const path = req.url.split('?')[0];
+    if (
+      path.startsWith('/api/') ||
+      path.startsWith('/auth/') ||
+      path === '/overlay' ||
+      path.includes('.') ||
+      !String(req.headers.accept ?? '').includes('text/html') ||
+      currentUser(req)
+    ) {
+      return;
+    }
+    let user = userBySteamId(DEV_PREVIEW_STEAM_ID);
+    if (!user) {
+      user = createUser({
+        name: DEV_PREVIEW_NAME,
+        steamId: DEV_PREVIEW_STEAM_ID,
+        balance: DEV_PREVIEW_BALANCE,
+        regIp: req.ip,
+      });
+      user.ageConfirmedAt = new Date().toISOString();
+      user.depositedTotal = Math.max(user.depositedTotal, DEV_PREVIEW_DEPOSITS);
+      user.lastIp = req.ip;
+      updateUser(user);
+    } else {
+      if (user.balance < 50_000) {
+        applyBalance(user, DEV_PREVIEW_BALANCE, 'bonus', 'пополнение предпросмотра');
+      }
+      user.ageConfirmedAt ||= new Date().toISOString();
+      user.depositedTotal = Math.max(user.depositedTotal, DEV_PREVIEW_DEPOSITS);
+      updateUser(user);
+    }
+    const token = createSession(user.id);
+    await flushNow();
+    reply.setCookie(SESSION_COOKIE, token, {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: req.protocol === 'https',
+      maxAge: 60 * 60 * 24 * 30,
+    });
+  });
+}
 
 app.post('/api/auth/dev', async (req, reply) => {
   if (!DEV_LOGIN) return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
@@ -835,14 +895,18 @@ app.post('/api/auth/dev', async (req, reply) => {
   const referrer = guard.action === 'ignore' ? null : candidate;
   const review = guard.action === 'hold' && REFERRAL_IP_GUARD ? 'same_ip' : null;
   const user = createUser({
-    name: typeof body.name === 'string' ? body.name : undefined,
-    balance: Number(process.env.DEV_LOGIN_BALANCE ?? 5000),
+    name: typeof body.name === 'string' ? body.name : DEV_AUTO_LOGIN ? DEV_PREVIEW_NAME : undefined,
+    balance: Number(process.env.DEV_LOGIN_BALANCE ?? (DEV_AUTO_LOGIN ? DEV_PREVIEW_BALANCE : 5000)),
     referredBy: referrer?.id ?? null,
     refSource: referrer ? normalizeReferralSource(req.cookies[REF_SOURCE_COOKIE], 'direct') : null,
     referralReview: review,
     regIp: req.ip,
   });
   user.lastIp = req.ip;
+  if (DEV_AUTO_LOGIN) {
+    user.ageConfirmedAt = new Date().toISOString();
+    user.depositedTotal = Math.max(user.depositedTotal, DEV_PREVIEW_DEPOSITS);
+  }
   updateUser(user);
   if (review) {
     addAudit({
@@ -865,7 +929,7 @@ app.post('/api/auth/dev', async (req, reply) => {
     secure: req.protocol === 'https',
     maxAge: 60 * 60 * 24 * 30,
   });
-  return { user: publicUser(user) };
+  return { user: publicUser(user), token };
 });
 
 app.post('/api/auth/logout', async (req, reply) => {

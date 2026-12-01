@@ -182,7 +182,10 @@ npm run loadtest -- --play --users 24 --seconds 10   # открытия кейс
 `WITHDRAW_MAX_ACTIVE`,`WITHDRAW_HOLD_HOURS`,`WITHDRAW_ETA_HOURS`,`WITHDRAW_ETA_MODE`,`WITHDRAW_MIN_DEPOSIT`,`INGEST_PORT`,`ADMIN_TOTP_SECRET`,
 `PLINKO_EDGE`,`DICE_EDGE`,`CRASH_EDGE`,`DEPOSIT_BONUS_PERCENT`,`DEPOSIT_BONUS_MAX`,`YOOKASSA_WEBHOOK_IPS`,`YOOKASSA_WEBHOOK_UA`,`TRUST_PROXY`,`BATTLE_COUNTDOWN_MS`,`BATTLE_STEP_MS`,`COMPRESSION`,`STORE_DRIVER`,`DATABASE_URL`,`DATABASE_POOL`,`DATABASE_SSL`,`REDIS_URL`,`REDIS_CHANNEL`,`SSE_MAX_CLIENTS`,`SSE_MAX_PER_IP`,`SSE_MAX_BUFFERED`,
 `TELEGRAM_BOT_TOKEN`,`TELEGRAM_CHAT_ID`,`OWNER_WEBHOOK_URL`,`OWNER_DIGEST_HOUR`,`REFERRAL_IP_GUARD`.
-`DEV_LOGIN=on` включает тестовый вход только при `NODE_ENV!=production`.
+`DEV_LOGIN=on` включает тестовый вход только при `NODE_ENV!=production`. Для предпросмотра владельца —
+`DEV_AUTO_LOGIN=on`: первый заход создаёт профиль `bubs_preview` с подтверждённым 18+, балансом
+`DEV_AUTO_LOGIN_BALANCE` (по умолчанию 1 000 000 капель) и историей пополнений `DEV_AUTO_LOGIN_DEPOSITS`.
+Cookie в iframe может блокироваться, поэтому предпросмотр дополнительно использует bearer-токен в localStorage.
 
 Хранилище: по умолчанию JSON-файл (`STATE_PATH`). Postgres включается `STORE_DRIVER=postgres` +
 `DATABASE_URL`, схема накатывается `npm run db:migrate` (идемпотентно, `--dry` для проверки). Подробности —

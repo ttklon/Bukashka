@@ -8,12 +8,34 @@ export class ApiError extends Error {
   }
 }
 
+const DEV_TOKEN_KEY = 'bubs:dev-token';
+
+/** Dev-предпросмотр: bearer-токен работает даже там, где iframe блокирует cookie. */
+export function setDevToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(DEV_TOKEN_KEY, token);
+    else localStorage.removeItem(DEV_TOKEN_KEY);
+  } catch {
+    /* localStorage может быть недоступен в приватном режиме */
+  }
+}
+
+function devToken(): string {
+  try {
+    return localStorage.getItem(DEV_TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = devToken();
   const response = await fetch(path, {
     credentials: 'same-origin',
     ...init,
     headers: {
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init.headers ?? {}),
     },
   });

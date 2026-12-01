@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { User } from '../shared/types.ts';
-import { api, ApiError } from './lib/api.ts';
+import { api, ApiError, setDevToken } from './lib/api.ts';
 import { isMuted, setMuted } from './lib/sound.ts';
 
 type ToastKind = 'info' | 'ok' | 'error';
@@ -114,40 +114,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [toast]);
 
   useEffect(() => {
-    void refresh();
-    void api
-      .get<{ available: boolean }>('/api/auth/dev/available')
-      .then((data) => setDevLoginAvailable(data.available))
-      .catch(() => setDevLoginAvailable(false));
-  }, [refresh]);
-
-  // Предпросмотр владельца: ?dev=1 создаёт тестовый профиль и сразу подтверждает 18+.
-  // Работает только там, где сервер включил DEV_LOGIN; в production маршрута нет.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('dev') !== '1') return;
-    let cancelled = false;
+    let alive = true;
     void (async () => {
+      await refresh();
       try {
-        const { available } = await api.get<{ available: boolean }>('/api/auth/dev/available');
-        if (!available || cancelled) return;
-        await api.post('/api/auth/dev');
-        await api.post('/api/me/age', { adult: true });
+        const info = await api.get<{ available: boolean; auto?: boolean }>('/api/auth/dev/available');
+        if (!alive) return;
+        setDevLoginAvailable(info.available);
+        if (!info.auto) return;
+        const existing = await api.get<{ user: User }>('/api/me').catch(() => null);
+        if (!alive || existing?.user) return;
+        // В предпросмотре iframe может блокировать cookie, поэтому сессия
+        // дополнительно переносится bearer-токеном в localStorage.
+        const data = await api.post<{ user: User; token: string }>('/api/auth/dev');
+        if (!alive) return;
+        setDevToken(data.token);
+        setUser(data.user);
         await refresh();
-        params.delete('dev');
-        const query = params.toString();
-        window.history.replaceState({}, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
-        if (!cancelled) toast('Предпросмотр: вы вошли тестовым профилем', 'ok');
+        if (alive) toast('Предпросмотр: вы вошли тестовым профилем', 'ok');
       } catch {
-        if (!cancelled) toast('Предпросмотр недоступен: включите DEV_LOGIN на сервере', 'error');
+        if (alive) setDevLoginAvailable(false);
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      alive = false;
+    };
   }, [refresh, toast]);
 
   const devLogin = useCallback(async () => {
     try {
-      const data = await api.post<{ user: User }>('/api/auth/dev');
+      const data = await api.post<{ user: User; token?: string }>('/api/auth/dev');
+      if (data.token) setDevToken(data.token);
       setUser(data.user);
       setAuthOpen(false);
       toast('Тестовый профиль создан — только для разработки', 'ok');
@@ -158,6 +155,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await api.post('/api/auth/logout');
+    setDevToken(null);
     setUser(null);
     toast('Вы вышли из профиля');
   }, [toast]);

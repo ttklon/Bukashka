@@ -62,6 +62,7 @@ nano deploy/.env
 | `METRICS_TOKEN` | токен для `/metrics` (без него агрегаты открыты) |
 | `KYC_THRESHOLD` | с этой суммы вывод требует проверки личности (0 — выключено) |
 | `DEV_LOGIN` | `off`: на проде роут всё равно не существует |
+| `DEV_AUTO_LOGIN` | `off`: предпросмотр сразу входит профилем `bubs_preview` (только вместе с `DEV_LOGIN`); `DEV_AUTO_LOGIN_BALANCE`, `DEV_AUTO_LOGIN_DEPOSITS` |
 
 Ключ для админки:
 

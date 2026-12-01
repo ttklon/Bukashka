@@ -1067,14 +1067,19 @@ function Routes() {
 
 /** Один раз на профиль: без ответа нельзя ни играть, ни пополнять. */
 function AgeGate() {
-  const { user, refresh, toast } = useApp();
+  const { user, refresh, setUser, toast } = useApp();
   const [busy, setBusy] = useState(false);
   if (!user || user.ageConfirmedAt) return null;
 
   const answer = async (adult: boolean) => {
+    if (busy) return;
     setBusy(true);
     try {
-      await api.post('/api/me/age', { adult });
+      const data = await api.post<{ ok: boolean; adult: boolean; ageConfirmedAt?: string }>('/api/me/age', { adult });
+      if (adult) {
+        // Не ждём повторного /api/me: модалка должна закрыться сразу после ответа сервера.
+        setUser({ ...user, ageConfirmedAt: data.ageConfirmedAt ?? new Date().toISOString() });
+      }
       await refresh();
       if (!adult) toast('Вход закрыт: играть и пополнять можно только с 18 лет', 'info');
     } catch {
@@ -1085,7 +1090,7 @@ function AgeGate() {
   };
 
   return (
-    <div className="overlay ageGate" role="dialog" aria-modal="true" aria-labelledby="ageGateTitle">
+    <div className="overlay ageGateOverlay" role="dialog" aria-modal="true" aria-labelledby="ageGateTitle">
       <div className="modalCard ageGateCard">
         <span className="ageGateMark" aria-hidden="true">
           18+
@@ -1096,10 +1101,10 @@ function AgeGate() {
           профиле; солгать технически можно, но возвраты и споры решаются по правилам.
         </p>
         <div className="ageGateActions">
-          <button className="btn btnGreen" onClick={() => void answer(true)} disabled={busy}>
-            Мне есть 18
+          <button type="button" className="btn btnGreen" onClick={() => void answer(true)} disabled={busy}>
+            {busy ? 'Сохраняем…' : 'Мне есть 18'}
           </button>
-          <button className="btn" onClick={() => void answer(false)} disabled={busy}>
+          <button type="button" className="btn" onClick={() => void answer(false)} disabled={busy}>
             Нет, мне меньше
           </button>
         </div>
