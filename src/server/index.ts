@@ -35,8 +35,10 @@ import {
   CUSTOM_CASE_ITEMS_MIN,
   CUSTOM_CASE_LIMIT,
   CUSTOM_CASE_NAME_MAX,
+  customCaseItems,
   customCaseSnapshot,
   drawItem,
+  findSkinByRef,
   findTarget,
   getCase,
   itemCount,
@@ -51,13 +53,16 @@ import {
   type CustomCaseSpec,
   RARITY_COLOR,
   searchTargets,
+  simulateCustomCase,
   skinByMarketHashName,
 } from '../shared/catalog.ts';
-import { duplicateName, findRevision, pushRevision } from '../shared/case-versions.ts';
+import { duplicateName, findRevision, planRollback, pushRevision } from '../shared/case-versions.ts';
+import { caseExportPayload, parseCaseCsv, parseCasesJson } from '../shared/case-import.ts';
 import { CURRENCY } from '../shared/currency.ts';
 import type { PublicProfileView } from '../shared/public-profile.ts';
 import type { PublicStatus, ServiceComponent } from '../shared/status.ts';
 import { canTransitionWithdrawal, holdReasonView, normalizeHoldReason } from '../shared/withdrawals.ts';
+import { buildWithdrawFunnel } from '../shared/withdraw-funnel.ts';
 import {
   DEFAULT_SUPPORT_MACROS,
   normalizeSupportMacros,
@@ -76,6 +81,7 @@ import {
   summariseLedgerRuns,
   type LedgerRun,
 } from '../shared/ledger-history.ts';
+import { ledgerTrend } from '../shared/ledger-trend.ts';
 import {
   assignExperiment,
   buildExperimentReport,
@@ -562,6 +568,9 @@ const CUSTOM_CASES_KEY = 'custom_cases';
 const LEDGER_RUNS_KEY = 'ledger_runs';
 const EXPERIMENT_EXPOSURES_KEY = 'experiment_exposures';
 const EXPERIMENT_DECISIONS_KEY = 'experiment_decisions';
+const CUSTOM_TEMPLATES_KEY = 'custom_case_templates';
+const CUSTOM_TEMPLATE_LIMIT = 20;
+const OG_LAST_BATCH_KEY = 'og_last_batch';
 
 function customCasesSetting(): CustomCaseSpec[] {
   const value = getSetting<CustomCaseSpec[]>(CUSTOM_CASES_KEY);
@@ -572,6 +581,33 @@ function reloadCustomCases(): CustomCaseSpec[] {
   const specs = customCasesSetting();
   syncCustomCases(specs);
   return specs;
+}
+
+interface CaseTemplate {
+  id: string;
+  name: string;
+  itemIds: string[];
+  price: number;
+  createdAt: string;
+  createdBy: string;
+}
+
+function caseTemplates(): CaseTemplate[] {
+  const value = getSetting<CaseTemplate[]>(CUSTOM_TEMPLATES_KEY);
+  return Array.isArray(value) ? value.slice(0, CUSTOM_TEMPLATE_LIMIT) : [];
+}
+
+function templateView(template: CaseTemplate) {
+  const items = customCaseItems(template.itemIds);
+  const check = customCaseRtp({ id: 'custom-template', itemIds: template.itemIds, price: template.price });
+  return {
+    ...template,
+    items,
+    count: items.length,
+    ev: Math.round(check.preview.ev * 100) / 100,
+    rtp: Math.round(check.rtp * 1000) / 10,
+    missing: template.itemIds.length - items.length,
+  };
 }
 
 reloadCustomCases();
@@ -5160,6 +5196,53 @@ app.post('/api/me/streak/claim', async (req, reply) => {
   };
 });
 
+app.get('/api/admin/streak/report', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const everyone = allUsers();
+  const now = Date.now();
+  const from30 = now - 30 * 86_400_000;
+  const claim = (user: User) =>
+    user.ledger
+      .filter((entry) => entry.kind === 'bonus' && /серии/i.test(entry.note ?? ''))
+      .map((entry) => ({ at: entry.at, amount: entry.amount }));
+  const allClaims = everyone.flatMap((user) => claim(user).map((entry) => ({ ...entry, userId: user.id })));
+  const last30 = allClaims.filter((entry) => new Date(entry.at).getTime() >= from30);
+  const cost30 = last30.reduce((sum, entry) => sum + entry.amount, 0);
+  const window30 = moneyWindow(from30);
+  const ggr30 = window30.stakes - window30.payout;
+  const cohorts = new Map<string, { users: number; claims: number; cost: number }>();
+  for (const user of everyone) {
+    const created = new Date(user.createdAt ?? '').getTime();
+    if (!Number.isFinite(created)) continue;
+    const weekStart = new Date(Math.floor(created / (7 * 86_400_000)) * 7 * 86_400_000);
+    const key = weekStart.toISOString().slice(0, 10);
+    const bucket = cohorts.get(key) ?? { users: 0, claims: 0, cost: 0 };
+    bucket.users += 1;
+    for (const entry of claim(user)) {
+      bucket.claims += 1;
+      bucket.cost += entry.amount;
+    }
+    cohorts.set(key, bucket);
+  }
+  return {
+    users: everyone.length,
+    claimedUsers: new Set(allClaims.map((entry) => entry.userId)).size,
+    claims: allClaims.length,
+    totalCost: allClaims.reduce((sum, entry) => sum + entry.amount, 0),
+    last30Claims: last30.length,
+    last30Cost: cost30,
+    shareOfGgr30: ggr30 > 0 ? Math.round((cost30 / ggr30) * 1000) / 10 : 0,
+    readyNow: everyone.filter((user) => streakStatus(user).ready).length,
+    inProgress: everyone.filter((user) => !streakStatus(user).claimed && streakStatus(user).streak > 0 && streakStatus(user).streak < STREAK_REWARD_DAYS).length,
+    cohorts: [...cohorts.entries()]
+      .map(([week, value]) => ({ week, ...value }))
+      .sort((a, b) => b.week.localeCompare(a.week))
+      .slice(0, 8),
+    reward: STREAK_REWARD,
+    days: STREAK_REWARD_DAYS,
+  };
+});
+
 app.get('/api/bonus', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
@@ -6201,6 +6284,217 @@ function customCaseRtp(spec: Pick<CustomCaseSpec, 'id' | 'itemIds' | 'price'>): 
   return { preview, effectivePrice, rtp, deltaPp, target, warnings };
 }
 
+app.get('/api/admin/cases/templates', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return { templates: caseTemplates().map(templateView), limit: CUSTOM_TEMPLATE_LIMIT };
+});
+
+app.post('/api/admin/cases/templates', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { name?: unknown; itemIds?: unknown; price?: unknown };
+  const list = caseTemplates();
+  if (list.length >= CUSTOM_TEMPLATE_LIMIT) {
+    return reply.status(409).send({ error: `Достигнут лимит ${CUSTOM_TEMPLATE_LIMIT} шаблонов`, code: 'limit' });
+  }
+  const name = normalizeCustomName(body.name);
+  if (name.length < 3) return reply.status(400).send({ error: 'Название шаблона: минимум 3 символа', code: 'bad_name' });
+  if (list.some((entry) => entry.name.toLowerCase() === name.toLowerCase())) {
+    return reply.status(409).send({ error: 'Шаблон с таким названием уже есть', code: 'duplicate_name' });
+  }
+  const itemIds = normalizeCustomItems(body.itemIds);
+  if (itemIds.length < CUSTOM_CASE_ITEMS_MIN) {
+    return reply.status(400).send({ error: `В шаблоне нужно минимум ${CUSTOM_CASE_ITEMS_MIN} предмета`, code: 'items_required' });
+  }
+  const missing = previewCustomCase(itemIds, 0).missing;
+  if (missing.length) {
+    return reply.status(400).send({ error: `Предметы не найдены: ${missing.slice(0, 3).join(', ')}`, code: 'unknown_items' });
+  }
+  const now = new Date().toISOString();
+  const template: CaseTemplate = {
+    id: `tpl-${randomUUID().slice(0, 8)}`,
+    name,
+    itemIds,
+    price: Math.min(1_000_000, Math.max(0, Math.round(Number(body.price) || 0))),
+    createdAt: now,
+    createdBy: process.env.ADMIN_NAME ?? 'admin',
+  };
+  saveSetting(CUSTOM_TEMPLATES_KEY, [...list, template].slice(-CUSTOM_TEMPLATE_LIMIT));
+  addAudit({
+    id: randomUUID(),
+    at: now,
+    actor: template.createdBy,
+    action: 'case_template_created',
+    target: `${name} (${template.id})`,
+    detail: `${template.itemIds.length} предметов · цена ${template.price}`,
+  });
+  return { ok: true, template: templateView(template) };
+});
+
+app.post('/api/admin/cases/templates/:id/delete', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const list = caseTemplates();
+  const current = list.find((entry) => entry.id === id);
+  if (!current) return reply.status(404).send({ error: 'Шаблон не найден', code: 'not_found' });
+  saveSetting(CUSTOM_TEMPLATES_KEY, list.filter((entry) => entry.id !== id));
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'case_template_deleted',
+    target: `${current.name} (${current.id})`,
+    detail: 'шаблон удалён, кейсы не затронуты',
+  });
+  return { ok: true };
+});
+
+app.post('/api/admin/cases/custom/simulate', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  if (limited(`case-sim:${req.ip}`, 12, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const body = (req.body ?? {}) as { itemIds?: unknown; price?: unknown; rolls?: unknown; seed?: unknown };
+  const itemIds = normalizeCustomItems(body.itemIds);
+  if (itemIds.length < CUSTOM_CASE_ITEMS_MIN) {
+    return reply.status(400).send({ error: `Нужно минимум ${CUSTOM_CASE_ITEMS_MIN} предмета`, code: 'items_required' });
+  }
+  const preview = previewCustomCase(itemIds, Math.max(0, Math.round(Number(body.price) || 0)));
+  if (preview.missing.length) {
+    return reply.status(400).send({ error: `Предметы не найдены: ${preview.missing.slice(0, 3).join(', ')}`, code: 'unknown_items' });
+  }
+  const suggested = fitCasePrice(preview.ev, economy().targetRtp);
+  const requestPrice = Math.max(0, Math.round(Number(body.price) || 0)) || suggested;
+  const check = customCaseRtp({ id: 'custom-preview', itemIds, price: requestPrice });
+  const simulation = simulateCustomCase(
+    itemIds,
+    check.effectivePrice,
+    Math.max(1000, Math.min(20_000, Math.round(Number(body.rolls) || 5000))),
+    String(body.seed ?? 'admin-preview').slice(0, 32),
+  );
+  return { ...simulation, rtp: Math.round(check.rtp * 1000) / 10, suggestedPrice: suggested };
+});
+
+app.get('/api/admin/cases/custom/export', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return caseExportPayload(customCasesSetting());
+});
+
+app.post('/api/admin/cases/custom/import', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { format?: unknown; data?: unknown; name?: unknown };
+  const format = String(body.format ?? 'json').toLowerCase();
+  const data = String(body.data ?? '');
+  if (!data.trim()) return reply.status(400).send({ error: 'Файл пуст', code: 'empty' });
+  const specs = customCasesSetting();
+  const available = Math.max(0, CUSTOM_CASE_LIMIT - specs.length);
+  if (!available) return reply.status(409).send({ error: `Достигнут лимит ${CUSTOM_CASE_LIMIT} кейсов`, code: 'limit' });
+
+  let incoming: { name: string; itemIds: string[]; price: number; published: boolean }[] = [];
+  const errors: string[] = [];
+  const unresolved: string[] = [];
+  if (format === 'csv') {
+    const parsed = parseCaseCsv(data);
+    errors.push(...parsed.errors);
+    const ids: string[] = [];
+    for (const row of parsed.rows) {
+      const skin = findSkinByRef(row.itemId) ?? (row.name ? findSkinByRef(row.name) : null);
+      if (!skin) {
+        unresolved.push(row.itemId || row.name);
+        continue;
+      }
+      if (!ids.includes(skin.id)) ids.push(skin.id);
+    }
+    if (ids.length < CUSTOM_CASE_ITEMS_MIN) {
+      return reply.status(400).send({
+        error: `В CSV меньше ${CUSTOM_CASE_ITEMS_MIN} распознанных предметов`,
+        code: 'items_required',
+        errors,
+        unresolved: unresolved.slice(0, 20),
+      });
+    }
+    const baseName = normalizeCustomName(body.name || parsed.cases[0] || `Импорт ${new Date().toISOString().slice(0, 10)}`);
+    incoming = [{ name: baseName, itemIds: ids, price: 0, published: false }];
+  } else {
+    const parsed = parseCasesJson(data);
+    errors.push(...parsed.errors);
+    incoming = parsed.cases;
+  }
+  if (!incoming.length) {
+    return reply.status(400).send({ error: 'Нет кейсов для импорта', code: 'no_cases', errors });
+  }
+
+  const taken = new Set(caseEconomy({ includeDrafts: true }).map((entry) => entry.name.toLowerCase()));
+  const created: { id: string; name: string }[] = [];
+  const skipped: { name: string; reason: string }[] = [];
+  const now = new Date().toISOString();
+  const additions: CustomCaseSpec[] = [];
+  for (const candidate of incoming) {
+    if (additions.length >= available) {
+      skipped.push({ name: candidate.name, reason: `лимит ${CUSTOM_CASE_LIMIT}` });
+      continue;
+    }
+    let name = normalizeCustomName(candidate.name);
+    if (name.length < 3) {
+      skipped.push({ name: candidate.name, reason: 'имя короче 3 символов' });
+      continue;
+    }
+    if (taken.has(name.toLowerCase())) {
+      const suffix = ' (импорт)';
+      name = `${name.slice(0, CUSTOM_CASE_NAME_MAX - suffix.length)}${suffix}`;
+    }
+    let attempt = 2;
+    while (taken.has(name.toLowerCase())) {
+      const suffix = ` (импорт ${attempt})`;
+      name = `${normalizeCustomName(candidate.name).slice(0, CUSTOM_CASE_NAME_MAX - suffix.length)}${suffix}`;
+      attempt += 1;
+    }
+    const itemIds = normalizeCustomItems(candidate.itemIds);
+    const missing = previewCustomCase(itemIds, 0).missing;
+    if (itemIds.length < CUSTOM_CASE_ITEMS_MIN || missing.length) {
+      skipped.push({ name, reason: missing.length ? `нет предметов: ${missing.slice(0, 2).join(', ')}` : 'мало предметов' });
+      continue;
+    }
+    const preview = previewCustomCase(itemIds, candidate.price);
+    const price = candidate.price || fitCasePrice(preview.ev, economy().targetRtp);
+    const spec: CustomCaseSpec = {
+      id: `custom-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`,
+      name,
+      itemIds,
+      price,
+      published: false,
+      createdAt: now,
+      updatedAt: now,
+      revisions: [],
+    };
+    additions.push(spec);
+    taken.add(name.toLowerCase());
+    created.push({ id: spec.id, name });
+  }
+  if (!additions.length) {
+    return reply.status(409).send({ error: 'Ни один кейс не импортирован', code: 'nothing_imported', skipped, errors });
+  }
+  saveSetting(CUSTOM_CASES_KEY, [...specs, ...additions]);
+  reloadCustomCases();
+  addAudit({
+    id: randomUUID(),
+    at: now,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'custom_case_imported',
+    target: `${format.toUpperCase()} · ${created.length} кейсов`,
+    detail: `создано ${created.length} · пропущено ${skipped.length} · неизвестных предметов ${unresolved.length} · все черновики`,
+  });
+  return {
+    ok: true,
+    format,
+    created,
+    skipped,
+    unresolved: unresolved.slice(0, 20),
+    errors,
+    imported: customCaseSnapshot().filter((entry) => created.some((item) => item.id === entry.id)),
+    ...caseHealthPayload(),
+  };
+});
+
 app.get('/api/admin/cases/custom', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   return {
@@ -6423,14 +6717,15 @@ app.post('/api/admin/cases/custom/:id/rollback', async (req, reply) => {
     return reply.status(409).send({ error: 'Название из версии уже занято другим кейсом', code: 'duplicate_name' });
   }
   const now = new Date().toISOString();
+  const plan = planRollback(current, revision, now, randomUUID());
   const next: CustomCaseSpec = {
     ...current,
-    name: normalizeCustomName(revision.name),
+    name: normalizeCustomName(plan.name),
     itemIds,
-    price: Math.min(1_000_000, Math.max(0, revision.price)),
+    price: plan.price,
     published: false,
     updatedAt: now,
-    revisions: pushRevision(current.revisions, current, now, randomUUID()),
+    revisions: plan.revisions,
   };
   const check = customCaseRtp(next);
   saveSetting(CUSTOM_CASES_KEY, specs.map((entry) => (entry.id === id ? next : entry)));
@@ -6733,6 +7028,25 @@ app.get('/api/admin/withdrawals', async (req, reply) => {
     )
     .slice(0, 100);
   return { requests: rows, rules: withdrawalRules() };
+});
+
+app.get('/api/admin/withdrawals/funnel', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const funnel = buildWithdrawFunnel(
+    allUsers().map((user) => ({
+      inventory: user.inventory.map((entry) => ({ price: entry.item.price })),
+      withdrawals: user.withdrawals.map((request) => ({
+        status: request.status,
+        value: request.item.item.price,
+        createdAt: request.createdAt,
+      })),
+      sales: user.history
+        .filter((entry) => entry.kind === 'sale')
+        .map((entry) => ({ value: entry.value, at: entry.at })),
+    })),
+    { minValue: WITHDRAW_MIN, sellbackRate: economy().sellbackRate, days: 30 },
+  );
+  return { ...funnel, rules: withdrawalRules(), generatedAt: new Date().toISOString() };
 });
 
 app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
@@ -7527,7 +7841,8 @@ app.get('/api/admin/ledger/reconcile', async (req, reply) => {
   const startedAt = Date.now();
   const result = await reconcileLedger();
   const summary = recordLedgerRun(result, 'manual', startedAt);
-  return { ...result, runs: ledgerHistory().slice(-12).reverse(), summary };
+  const history = ledgerHistory();
+  return { ...result, runs: history.slice(-12).reverse(), summary, trend: ledgerTrend(history) };
 });
 
 app.get('/api/admin/ledger/history', async (req, reply) => {
@@ -7536,6 +7851,7 @@ app.get('/api/admin/ledger/history', async (req, reply) => {
   return {
     runs: history.slice(-24).reverse(),
     summary: summariseLedgerRuns(history),
+    trend: ledgerTrend(history),
     job: jobStates.get('ledger') ?? null,
   };
 });
@@ -7976,15 +8292,57 @@ app.get('/api/admin/og/batch', async (req, reply) => {
   }
   rows.sort((a, b) => a.score - b.score || a.path.localeCompare(b.path));
   const average = rows.length ? Math.round(rows.reduce((sum, row) => sum + row.score, 0) / rows.length) : 0;
+  const failed = rows.filter((row) => row.failed.length > 0).length;
+  if (rows.length) {
+    saveSetting(OG_LAST_BATCH_KEY, {
+      at: new Date().toISOString(),
+      scope,
+      checked: rows.length,
+      average,
+      failed,
+      worstPath: rows[0]?.path ?? null,
+      worstScore: rows[0]?.score ?? null,
+    });
+  }
   return {
     scope,
     origin,
     checked: rows.length,
     average,
     below90: rows.filter((row) => row.score < 90).length,
-    failed: rows.filter((row) => row.failed.length > 0).length,
+    failed,
     worst: rows[0] ?? null,
     rows,
+  };
+});
+
+app.post('/api/admin/og/compare', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { path?: unknown; html?: unknown; origin?: unknown };
+  const path = String(body.path ?? '/').startsWith('/') ? String(body.path ?? '/') : `/${String(body.path ?? '')}`;
+  const html = String(body.html ?? '');
+  if (html.trim().length < 100) {
+    return reply.status(400).send({ error: 'Вставьте HTML публичной страницы (можно curl)', code: 'html_required' });
+  }
+  const resolved = resolvePageMeta(path.split('?')[0].replace(/\/+$/, '') || '/');
+  const localHtml = renderShell(req, { ...resolved.meta, path });
+  if (!localHtml) return reply.status(503).send({ error: 'Сборка не найдена: выполните npm run build', code: 'no_build' });
+  const origin = String(body.origin ?? '').trim() || publicOrigin(req);
+  const localTags = parseSeoHead(localHtml);
+  const publicTags = parseSeoHead(html);
+  const localAudit = auditSeo(localTags, { origin, path });
+  const publicAudit = auditSeo(publicTags, { origin, path });
+  const keys = ['title', 'ogTitle', 'ogDescription', 'ogImage', 'ogUrl', 'canonical', 'robots', 'twitterCard', 'jsonLd'] as const;
+  const differences = keys
+    .map((key) => ({ key, local: localTags[key] ?? null, public: publicTags[key] ?? null }))
+    .filter((entry) => String(entry.local ?? '') !== String(entry.public ?? ''));
+  return {
+    path,
+    origin,
+    identical: differences.length === 0,
+    local: { score: localAudit.score, failed: localAudit.failed, tags: localTags },
+    public: { score: publicAudit.score, failed: publicAudit.failed, tags: publicTags },
+    differences,
   };
 });
 
@@ -8244,6 +8602,15 @@ function ownerDigestText(): string {
   if (jobStates.get('ledger')?.lastOk === false) alerts.push('Леджер не сходится — нужна сверка');
   if (giftAlert) alerts.push(giftAlert.title);
   if (today.stakes >= 1000 && today.bonuses > today.stakes * 0.03) alerts.push('Бонусы выше 3% оборота');
+  const streakEntries = everyone.flatMap((user) =>
+    user.ledger.filter(
+      (entry) => entry.kind === 'bonus' && /серии/i.test(entry.note ?? '') && new Date(entry.at).getTime() >= start.getTime(),
+    ),
+  );
+  const streakCost = streakEntries.reduce((sum, entry) => sum + entry.amount, 0);
+  const ledger = ledgerTrend(ledgerHistory());
+  const og = getSetting<{ checked?: number; average?: number; failed?: number; worstPath?: string; worstScore?: number; at?: string }>(OG_LAST_BATCH_KEY);
+  const ggr = today.stakes - today.payout;
   return buildOwnerDigest({
     day: `${String(now.getUTCDate()).padStart(2, '0')}.${String(now.getUTCMonth() + 1).padStart(2, '0')}`,
     time: `${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')} UTC`,
@@ -8267,6 +8634,17 @@ function ownerDigestText(): string {
     pendingDeposits: allDeposits().filter((deposit) => deposit.status === 'pending').length,
     kycPending: everyone.filter((user) => user.kyc.status === 'pending').length,
     openTickets: allTickets().filter((ticket) => ticket.status !== 'closed').length,
+    ogStatus:
+      og && typeof og.checked === 'number'
+        ? `OG ${og.checked - (og.failed ?? 0)}/${og.checked} · средний ${og.average ?? 0} · замечаний ${og.failed ?? 0}${og.worstPath ? ` · худшая ${og.worstPath} ${og.worstScore ?? ''}` : ''}`
+        : '',
+    ledgerStatus: ledger.runs
+      ? `леджер: совпадение ${ledger.matchRate}% за ${ledger.hours} ч · ${ledger.alert?.text ?? 'без алертов'}`
+      : '',
+    streakStatus:
+      streakEntries.length > 0
+        ? `серия: наград ${streakEntries.length} · ${streakCost} капель · ${ggr > 0 ? Math.round((streakCost / ggr) * 1000) / 10 : 0}% GGR`
+        : '',
     alerts,
     adminUrl: PUBLIC_URL ? `${PUBLIC_URL}/admin` : '',
   });

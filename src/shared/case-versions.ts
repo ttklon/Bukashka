@@ -14,6 +14,14 @@ export interface CaseRevision {
   published: boolean;
 }
 
+export interface RollbackPlan {
+  name: string;
+  itemIds: string[];
+  price: number;
+  published: false;
+  revisions: CaseRevision[];
+}
+
 export interface RevisionSource {
   name: string;
   itemIds: string[];
@@ -43,6 +51,22 @@ export function pushRevision(
 
 export function findRevision(revisions: CaseRevision[] | undefined, revisionId: string): CaseRevision | null {
   return (revisions ?? []).find((revision) => revision.id === revisionId) ?? null;
+}
+
+/** Откат денежных полей: цена и состав берутся из версии, кейс уходит в черновик. */
+export function planRollback(
+  current: RevisionSource,
+  revision: CaseRevision,
+  at: string,
+  id: string,
+): RollbackPlan {
+  return {
+    name: revision.name,
+    itemIds: [...revision.itemIds],
+    price: Math.min(1_000_000, Math.max(0, Math.round(Number(revision.price) || 0))),
+    published: false,
+    revisions: pushRevision((current as RevisionSource & { revisions?: CaseRevision[] }).revisions, current, at, id),
+  };
 }
 
 export function duplicateName(name: string, max = 48): string {

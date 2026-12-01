@@ -14,8 +14,27 @@ interface LedgerRun {
   durationMs: number;
 }
 
+interface TrendBucket {
+  hour: string;
+  runs: number;
+  okRuns: number;
+  badRuns: number;
+  mismatches: number;
+}
+
+interface Trend {
+  hours: number;
+  buckets: TrendBucket[];
+  runs: number;
+  badRuns: number;
+  matchRate: number;
+  consecutiveBad: number;
+  alert: { level: 'ok' | 'warn' | 'critical'; text: string } | null;
+}
+
 interface HistoryPayload {
   runs: LedgerRun[];
+  trend?: Trend;
   summary: {
     total: number;
     stableSince: number;
@@ -68,7 +87,7 @@ export function AdminLedger({ token }: { token: string }) {
     setBusy(true);
     try {
       const result = await api.get<ReconcilePayload>('/api/admin/ledger/reconcile', { 'x-admin-token': token });
-      setData({ runs: result.runs, summary: result.summary });
+      setData({ runs: result.runs, summary: result.summary, trend: result.trend });
       setMismatches(result.mismatches ?? []);
       toast(
         result.summary.status === 'ok'
@@ -180,6 +199,30 @@ export function AdminLedger({ token }: { token: string }) {
               <em>расхождения уже {summary.dirtyHours} ч</em>
             )}
           </div>
+
+          {data?.trend && (
+            <div className="ledgerTrend">
+              <div className={`ledgerTrendAlert is-${data.trend.alert?.level ?? 'ok'}`}>
+                <span>{data.trend.alert?.text ?? 'тренд появится после сверок'}</span>
+                <b>совпадение {data.trend.matchRate}%</b>
+              </div>
+              <div className="ledgerTrendBars" aria-label={`Расхождения за ${data.trend.hours} часов`}>
+                {data.trend.buckets.map((bucket) => (
+                  <span
+                    className={bucket.badRuns ? 'isBad' : bucket.runs ? 'isOk' : ''}
+                    key={bucket.hour}
+                    title={`${new Date(bucket.hour).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit' })}: прогонов ${bucket.runs} · расхождений ${bucket.mismatches}`}
+                  >
+                    <i style={{ height: `${Math.max(8, Math.min(100, bucket.mismatches * 25 + bucket.runs * 8))}%` }} />
+                  </span>
+                ))}
+              </div>
+              <div className="ledgerTrendLegend">
+                <span>24 часа назад</span>
+                <span>сейчас</span>
+              </div>
+            </div>
+          )}
 
           {mismatches.length > 0 && (
             <div className="ledgerMismatch">

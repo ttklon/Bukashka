@@ -32,6 +32,15 @@ interface OgBatch {
   rows: OgBatchRow[];
 }
 
+interface OgCompare {
+  path: string;
+  origin: string;
+  identical: boolean;
+  local: { score: number; failed: string[]; tags: Record<string, string | null> };
+  public: { score: number; failed: string[]; tags: Record<string, string | null> };
+  differences: { key: string; local: string | null; public: string | null }[];
+}
+
 interface OgResult {
   path: string;
   origin: string;
@@ -68,6 +77,9 @@ export function AdminOg({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
   const [batch, setBatch] = useState<OgBatch | null>(null);
   const [batchBusy, setBatchBusy] = useState<string | null>(null);
+  const [compareHtml, setCompareHtml] = useState('');
+  const [compare, setCompare] = useState<OgCompare | null>(null);
+  const [compareBusy, setCompareBusy] = useState(false);
 
   const run = useCallback(
     async (next = path) => {
@@ -88,6 +100,24 @@ export function AdminOg({ token }: { token: string }) {
     },
     [path, token, toast],
   );
+
+  const runCompare = async () => {
+    if (!token) return;
+    setCompareBusy(true);
+    try {
+      setCompare(
+        await api.post<OgCompare>(
+          '/api/admin/og/compare',
+          { path, html: compareHtml, origin: result?.origin },
+          { 'x-admin-token': token },
+        ),
+      );
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Сравнение не прошло', 'error');
+    } finally {
+      setCompareBusy(false);
+    }
+  };
 
   const runBatch = async (scope: 'cases' | 'guides' | 'core') => {
     if (!token) return;
@@ -216,6 +246,55 @@ export function AdminOg({ token }: { token: string }) {
           </>
         )}
       </div>
+
+      <details className="ogCompare">
+        <summary>Сравнить с публичной страницей</summary>
+        <p className="adminHint">
+          После деплоя выполните <code>curl -s https://ваш-домен{path} &gt; page.html</code> и вставьте HTML сюда.
+          Локальная оболочка рендерится тем же кодом, сравнение покажет расхождения title, OG, canonical и
+          JSON-LD — без запросов из админки наружу.
+        </p>
+        <textarea
+          value={compareHtml}
+          onChange={(event) => setCompareHtml(event.target.value)}
+          placeholder="<!doctype html>…"
+          spellCheck={false}
+          rows={6}
+        />
+        <div className="ogCompareFoot">
+          <span>{compareHtml.length.toLocaleString('ru-RU')} символов</span>
+          <button className="btn btnSm" onClick={() => void runCompare()} disabled={compareBusy || compareHtml.length < 100}>
+            {compareBusy ? 'Сравниваем…' : 'Сравнить'}
+          </button>
+        </div>
+        {compare && (
+          <div className="ogCompareResult">
+            <div className={`ogCompareVerdict ${compare.identical ? 'isOk' : 'isWarn'}`}>
+              <b>
+                {compare.identical
+                  ? 'разметка совпадает'
+                  : `${compare.differences.length} ${compare.differences.length === 1 ? 'расхождение' : 'расхождений'}`}
+              </b>
+              <span>
+                локально {compare.local.score} · публично {compare.public.score}
+              </span>
+            </div>
+            {compare.differences.map((entry) => (
+              <div className="ogCompareRow" key={entry.key}>
+                <b>{entry.key}</b>
+                <span>
+                  <em>локально</em>
+                  {entry.local || '—'}
+                </span>
+                <span>
+                  <em>публично</em>
+                  {entry.public || '—'}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </details>
 
       {!result ? (
         <p className="adminHint">Введите путь и нажмите «Проверить».</p>

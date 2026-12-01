@@ -712,6 +712,28 @@ async function main() {
       `найдено ${targets.data.items?.length ?? '?'} · предпросмотр ${preview.data.items ?? '?'} предметов · RTP ${preview.data.rtp ?? '?'}%`,
     );
 
+    const simulation = targetIds.length >= 3
+      ? await new Client().post<{ rolls?: number; topChance?: number; samples?: unknown[]; lossRate?: number }>(
+          '/api/admin/cases/custom/simulate',
+          { itemIds: targetIds, price: 0, rolls: 1200, seed: 'smoke' },
+          { 'x-admin-token': ADMIN_TOKEN },
+        )
+      : { status: 0, data: {} };
+    check(
+      'конструктор: рил и вероятность топ-дропа',
+      simulation.status === 200 && simulation.data.rolls === 1200 && (simulation.data.samples?.length ?? 0) === 24,
+      `прогон ${simulation.data.rolls ?? '?'} · топ ${simulation.data.topChance ?? '?'}% · без выигрыша ${simulation.data.lossRate ?? '?'}%`,
+    );
+    const templates = await new Client().get<{ templates?: unknown[]; limit?: number }>(
+      '/api/admin/cases/templates',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'конструктор: шаблоны',
+      templates.status === 200 && Array.isArray(templates.data.templates) && (templates.data.limit ?? 0) >= 10,
+      `шаблонов ${templates.data.templates?.length ?? '?'} · лимит ${templates.data.limit ?? '?'}`,
+    );
+
     const og = await new Client().get<{ score?: number; matched?: boolean; failed?: string[] }>(
       '/api/admin/og/debug?path=%2Fgames',
       { 'x-admin-token': ADMIN_TOKEN },
@@ -730,14 +752,16 @@ async function main() {
       ogBatch.status === 200 && (ogBatch.data.checked ?? 0) > 0 && (ogBatch.data.average ?? 0) >= 90,
       `${ogBatch.data.checked ?? '?'} страниц · средний ${ogBatch.data.average ?? '?'} · замечаний ${ogBatch.data.failed ?? '?'}`,
     );
-    const ledgerHistory = await new Client().get<{ summary?: { total?: number }; runs?: unknown[] }>(
+    const ledgerHistory = await new Client().get<{ summary?: { total?: number }; runs?: unknown[]; trend?: { buckets?: unknown[] } }>(
       '/api/admin/ledger/history',
       { 'x-admin-token': ADMIN_TOKEN },
     );
     check(
-      'леджер: история сверок',
-      ledgerHistory.status === 200 && typeof ledgerHistory.data.summary?.total === 'number',
-      `запусков ${ledgerHistory.data.summary?.total ?? 0}`,
+      'леджер: история и часовой тренд',
+      ledgerHistory.status === 200 &&
+        typeof ledgerHistory.data.summary?.total === 'number' &&
+        (ledgerHistory.data.trend?.buckets?.length ?? 0) === 24,
+      `запусков ${ledgerHistory.data.summary?.total ?? 0} · бакетов ${ledgerHistory.data.trend?.buckets?.length ?? 0}`,
     );
     const experiment = await new Client().get<{ groups?: unknown[]; decision?: string }>(
       '/api/admin/experiments/ftd',
@@ -747,6 +771,25 @@ async function main() {
       'A/B: отчёт первого пополнения',
       experiment.status === 200 && (experiment.data.groups?.length ?? 0) === 2 && Boolean(experiment.data.decision),
       `групп ${experiment.data.groups?.length ?? '?'} · решение ${experiment.data.decision ?? '?'}`,
+    );
+
+    const funnel = await new Client().get<{ minValue?: number; conversion?: number; usersWithInventory?: number }>(
+      '/api/admin/withdrawals/funnel',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'вывод: воронка и застрявшая стоимость',
+      funnel.status === 200 && (funnel.data.minValue ?? 0) > 0 && typeof funnel.data.conversion === 'number',
+      `минимум ${funnel.data.minValue ?? '?'} · дошли до заявки ${funnel.data.conversion ?? '?'}% · с инвентарём ${funnel.data.usersWithInventory ?? '?'}`,
+    );
+    const streakReport = await new Client().get<{ claims?: number; readyNow?: number; shareOfGgr30?: number }>(
+      '/api/admin/streak/report',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'серия: экономика наград',
+      streakReport.status === 200 && typeof streakReport.data.claims === 'number',
+      `наград ${streakReport.data.claims ?? '?'} · готовы ${streakReport.data.readyNow ?? '?'} · ${streakReport.data.shareOfGgr30 ?? '?'}% GGR`,
     );
 
     const macros = await new Client().get<{ macros?: { label?: string; text?: string }[] }>(

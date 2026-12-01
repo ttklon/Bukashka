@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
   Copy,
+  Download,
   History,
   Eye,
   EyeOff,
+  Film,
   Hammer,
+  LayoutTemplate,
   Pencil,
   Plus,
   RefreshCw,
@@ -16,6 +19,7 @@ import {
   Sparkles,
   Trash2,
   TriangleAlert,
+  Upload,
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api.ts';
@@ -105,6 +109,45 @@ interface CustomPayload {
   targetRtp: number;
 }
 
+interface CaseTemplateRow {
+  id: string;
+  name: string;
+  itemIds: string[];
+  price: number;
+  items: CustomItem[];
+  count: number;
+  ev: number;
+  rtp: number;
+  missing: number;
+}
+
+interface SimulationSample {
+  id: string;
+  name: string;
+  image: string;
+  price: number;
+  tier: string;
+  multiple: number;
+}
+
+interface Simulation {
+  rolls: number;
+  price: number;
+  topName: string;
+  topPrice: number;
+  topChance: number;
+  topHits: number;
+  averageDrop: number;
+  medianMultiple: number;
+  p90Multiple: number;
+  lossRate: number;
+  profitRate: number;
+  best: SimulationSample | null;
+  worst: SimulationSample | null;
+  samples: SimulationSample[];
+  rtp: number;
+}
+
 interface Preview {
   items: number;
   ev: number;
@@ -138,6 +181,9 @@ export function AdminCases({ token }: { token: string }) {
   const { toast } = useApp();
   const [data, setData] = useState<CaseHealthPayload | null>(null);
   const [custom, setCustom] = useState<CustomPayload | null>(null);
+  const [templates, setTemplates] = useState<CaseTemplateRow[]>([]);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
 
@@ -156,16 +202,20 @@ export function AdminCases({ token }: { token: string }) {
   const [historyId, setHistoryId] = useState<string | null>(null);
   const [historyRows, setHistoryRows] = useState<CaseRevisionRow[]>([]);
   const [historyBusy, setHistoryBusy] = useState(false);
+  const [simulation, setSimulation] = useState<Simulation | null>(null);
+  const [simBusy, setSimBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      const [health, customData] = await Promise.all([
+      const [health, customData, templateData] = await Promise.all([
         api.get<CaseHealthPayload>('/api/admin/cases/health', { 'x-admin-token': token }),
         api.get<CustomPayload>('/api/admin/cases/custom', { 'x-admin-token': token }),
+        api.get<{ templates: CaseTemplateRow[] }>('/api/admin/cases/templates', { 'x-admin-token': token }),
       ]);
       setData(health);
       setCustom(customData);
+      setTemplates(templateData.templates);
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'RTP-контроль не загрузился', 'error');
     }
@@ -418,6 +468,98 @@ export function AdminCases({ token }: { token: string }) {
     }
   };
 
+  const saveTemplate = async () => {
+    if (selected.length < 3) {
+      toast('Сначала добавьте минимум 3 предмета', 'info');
+      return;
+    }
+    const templateName = window.prompt('Название шаблона', name.trim() || 'Шаблон кейса');
+    if (!templateName) return;
+    setBusy('template');
+    try {
+      await api.post(
+        '/api/admin/cases/templates',
+        { name: templateName, itemIds: selected.map((item) => item.id), price: Number(price) || 0 },
+        { 'x-admin-token': token },
+      );
+      await load();
+      toast(`Шаблон «${templateName.trim()}» сохранён`, 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Шаблон не сохранился', 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const applyTemplate = (templateId: string) => {
+    const template = templates.find((entry) => entry.id === templateId);
+    if (!template) return;
+    setSelected(template.items.map((item) => ({ ...item })));
+    setPrice(template.price ? String(template.price) : '');
+    setQuery('');
+    setResults([]);
+    setSimulation(null);
+    toast(`Шаблон «${template.name}» загружен: ${template.count} предметов`, 'ok');
+  };
+
+  const runSimulation = async () => {
+    if (selected.length < (custom?.limits.itemsMin ?? 3)) return;
+    setSimBusy(true);
+    try {
+      const payload = await api.post<Simulation>(
+        '/api/admin/cases/custom/simulate',
+        { itemIds: selected.map((item) => item.id), price: Number(price) || 0, rolls: 5000, seed: `case-${editId ?? 'new'}` },
+        { 'x-admin-token': token },
+      );
+      setSimulation(payload);
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Симуляция не прошла', 'error');
+    } finally {
+      setSimBusy(false);
+    }
+  };
+
+  const importFile = async (file: File | null) => {
+    if (!file) return;
+    setImportBusy(true);
+    try {
+      const data = await file.text();
+      const format = file.name.toLowerCase().endsWith('.json') ? 'json' : 'csv';
+      const result = await api.post<{ created: { name: string }[]; skipped: { name: string; reason: string }[]; unresolved: string[]; errors: string[] }>(
+        '/api/admin/cases/custom/import',
+        { format, data, name: name.trim() || undefined },
+        { 'x-admin-token': token },
+      );
+      await load();
+      const extra = result.skipped.length ? ` · пропущено ${result.skipped.length}` : '';
+      toast(`Импортировано ${result.created.length} кейсов${extra}`, result.created.length ? 'ok' : 'info');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Импорт не прошёл', 'error');
+    } finally {
+      setImportBusy(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const exportCases = async () => {
+    setBusy('export');
+    try {
+      const payload = await api.get<unknown>('/api/admin/cases/custom/export', { 'x-admin-token': token });
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `bubs-cases-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast('Экспорт готов: JSON со всеми своими кейсами', 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Экспорт не получился', 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const remove = async (row: CustomCaseRow) => {
     if (!window.confirm(`Удалить «${row.name}»? Открыть его будет нельзя, старые дропы останутся в инвентаре.`)) return;
     setBusy(row.id);
@@ -431,6 +573,10 @@ export function AdminCases({ token }: { token: string }) {
       setBusy(null);
     }
   };
+
+  useEffect(() => {
+    setSimulation(null);
+  }, [selected, price]);
 
   const rows = data ? (showAll ? data.cases : data.cases.filter((row) => row.status !== 'ok' || row.override || row.custom)) : [];
   const attention = data ? data.summary.high + data.summary.low + data.summary.invalid : 0;
@@ -577,9 +723,24 @@ export function AdminCases({ token }: { token: string }) {
                     {custom.cases.length} из {custom.limits.max} · черновик не виден игрокам
                   </span>
                 </div>
-                <button className="btn btnSm" onClick={startCreate}>
-                  <Plus size={13} /> Новый
-                </button>
+                <div className="adminHeadActions">
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept=".csv,.json,text/csv,application/json"
+                    className="visuallyHidden"
+                    onChange={(event) => void importFile(event.target.files?.[0] ?? null)}
+                  />
+                  <button className="btn btnSm" onClick={() => fileRef.current?.click()} disabled={importBusy}>
+                    <Upload size={13} /> {importBusy ? 'Импорт…' : 'Импорт'}
+                  </button>
+                  <button className="btn btnSm" onClick={() => void exportCases()} disabled={busy === 'export' || !custom.cases.length}>
+                    <Download size={13} /> Экспорт
+                  </button>
+                  <button className="btn btnSm" onClick={startCreate}>
+                    <Plus size={13} /> Новый
+                  </button>
+                </div>
               </div>
               {custom.cases.length === 0 ? (
                 <p className="adminHint">
@@ -713,6 +874,26 @@ export function AdminCases({ token }: { token: string }) {
             </label>
           </div>
 
+          <div className="caseBuilderTools">
+            <label className="caseBuilderTool">
+              <LayoutTemplate size={13} />
+              <select value="" onChange={(event) => applyTemplate(event.target.value)} aria-label="Загрузить шаблон">
+                <option value="">Шаблон…</option>
+                {templates.map((template) => (
+                  <option value={template.id} key={template.id}>
+                    {template.name} · {template.count} шт.
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button className="btn btnSm" onClick={() => void saveTemplate()} disabled={selected.length < 3 || busy === 'template'}>
+              Сохранить как шаблон
+            </button>
+            <button className="btn btnSm" onClick={() => void runSimulation()} disabled={selected.length < 3 || simBusy}>
+              <Film size={13} /> {simBusy ? 'Крутим…' : 'Прокрутить 5 000'}
+            </button>
+          </div>
+
           <div className="caseBuilderSelected">
             <div className="caseBuilderSubhead">
               <span>Предметы</span>
@@ -824,6 +1005,56 @@ export function AdminCases({ token }: { token: string }) {
               <TriangleAlert size={14} aria-hidden="true" /> {warning}
             </p>
           ))}
+
+          {simulation && (
+            <div className="caseSim" aria-label="Предпросмотр рила">
+              <div className="caseSimHead">
+                <div>
+                  <b>Рил на {simulation.rolls.toLocaleString('ru-RU')} открытий</b>
+                  <span>
+                    топ «{simulation.topName}» — {simulation.topChance}% · выпал {simulation.topHits} раз
+                  </span>
+                </div>
+                <button className="btn btnSm" onClick={() => void runSimulation()} disabled={simBusy}>
+                  {simBusy ? 'Крутим…' : 'Ещё прогон'}
+                </button>
+              </div>
+              <div className="caseSimReel">
+                {simulation.samples.map((sample, index) => (
+                  <div className={`caseSimDrop ${sample.multiple >= 1 ? 'isProfit' : ''}`} key={`${sample.id}-${index}`} title={`${sample.name} · ${money(sample.price)}`}>
+                    <img src={sample.image} alt="" loading="lazy" />
+                    <span>×{sample.multiple}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="caseSimStats">
+                <span>
+                  медиана <b>×{simulation.medianMultiple}</b>
+                </span>
+                <span>
+                  p90 <b>×{simulation.p90Multiple}</b>
+                </span>
+                <span>
+                  без выигрыша <b>{simulation.lossRate}%</b>
+                </span>
+                <span>
+                  в плюсе <b>{simulation.profitRate}%</b>
+                </span>
+                <span>
+                  средний дроп <b>{money(simulation.averageDrop)}</b>
+                </span>
+                <span>
+                  RTP <b>{simulation.rtp}%</b>
+                </span>
+              </div>
+              <p className="adminHint">
+                Детерминированный прогон: одинаковый состав и сид дают тот же результат. Лучший дроп{' '}
+                {simulation.best ? `${simulation.best.name} (${money(simulation.best.price)})` : '—'}, худший{' '}
+                {simulation.worst ? `${simulation.worst.name} (${money(simulation.worst.price)})` : '—'}. Рилы не
+                выплачиваются — это проверка ощущения кейса до публикации.
+              </p>
+            </div>
+          )}
 
           <div className="caseBuilderFoot">
             <p className="adminHint">

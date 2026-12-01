@@ -7,7 +7,9 @@ import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { AdminCases } from './AdminCases.tsx';
 import { AdminLedger } from './AdminLedger.tsx';
+import { AdminWithdrawFunnel } from './AdminWithdrawFunnel.tsx';
 import { AdminExperiments } from './AdminExperiments.tsx';
+import { AdminStreakReport } from './AdminStreakReport.tsx';
 import { AdminOg } from './AdminOg.tsx';
 import { SupportMacros } from './SupportMacros.tsx';
 import { insertSupportMacro } from '../../shared/support.ts';
@@ -1888,6 +1890,8 @@ export function Admin() {
 
           <AdminExperiments token={token} />
 
+          <AdminStreakReport token={token} />
+
           <AdminOg token={token} />
 
           {gifts && (
@@ -2485,6 +2489,7 @@ export function Admin() {
                   активных: {withdrawals.filter((entry) => entry.status === 'pending' || entry.status === 'hold' || entry.status === 'sent').length}
                 </span>
               </div>
+              <AdminWithdrawFunnel token={token} />
               <div className="adminNoteGrid">
                 <label className="field adminNoteField">
                   <span>Ссылка на обмен (для «оффер отправлен»)</span>

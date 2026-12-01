@@ -27,6 +27,10 @@ export interface OwnerDigestInput {
   pendingDeposits: number;
   kycPending: number;
   openTickets: number;
+  /** Строки здоровья: OG, леджер, серия. Пустые не печатаются. */
+  ogStatus?: string;
+  ledgerStatus?: string;
+  streakStatus?: string;
   alerts?: string[];
   adminUrl?: string;
 }
@@ -65,6 +69,13 @@ export function buildOwnerDigest(input: OwnerDigestInput): string {
   }
   if ((input.giftCost7d ?? 0) > 0) {
     lines.push(`подарки 7 дн: ${n(input.giftCost7d ?? 0)} · ${(Number(input.giftShare7d) || 0).toFixed(1)}% оборота`);
+  }
+  if (input.ogStatus || input.ledgerStatus || input.streakStatus) {
+    lines.push('');
+    for (const status of [input.ogStatus, input.ledgerStatus, input.streakStatus]) {
+      const line = String(status ?? '').trim();
+      if (line) lines.push(line);
+    }
   }
   lines.push(
     '',

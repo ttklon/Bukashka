@@ -382,6 +382,145 @@ export function previewCustomCase(itemIds: string[], price = 0): {
   };
 }
 
+/** Карточки предметов по id — для шаблонов и импорта, без полного кейса. */
+export function customCaseItems(itemIds: string[]): {
+  id: string;
+  name: string;
+  image: string;
+  price: number;
+  tier: Rarity;
+}[] {
+  const seen = new Set<string>();
+  const items = [];
+  for (const itemId of itemIds) {
+    if (seen.has(itemId)) continue;
+    const skin = skinsById.get(itemId);
+    if (!skin) continue;
+    seen.add(itemId);
+    const wear = wearFromFloat(stableUnit(`${skin.id}:float`));
+    items.push({ id: skin.id, name: skin.name, image: skin.image, price: Math.round(priceFor(skin, wear)), tier: customTier(skin) });
+  }
+  return items;
+}
+
+/** CSV может содержать id или точное название — второе ищем по каталогу. */
+export function findSkinByRef(ref: string): Skin | null {
+  const value = String(ref ?? '').trim();
+  if (!value) return null;
+  const byId = skinsById.get(value);
+  if (byId) return byId;
+  const needle = value.toLowerCase();
+  for (const skin of skinsById.values()) {
+    if (skin.name.toLowerCase() === needle) return skin;
+  }
+  return null;
+}
+
+export interface CaseSimulationSample {
+  id: string;
+  name: string;
+  image: string;
+  price: number;
+  tier: Rarity;
+  multiple: number;
+}
+
+export interface CaseSimulation {
+  rolls: number;
+  price: number;
+  topName: string;
+  topPrice: number;
+  topChance: number;
+  topHits: number;
+  averageDrop: number;
+  medianMultiple: number;
+  p90Multiple: number;
+  lossRate: number;
+  profitRate: number;
+  best: CaseSimulationSample | null;
+  worst: CaseSimulationSample | null;
+  samples: CaseSimulationSample[];
+}
+
+/**
+ * Детерминированный прогон рила: тот же сид — тот же результат, поэтому
+ * владелец может сравнить два набора предметов, не ловя случайность.
+ */
+export function simulateCustomCase(
+  itemIds: string[],
+  price: number,
+  rolls = 5000,
+  seed = 'admin-preview',
+): CaseSimulation {
+  const skins = [...new Set(itemIds.map((id) => skinsById.get(id)).filter((skin): skin is Skin => Boolean(skin)))];
+  if (!skins.length) {
+    return {
+      rolls: 0, price: 0, topName: '', topPrice: 0, topChance: 0, topHits: 0,
+      averageDrop: 0, medianMultiple: 0, p90Multiple: 0, lossRate: 0, profitRate: 0,
+      best: null, worst: null, samples: [],
+    };
+  }
+  const record = assembleCase(
+    { id: 'preview', name: 'preview', image: '', released: '', accent: CUSTOM_ACCENTS[0], custom: true },
+    skins,
+    Math.max(1, Math.round(price)),
+    0.94,
+    customTier,
+    1,
+  );
+  const count = Math.max(100, Math.min(20_000, Math.round(rolls)));
+  const top = record.contents.reduce((best, item) => (item.price > best.price ? item : best), record.contents[0]);
+  let topHits = 0;
+  let total = 0;
+  let losses = 0;
+  let profits = 0;
+  const multiples: number[] = [];
+  const samples: CaseSimulationSample[] = [];
+  let bestSample: CaseSimulationSample | null = null;
+  let worstSample: CaseSimulationSample | null = null;
+  for (let index = 0; index < count; index += 1) {
+    const tier = Math.floor(stableUnit(`${seed}:${index}:tier`) * 0xffff_ffff).toString(16).padStart(8, '0');
+    const item = Math.floor(stableUnit(`${seed}:${index}:item`) * 0xffff_ffff).toString(16).padStart(8, '0');
+    const pick = pickCaseItem(record.contents, `${tier}${item}`);
+    if (!pick) continue;
+    const multiple = record.price > 0 ? Math.round((pick.price / record.price) * 100) / 100 : 0;
+    total += pick.price;
+    multiples.push(multiple);
+    if (pick.price < record.price) losses += 1;
+    if (pick.price > record.price) profits += 1;
+    if (pick.skin.id === top.skin.id) topHits += 1;
+    if (!bestSample || pick.price > bestSample.price) {
+      bestSample = { id: pick.skin.id, name: pick.skin.name, image: pick.skin.image, price: pick.price, tier: pick.tier, multiple };
+    }
+    if (!worstSample || pick.price < worstSample.price) {
+      worstSample = { id: pick.skin.id, name: pick.skin.name, image: pick.skin.image, price: pick.price, tier: pick.tier, multiple };
+    }
+    if (samples.length < 24) {
+      samples.push({ id: pick.skin.id, name: pick.skin.name, image: pick.skin.image, price: pick.price, tier: pick.tier, multiple });
+    }
+  }
+  multiples.sort((a, b) => a - b);
+  const median = multiples.length ? multiples[Math.floor(multiples.length / 2)] : 0;
+  const p90 = multiples.length ? multiples[Math.min(multiples.length - 1, Math.floor(multiples.length * 0.9))] : 0;
+  const achieved = multiples.length;
+  return {
+    rolls: achieved,
+    price: record.price,
+    topName: top.skin.name,
+    topPrice: top.price,
+    topChance: Math.round((top.chance ?? 0) * 10000) / 100,
+    topHits,
+    averageDrop: achieved ? Math.round((total / achieved) * 100) / 100 : 0,
+    medianMultiple: median,
+    p90Multiple: p90,
+    lossRate: achieved ? Math.round((losses / achieved) * 1000) / 10 : 0,
+    profitRate: achieved ? Math.round((profits / achieved) * 1000) / 10 : 0,
+    best: bestSample,
+    worst: worstSample,
+    samples,
+  };
+}
+
 export function findCustomCase(id: string): CaseRecord | null {
   return customRecords.get(id) ?? null;
 }

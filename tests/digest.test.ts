@@ -80,3 +80,17 @@ test('дайджест: партнёрская неделя показывает
   assert.match(text, /партнёрка 7 дн: \+4 · 2 с депозитом · выплаты 180 · канал twitch/);
   assert.doesNotMatch(buildOwnerDigest(base), /партнёрка 7 дн/);
 });
+
+test('дайджест: здоровье OG, леджера и серии печатается только при наличии', () => {
+  const quiet = buildOwnerDigest(base);
+  assert.doesNotMatch(quiet, /OG |леджер:|серия:/);
+  const text = buildOwnerDigest({
+    ...base,
+    ogStatus: 'OG 52/52 · средний 100 · замечаний 0',
+    ledgerStatus: 'леджер: совпадение 100% за 24 ч',
+    streakStatus: 'серия: наград 3 · 150 капель',
+  });
+  assert.match(text, /OG 52\/52/);
+  assert.match(text, /совпадение 100%/);
+  assert.match(text, /серия: наград 3/);
+});

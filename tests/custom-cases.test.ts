@@ -11,6 +11,7 @@ import {
   getCase,
   listCases,
   previewCustomCase,
+  simulateCustomCase,
   syncCustomCases,
   type CustomCaseSpec,
 } from '../src/shared/catalog.ts';
@@ -109,4 +110,15 @@ test('реестр: невалидные кейсы и лишние сверх �
   } finally {
     syncCustomCases([]);
   }
+});
+
+test('симулятор: детерминированный рил и вероятность топ-дропа', () => {
+  const first = simulateCustomCase(ITEMS, 90, 3000, 'seed-a');
+  const second = simulateCustomCase(ITEMS, 90, 3000, 'seed-a');
+  assert.equal(first.rolls, 3000);
+  assert.equal(first.topHits, second.topHits);
+  assert.equal(first.topChance > 0, true);
+  assert.equal(first.samples.length, 24);
+  assert.ok(first.lossRate > 50);
+  assert.ok(first.medianMultiple > 0);
 });

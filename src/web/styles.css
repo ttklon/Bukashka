@@ -5481,6 +5481,97 @@ button.adminRow.active {
   list-style: none;
 }
 
+.withdrawFunnel {
+  display: grid;
+  gap: 0.55rem;
+  margin-block: 0.7rem;
+  padding: 0.6rem 0.65rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.withdrawFunnelHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.7rem;
+}
+.withdrawFunnelHead > div {
+  display: grid;
+  gap: 0.08rem;
+}
+.withdrawFunnelHead h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0;
+  font-size: 0.72rem;
+}
+.withdrawFunnelHead span {
+  color: var(--muted);
+  font-size: 0.57rem;
+}
+.withdrawFunnelCards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+.withdrawFunnelCards > div {
+  display: grid;
+  gap: 0.08rem;
+  padding: 0.4rem 0.45rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-xs);
+  background: var(--bg-lift);
+}
+.withdrawFunnelCards span {
+  color: var(--muted);
+  font-size: 0.53rem;
+  line-height: 1.3;
+}
+.withdrawFunnelCards b {
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+.withdrawFunnelCards em {
+  color: var(--muted);
+  font-size: 0.52rem;
+  font-style: normal;
+}
+.withdrawFunnelBuckets {
+  display: grid;
+  gap: 0.22rem;
+}
+.withdrawFunnelBucket {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) 26px 64px;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: 0.56rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.withdrawFunnelBucket b {
+  color: var(--ink);
+  font-size: 0.6rem;
+  text-align: right;
+}
+.withdrawFunnelBucket em {
+  font-style: normal;
+  text-align: right;
+}
+.withdrawFunnelBar {
+  height: 5px;
+  border-radius: 99px;
+  background: var(--line-soft);
+  overflow: hidden;
+}
+.withdrawFunnelBar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--amber);
+}
 .withdrawRow {
   display: grid;
   grid-template-columns: 46px minmax(0, 1fr) auto auto;
@@ -5645,6 +5736,9 @@ button.adminRow.active {
 }
 
 @media (max-width: 720px) {
+  .withdrawFunnelCards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .withdrawRow {
     grid-template-columns: 40px minmax(0, 1fr) auto;
     grid-template-areas:
@@ -19767,6 +19861,114 @@ html.isStreamOverlay body {
 .caseRevisionRow .btn {
   white-space: nowrap;
 }
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.caseBuilderTools {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.caseBuilderTool {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  background: var(--bg-lift);
+  color: var(--muted);
+}
+.caseBuilderTool select {
+  max-width: 24ch;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.6rem;
+}
+.caseSim {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.55rem 0.6rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.caseSimHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.caseSimHead > div {
+  display: grid;
+  gap: 0.08rem;
+}
+.caseSimHead b {
+  font-size: 0.68rem;
+}
+.caseSimHead span {
+  color: var(--muted);
+  font-size: 0.56rem;
+}
+.caseSimReel {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding-block: 0.15rem;
+  scrollbar-width: thin;
+}
+.caseSimDrop {
+  position: relative;
+  flex: 0 0 54px;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-xs);
+  background: var(--bg-lift);
+}
+.caseSimDrop.isProfit {
+  border-color: color-mix(in srgb, var(--mint) 36%, var(--line));
+}
+.caseSimDrop img {
+  max-width: 82%;
+  max-height: 74%;
+  object-fit: contain;
+}
+.caseSimDrop span {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  padding: 0 2px;
+  border-radius: 2px;
+  background: rgb(0 0 0 / 0.58);
+  color: var(--ink);
+  font-size: 0.48rem;
+  font-variant-numeric: tabular-nums;
+}
+.caseSimStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.7rem;
+  color: var(--muted);
+  font-size: 0.55rem;
+  font-variant-numeric: tabular-nums;
+}
+.caseSimStats b {
+  color: var(--ink);
+  font-size: 0.65rem;
+}
 .caseBuilder {
   display: grid;
   gap: 0.7rem;
@@ -19998,6 +20200,16 @@ html.isStreamOverlay body {
   .caseBuilderForm {
     grid-template-columns: minmax(0, 1fr);
   }
+  .caseBuilderTools {
+    align-items: stretch;
+  }
+  .caseBuilderTool {
+    flex: 1 1 100%;
+  }
+  .caseBuilderTool select {
+    max-width: none;
+    flex: 1;
+  }
   .caseBuilderRow {
     grid-template-columns: 40px minmax(0, 1fr);
   }
@@ -20082,6 +20294,72 @@ html.isStreamOverlay body {
   font-weight: 700;
   text-align: end;
   font-variant-numeric: tabular-nums;
+}
+.ledgerTrend {
+  display: grid;
+  gap: 0.25rem;
+  margin-block: 0.5rem 0.8rem;
+  padding: 0.5rem 0.55rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.ledgerTrendAlert {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+  font-size: 0.6rem;
+  color: var(--muted);
+}
+.ledgerTrendAlert b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ledgerTrendAlert.is-warn span {
+  color: var(--amber);
+}
+.ledgerTrendAlert.is-critical span {
+  color: var(--danger);
+}
+.ledgerTrendAlert.is-ok span {
+  color: var(--mint);
+}
+.ledgerTrendBars {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  align-items: end;
+  gap: 2px;
+  height: 46px;
+  padding-block: 2px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.ledgerTrendBars span {
+  display: flex;
+  align-items: end;
+  height: 100%;
+  border-radius: 2px 2px 0 0;
+  background: transparent;
+}
+.ledgerTrendBars i {
+  display: block;
+  width: 100%;
+  min-height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: var(--line);
+}
+.ledgerTrendBars span.isOk i {
+  background: var(--mint);
+  opacity: 0.65;
+}
+.ledgerTrendBars span.isBad i {
+  background: var(--danger);
+}
+.ledgerTrendLegend {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 0.5rem;
 }
 .ledgerRuns {
   display: grid;
@@ -20278,6 +20556,72 @@ html.isStreamOverlay body {
 .experimentProgress {
   color: var(--amber) !important;
   font-variant-numeric: tabular-nums;
+}
+.adminStreak h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.streakCards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+.streakCards > div {
+  display: grid;
+  gap: 0.08rem;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-xs);
+  background: var(--bg-lift);
+}
+.streakCards span {
+  color: var(--muted);
+  font-size: 0.55rem;
+}
+.streakCards b {
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+.streakCards em {
+  color: var(--muted);
+  font-size: 0.52rem;
+  font-style: normal;
+}
+.streakCohorts {
+  display: grid;
+  gap: 0.25rem;
+  margin-block-start: 0.6rem;
+}
+.streakCohort {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) 26px 56px 60px;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: 0.56rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.streakCohort b {
+  color: var(--ink);
+  text-align: right;
+}
+.streakCohort em,
+.streakCohort small {
+  font-style: normal;
+  text-align: right;
+}
+.streakBar {
+  height: 5px;
+  border-radius: 99px;
+  background: var(--line-soft);
+  overflow: hidden;
+}
+.streakBar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--gold);
 }
 .experimentHistory {
   display: grid;
@@ -20549,6 +20893,94 @@ html.isStreamOverlay body {
 .ogCheck.isInfo {
   color: var(--amber);
 }
+.ogCompare {
+  margin-block-end: 0.8rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.ogCompare summary {
+  cursor: pointer;
+  color: var(--ink-dim);
+  font-size: 0.62rem;
+}
+.ogCompare[open] summary {
+  margin-block-end: 0.45rem;
+}
+.ogCompare textarea {
+  width: 100%;
+  min-height: 90px;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.56rem;
+  resize: vertical;
+}
+.ogCompareFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block-start: 0.35rem;
+}
+.ogCompareFoot span {
+  color: var(--muted);
+  font-size: 0.55rem;
+  font-variant-numeric: tabular-nums;
+}
+.ogCompareResult {
+  display: grid;
+  gap: 0.25rem;
+  margin-block-start: 0.5rem;
+}
+.ogCompareVerdict {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.35rem 0.45rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-xs);
+  font-size: 0.6rem;
+}
+.ogCompareVerdict.isOk {
+  color: var(--mint);
+}
+.ogCompareVerdict.isWarn {
+  color: var(--amber);
+}
+.ogCompareVerdict b {
+  font-size: 0.65rem;
+}
+.ogCompareRow {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.4rem;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-xs);
+  background: var(--bg-lift);
+  font-size: 0.55rem;
+}
+.ogCompareRow b {
+  font-size: 0.58rem;
+}
+.ogCompareRow span {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink-dim);
+}
+.ogCompareRow em {
+  color: var(--muted);
+  font-size: 0.48rem;
+  font-style: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
 .ogBatch {
   display: grid;
   gap: 0.5rem;
@@ -20746,4 +21178,31 @@ html.isStreamOverlay body {
   font-size: 0.58rem;
   font-style: normal;
   white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .withdrawFunnelCards,
+  .streakCards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ogCompareRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ogBatchRow {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+  .ogBatchFail,
+  .ogBatchPass {
+    grid-column: 2;
+    max-width: none;
+  }
+  .streakCohort {
+    grid-template-columns: 44px minmax(0, 1fr) 24px 52px;
+  }
+  .streakCohort small {
+    display: none;
+  }
+  .caseSimStats {
+    gap: 0.2rem 0.5rem;
+  }
 }
