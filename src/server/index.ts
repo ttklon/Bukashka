@@ -674,7 +674,7 @@ app.addHook('onSend', async (req, reply, payload) => {
     )
   ) {
     reply.header('Cache-Control', 'private, no-store');
-    reply.header('Vary', 'Cookie, Authorization');
+    reply.header('Vary', 'Cookie, Authorization, Accept-Encoding');
   }
   reply.header('X-Content-Type-Options', 'nosniff');
   // /overlay встраивается только в наш же /stream; страницы — только в превью
