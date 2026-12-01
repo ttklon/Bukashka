@@ -6,7 +6,7 @@
  * который заходит вечером, не теряет прогресс из-за дрейфа 24-часового кулдауна.
  */
 export const STREAK_REWARD_DAYS = 7;
-export const STREAK_REWARD_DEFAULT = 50;
+export const STREAK_REWARD_DEFAULT = 20;
 export const STREAK_REWARD_MAX = 500;
 
 const dayNumber = (value: string): number | null => {

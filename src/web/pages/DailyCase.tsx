@@ -300,7 +300,7 @@ export function DailyCase() {
               </div>
               <h2>{result.item.item.name}</h2>
               <p>
-                {result.item.item.wear} · {money(result.item.item.price)} капель · nonce {result.nonce}
+                {result.item.item.wear} · {money(result.item.item.price)} капель
               </p>
               <div className="dailyWinActions">
                 <Link className="btn btnGreen" to="/inventory">

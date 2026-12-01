@@ -3,7 +3,7 @@ import { Check, ShieldCheck, X } from 'lucide-react';
 import type { CaseDetails, Item, OpenBatchResult, OpenResult, Rarity } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { Link, navigate } from '../lib/router.tsx';
-import { dateRu, floatText, money, percent, RARITY_RU, RARITY_TINT, shortName, WEAR_RU } from '../lib/format.ts';
+import { dateRu, floatText, money, RARITY_RU, RARITY_TINT, shortName, WEAR_RU } from '../lib/format.ts';
 import { tick, winSound } from '../lib/sound.ts';
 import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
@@ -353,9 +353,6 @@ function OpeningOverlay({
                 <div className="resultMeta">
                   <span>{WEAR_RU[result.item.item.wear] ?? result.item.item.wear}</span>
                   <span>float {floatText(result.item.item.float)}</span>
-                  <span>
-                    шанс {percent(data.contents.find((entry) => entry.skin.id === result.item.item.id)?.chance ?? 0)}
-                  </span>
                   <Coins value={result.item.item.price} size={12} />
                 </div>
                 {result.guarantee && (
@@ -494,7 +491,6 @@ export function CasePage({ id }: { id: string }) {
   const grouped = TIER_ORDER.map((tier) => ({
     tier,
     items: data.contents.filter((item) => item.tier === tier),
-    odds: data.odds.find((odd) => odd.tier === tier),
   })).filter((group) => group.items.length > 0);
 
   return (
@@ -620,7 +616,7 @@ export function CasePage({ id }: { id: string }) {
       <div className="contentsHead">
         <h2>Содержимое кейса</h2>
         <p className="evNote">
-          Шансы по Valve · {data.contents.length} предметов
+          {data.contents.length} предметов · цена окончательная
         </p>
       </div>
 
@@ -629,18 +625,17 @@ export function CasePage({ id }: { id: string }) {
           <article className="lootCard" key={entry.skin.id} style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}>
             <img src={entry.skin.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
             <span className="lootName">{shortName(entry.skin.name)}</span>
-            <span className="lootChance">{percent(entry.chance)}</span>
             <Coins className="lootPrice" value={entry.price} size={10} />
           </article>
         ))}
       </div>
 
-      <div className="oddsRow">
-        {grouped.map(({ tier, odds }) => (
-          <span key={tier} className="oddsChip">
+      <div className="tierRail" aria-label="Редкости в кейсе">
+        {grouped.map(({ tier, items }) => (
+          <span key={tier} className="tierChip">
             <span className="swatch" style={{ ['--tier' as string]: RARITY_TINT[tier] }} aria-hidden="true" />
             {RARITY_RU[tier]}
-            <b>{odds ? percent(odds.chance) : '—'}</b>
+            <b>{items.length} шт.</b>
           </span>
         ))}
       </div>
@@ -648,7 +643,8 @@ export function CasePage({ id }: { id: string }) {
       <ul className="noteList caseNotes">
         <li>
           <Check size={15} aria-hidden="true" />
-          Шансы официальные, из игры. Ставки нет — только фиксированная цена кейса.
+          Состав и вероятности открыты до покупки — на <Link to="/fair">странице правил</Link>. Ставки нет, только
+          фиксированная цена кейса.
         </li>
         <li>
           <Check size={15} aria-hidden="true" />
@@ -661,7 +657,7 @@ export function CasePage({ id }: { id: string }) {
         <li>
           <Check size={15} aria-hidden="true" />
           Новичкам: если первый платный кейс вернёт меньше {economy.firstCaseGuaranteePercent}% цены, разницу
-          зачислим на баланс — один раз на профиль.
+          зачислим на баланс — один раз на профиль, не больше {economy.firstCaseGuaranteeMax} капель.
         </li>
       </ul>
 

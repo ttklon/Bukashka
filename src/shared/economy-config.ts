@@ -10,7 +10,7 @@
  * а 6 остаются площадке до бонусов и рейкбека.
  */
 
-import { FIRST_CASE_GUARANTEE_PERCENT } from './first-case.ts';
+import { FIRST_CASE_GUARANTEE_MAX, FIRST_CASE_GUARANTEE_PERCENT } from './first-case.ts';
 
 export type CasePriceMode = 'catalog' | 'target-rtp';
 
@@ -74,15 +74,15 @@ export const DEFAULT_ECONOMY: EconomyConfig = {
   wheelEdge: 0.05,
   contractBandLow: 0.6,
   contractBandHigh: 1.2,
-  dailyBonus: 150,
-  welcomeBonus: 300,
-  depositBonusPercent: 10,
-  depositBonusMax: 5000,
-  rakebackPercent: 0.5,
-  levelReward: 100,
+  dailyBonus: 20,
+  welcomeBonus: 50,
+  depositBonusPercent: 5,
+  depositBonusMax: 1500,
+  rakebackPercent: 0.3,
+  levelReward: 25,
   vipBoost: 1,
-  referralPercent: 5,
-  referralL2Percent: 2,
+  referralPercent: 3,
+  referralL2Percent: 1,
   updatedAt: null,
   updatedBy: null,
 };
@@ -228,5 +228,6 @@ export function publicEconomy(config: EconomyConfig) {
     referralPercent: config.referralPercent,
     referralL2Percent: config.referralL2Percent,
     firstCaseGuaranteePercent: FIRST_CASE_GUARANTEE_PERCENT,
+    firstCaseGuaranteeMax: FIRST_CASE_GUARANTEE_MAX,
   };
 }

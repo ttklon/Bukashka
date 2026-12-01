@@ -365,7 +365,7 @@ export function Profile() {
         <Link to="/fair">
           <ShieldCheck size={16} aria-hidden="true" />
           <span>Честность</span>
-          <em>сиды и nonce</em>
+          <em>правила и вероятности</em>
           <ArrowRight size={14} aria-hidden="true" />
         </Link>
       </nav>

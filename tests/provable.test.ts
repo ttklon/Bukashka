@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { test } from 'node:test';
 import { drawItem, listCases, rawCase } from '../src/shared/catalog.ts';
-import { pickCaseItem, pickTier, unitFromHex, wearFromFloat } from '../src/shared/provable.ts';
+import { TIER_WEIGHTS, pickCaseItem, pickTier, unitFromHex, wearFromFloat } from '../src/shared/provable.ts';
 import { hmac256 } from '../src/shared/rng.ts';
 
 const rolls = [
@@ -43,6 +43,23 @@ test('полосы редкости и float на границах', () => {
   const low = pickTier(record.contents, '00000000ffffffff');
   const high = pickTier(record.contents, 'ffffffffffffffff');
   assert.notEqual(low, high);
+});
+
+test('веса редкостей — собственные и нормируются на неполном кейсе', () => {
+  const total = TIER_WEIGHTS.reduce((sum, entry) => sum + entry.weight, 0);
+  assert.ok(Math.abs(total - 1) < 1e-9, `сумма весов ${total}`);
+  assert.deepEqual(
+    TIER_WEIGHTS.map((entry) => entry.weight),
+    [0.8, 0.155, 0.034, 0.008, 0.003],
+  );
+
+  const caseId = listCases()[0]?.id as string;
+  const record = rawCase(caseId);
+  assert.ok(record);
+  const partial = record.contents.filter((item) => item.tier === 'Mil-Spec Grade' || item.tier === 'Covert');
+  assert.ok(partial.some((item) => item.tier === 'Covert'));
+  // Раньше «хвост» ролла выше суммы сырых весов возвращал первый тир.
+  assert.equal(pickTier(partial, 'ffffffffffffffff'), 'Covert');
 });
 
 test('Web Crypto HMAC в браузере даёт тот же roll, что и сервер', async () => {

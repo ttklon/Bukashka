@@ -5,13 +5,16 @@
 
 import type { CaseItem, Rarity, Wear } from './types.ts';
 
-/** Официальные шансы Valve для кейсов CS2 (без учёта StatTrak). */
+/**
+ * Собственные веса площадки, не внутриигровые значения Valve. Сумма — ровно 1.
+ * Порядок фиксирован: от частой полосы к самой редкой.
+ */
 export const TIER_WEIGHTS: { tier: Rarity; weight: number }[] = [
-  { tier: 'Mil-Spec Grade', weight: 0.7992 },
-  { tier: 'Restricted', weight: 0.1598 },
-  { tier: 'Classified', weight: 0.032 },
-  { tier: 'Covert', weight: 0.0064 },
-  { tier: 'Extraordinary', weight: 0.0026 },
+  { tier: 'Mil-Spec Grade', weight: 0.8 },
+  { tier: 'Restricted', weight: 0.155 },
+  { tier: 'Classified', weight: 0.034 },
+  { tier: 'Covert', weight: 0.008 },
+  { tier: 'Extraordinary', weight: 0.003 },
 ];
 
 export const WEARS: Wear[] = ['Factory New', 'Minimal Wear', 'Field-Tested', 'Well-Worn', 'Battle-Scarred'];
@@ -33,11 +36,12 @@ export function unitFromHex(hex: string, offset = 0): number {
 /** Полоса редкости по первому блоку ролла; порядок весов фиксирован. */
 export function pickTier(contents: CaseItem[], rollHex: string): Rarity {
   const u = unitFromHex(rollHex, 0);
+  const present = TIER_WEIGHTS.filter(({ tier }) => contents.some((item) => item.tier === tier));
+  const total = present.reduce((sum, entry) => sum + entry.weight, 0) || 1;
   let cursor = 0;
   let tier = contents[0]?.tier ?? 'Mil-Spec Grade';
-  for (const { tier: candidate, weight } of TIER_WEIGHTS) {
-    if (!contents.some((item) => item.tier === candidate)) continue;
-    cursor += weight;
+  for (const { tier: candidate, weight } of present) {
+    cursor += weight / total;
     if (u < cursor) {
       tier = candidate;
       break;

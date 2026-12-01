@@ -332,8 +332,8 @@ export function Crash() {
           <span className="eyebrow">Краш</span>
           <h1>Множитель растёт — успейте забрать</h1>
           <p>
-            Раунд стартует со ×1,00 и растёт каждую миллисекунду. Внутри — скрытая точка краша,
-            маржа {Math.round((config?.edge ?? 0.05) * 100)} % уже заложена. Сервер раскрывает сид и точку после раунда.
+            Раунд стартует со ×1,00 и растёт каждую миллисекунду. Точку краша определяет сервер до старта —
+            забрать выплату можно в любой момент.
           </p>
         </div>
         <Link className="btn btnSm" to="/fair">
@@ -372,7 +372,7 @@ export function Crash() {
             <div className="crashTopline">
               <span className="crashLiveDot" aria-hidden="true" />
               <span>{active ? 'раунд идёт' : outcome ? (outcome.busted ? 'взрыв' : 'забрали') : 'готов к старту'}</span>
-              <span className="crashNonce">{active ? `nonce ${active.nonce}` : outcome ? `nonce ${outcome.nonce || '—'}` : 'HMAC · SHA-256'}</span>
+              <span className="crashNonce">{active ? 'раунд идёт' : outcome ? 'раунд закрыт' : 'серверный раунд'}</span>
             </div>
 
             <div className="crashReadout" aria-live="off">
@@ -425,7 +425,7 @@ export function Crash() {
               </button>
             )}
             <span className="crashRtp">
-              <Info size={13} /> RTP {Math.round((config?.rtp ?? 0.95) * 100)}% · макс ×{config?.maxMultiplier ?? 100}
+              <Info size={13} /> макс ×{config?.maxMultiplier ?? 100} · лимит {money(config?.minStake ?? 0)}–{money(config?.maxStake ?? 0)}
             </span>
           </div>
         </section>
@@ -519,23 +519,7 @@ export function Crash() {
           </section>
 
           <section className="panel crashFair">
-            <h2>Честность</h2>
-            <div className="diceSeeds">
-              <span>nonce {active?.nonce ?? outcome?.nonce ?? '—'}</span>
-              <span title={active?.serverSeedHash ?? outcome?.serverSeedHash ?? ''}>
-                {(active?.serverSeedHash ?? outcome?.serverSeedHash ?? '—').slice(0, 10)}…
-              </span>
-            </div>
-            <p>
-              Точка краша = 2³² / (первые 8 hex HMAC + 1), с маржой. После раунда сид раскрывается:
-              его можно проверить на странице честности.
-            </p>
-            {outcome?.serverSeed && (
-              <code className="crashSeed">{outcome.serverSeed}</code>
-            )}
-            {!outcome?.serverSeed && last?.serverSeed && (
-              <code className="crashSeed">{last.serverSeed}</code>
-            )}
+            <h2>Раунд</h2>
             {last && !active && (
               <div className="crashLast">
                 <span>последний</span>
@@ -587,8 +571,8 @@ export function Crash() {
             ×10 — на 33-й. Ставка списывается один раз при старте.
           </p>
           <p>
-            <b>Точка краша.</b> HMAC-SHA256 от сида и контекста раунда даёт 8 hex; из них считается
-            2³² / (int + 1) × (1 − маржа), с потолком ×100. После раунда сид раскрывается.
+            <b>Точка краша.</b> Её фиксирует сервер до старта, с потолком ×100. После раунда результат
+            можно проверить на странице честности.
           </p>
           <p>
             <b>Авто-кэшаут.</b> Цель фиксируется до старта и хранится на сервере. Если точка краша выше

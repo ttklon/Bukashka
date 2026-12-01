@@ -150,8 +150,8 @@ export function Plinko() {
           <span className="eyebrow">Плинко</span>
           <h1>Шарик решает, вы забираете</h1>
           <p>
-            12 рядов и 13 слотов. Риск меняет разброс множителей, а не шанс: каждый шаг — честная монета из
-            HMAC-ролла, маржа {Math.round((config?.edge ?? 0.05) * 100)} % уже внутри.
+            12 рядов и 13 слотов. Риск меняет разброс множителей, а не правила: каждый шаг — независимый бросок,
+            а выплата видна до старта.
           </p>
         </div>
         <Link className="btn btnSm" to="/fair">
@@ -207,8 +207,7 @@ export function Plinko() {
 
           <div className="plinkoBoardFoot">
             <span>
-              <Info size={13} aria-hidden="true" /> максимум ×{bestChance.toFixed(2)} · RTP{' '}
-              {Math.round((config?.rtp ?? 0.95) * 100)}%
+              <Info size={13} aria-hidden="true" /> максимум ×{bestChance.toFixed(2)} · лимит {money(config?.minStake ?? 0)}–{money(config?.maxStake ?? 0)}
             </span>
             {result && (
               <b className={result.payout > 0 ? 'fairGood' : 'fairBad'}>
@@ -256,11 +255,7 @@ export function Plinko() {
 
           <section className="panel plinkoFair">
             <h2>Честность и последние</h2>
-            <div className="plinkoSeeds">
-              <span>nonce {result?.nonce ?? '—'}</span>
-              <span title={result?.serverSeedHash ?? ''}>{(result?.serverSeedHash ?? '—').slice(0, 10)}…</span>
-            </div>
-            <p>12 бит ролла задают путь. После ротации сида путь пересчитывается на `/fair`.</p>
+            <p>Результат зафиксирован сервером в момент запуска — пересчитать его можно на странице проверки.</p>
             {history.length > 0 && (
               <div className="plinkoHistory">
                 {history.map((entry, index) => (
@@ -294,7 +289,7 @@ export function Plinko() {
       <section className="panel plinkoRules">
         <h2><Sparkles size={15} /> Как это работает</h2>
         <div className="plinkoRulesGrid">
-          <p>Каждый ряд — один бит HMAC: влево или вправо. Двенадцать бит дают слот 0–12.</p>
+          <p>Каждый ряд — один независимый поворот влево или вправо. Двенадцать шагов дают слот 0–12.</p>
           <p>Вероятность слота — биномиальная: центр выпадает чаще, края реже. Множители это компенсируют.</p>
           <p>Выплата фиксируется сразу: шарик не может «застрять», а сервер не пересчитывает результат.</p>
         </div>

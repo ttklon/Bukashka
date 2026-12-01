@@ -143,23 +143,15 @@ function Header() {
           <Link className="navLink" to="/upgrade" aria-current={isActive('/upgrade') ? 'page' : undefined}>
             Апгрейд
           </Link>
-          <Link className="navLink" to="/mines" aria-current={isActive('/mines') ? 'page' : undefined}>
-            Мины
-          </Link>
-          <Link className="navLink" to="/plinko" aria-current={isActive('/plinko') ? 'page' : undefined}>
-            Плинко
-          </Link>
-          <Link className="navLink" to="/dice" aria-current={isActive('/dice') ? 'page' : undefined}>
-            Кости
-          </Link>
-          <Link className="navLink" to="/wheel" aria-current={isActive('/wheel') ? 'page' : undefined}>
-            Колесо
-          </Link>
-          <Link className="navLink" to="/crash" aria-current={isActive('/crash') ? 'page' : undefined}>
-            Краш
-          </Link>
           <Link className="navLink" to="/battles" aria-current={isActive('/battles') ? 'page' : undefined}>
             Баттлы
+          </Link>
+          <Link
+            className="navLink"
+            to="/games"
+            aria-current={['/games', '/mines', '/plinko', '/dice', '/wheel', '/crash'].includes(path) ? 'page' : undefined}
+          >
+            Мини-игры
           </Link>
           <div className="navMore" ref={moreRef}>
             <button
@@ -532,8 +524,8 @@ function Footer() {
               </span>
             </Link>
             <p>
-              Кейсы Counter-Strike 2 с официальными шансами Valve. Капли — внутренняя валюта 1:1 к рублю, вывести
-              можно только скины.
+              Кейсы Counter-Strike 2: реальные скины, понятные правила и продажа в один клик. Капли — внутренняя
+              валюта 1:1 к рублю, вывести можно только скины.
             </p>
           </div>
           <div className="footerCols">
@@ -562,7 +554,7 @@ function Footer() {
               <Link to="/daily">Кейс дня</Link>
               <Link to="/partners">Партнёрам</Link>
               <Link to="/stream">Стримерам</Link>
-              <Link to="/fair">Сиды и nonce</Link>
+              <Link to="/fair">Проверка честности</Link>
               <Link to="/terms">Соглашение</Link>
               <Link to="/privacy">Данные</Link>
               <Link to="/refunds">Оплата и возвраты</Link>
@@ -577,11 +569,10 @@ function Footer() {
           <span className="ageBadge" aria-label="Только для совершеннолетних">
             18+
           </span>
-          <strong>Сборка без боевых ключей.</strong> Касса честно выключена, пока не настроен платёжный провайдер;
-          вывод скинов идёт через ручную проверку. Проект независимый и не связан с Valve Corporation; Counter-Strike и Steam —
-          товарные знаки Valve. Скины в инвентаре — виртуальные предметы. Азартные игры доступны только
-          совершеннолетним и только там, где это разрешено законом: если игра перестала приносить удовольствие,
-          остановитесь. Каталог предметов: ByMykel/CSGO-API, изображения — Steam CDN.
+          <strong>18+.</strong> Проект независимый и не связан с Valve Corporation; Counter-Strike и Steam — товарные
+          знаки Valve. Скины в инвентаре — виртуальные предметы. Играйте ответственно и только там, где это разрешено
+          законом: если игра перестала приносить удовольствие, остановитесь. Каталог предметов: ByMykel/CSGO-API,
+          изображения — Steam CDN.
         </div>
       </div>
     </footer>

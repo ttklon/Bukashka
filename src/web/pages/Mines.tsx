@@ -167,8 +167,8 @@ export function Mines() {
           <span className="eyebrow">Мины</span>
           <h1>Пять на пять, только ваши нервы</h1>
           <p>
-            Открывайте клетки, забирайте выплату в любой момент. Мины расставляет сервер по HMAC-роллу, шанс и
-            следующий множитель видны до клика.
+            Открывайте клетки и забирайте выплату в любой момент. Мины расставляет сервер, следующий множитель
+            виден до клика.
           </p>
         </div>
         <Link className="btn btnSm" to="/fair">
@@ -334,28 +334,9 @@ export function Mines() {
                 aria-label="Количество мин"
               />
               <p className="minesEdge">
-                <Info size={13} aria-hidden="true" /> Маржа {Math.round((config?.edge ?? 0.05) * 100)}% · RTP{' '}
-                {Math.round((config?.rtp ?? 0.95) * 100)}% · множитель растёт с каждой клеткой
+                <Info size={13} aria-hidden="true" /> Множитель растёт с каждой клеткой · лимит{' '}
+                {money(config?.minStake ?? 0)}–{money(config?.maxStake ?? 0)}
               </p>
-            </section>
-
-            <section className="panel minesFair" aria-label="Честность">
-              <h2>Честность раунда</h2>
-              <dl>
-                <div>
-                  <dt>Сид сервера</dt>
-                  <dd title={game?.serverSeedHash ?? ''}>{(game?.serverSeedHash ?? '—').slice(0, 12)}…</dd>
-                </div>
-                <div>
-                  <dt>Ваш сид</dt>
-                  <dd>{game?.clientSeed ?? '—'}</dd>
-                </div>
-                <div>
-                  <dt>Nonce</dt>
-                  <dd>{game?.nonce ?? '—'}</dd>
-                </div>
-              </dl>
-              <p>Позиции мин выводятся из HMAC-ролла. После ротации сида хеш раскрывается и раунд можно пересчитать.</p>
             </section>
 
             <section className="panel minesFeed" aria-label="Последние выигрыши">

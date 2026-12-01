@@ -232,7 +232,7 @@ const customRecords = new Map<string, CaseRecord>();
 const CUSTOM_ACCENTS = ['#ff3d6e', '#86df5a', '#f2c14e', '#ff8a3d', '#65c7ff'];
 const SUPPORTED_TIERS = new Set(TIER_WEIGHTS.map((entry) => entry.tier));
 /**
- * В движке пять полос Valve (Mil-Spec и выше). Дешёвые Consumer/Industrial
+ * В движке пять полос редкости (Mil-Spec и выше). Дешёвые Consumer/Industrial
  * предметы в пользовательском кейсе поднимаем в «армейское» — иначе у них нет
  * веса и они молча выпали бы из кейса. Цена при этом остаётся настоящей.
  */

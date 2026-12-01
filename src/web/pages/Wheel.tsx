@@ -179,8 +179,7 @@ export function Wheel() {
           <span className="eyebrow">Колесо</span>
           <h1>Восемь секторов — один спин</h1>
           <p>
-            Ширина сектора на диске — это его настоящий шанс. Чем уже сектор, тем больше множитель; выплата и RTP
-            видны до ставки, а ролл считается из HMAC.
+            Ширина сектора на диске — это его шанс. Чем уже сектор, тем больше множитель; выплата видна до ставки.
           </p>
         </div>
         <Link className="btn btnSm" to="/fair">
@@ -268,8 +267,7 @@ export function Wheel() {
 
           <div className="wheelStageFoot">
             <span>
-              <Info size={13} aria-hidden="true" /> RTP {Math.round((config?.rtp ?? 0.95) * 1000) / 10}% · маржа{' '}
-              {Math.round((config?.edge ?? WHEEL.edge) * 100)}% · лимит {money(minStake)}–{money(maxStake)}
+              <Info size={13} aria-hidden="true" /> лимит {money(minStake)}–{money(maxStake)} · множитель до ×{formatMultiplier(maxMultiplier)}
             </span>
             {result && (
               <b className={result.payout > result.stake ? 'fairGood' : result.payout > 0 ? '' : 'fairBad'}>
@@ -334,11 +332,7 @@ export function Wheel() {
 
           <section className="panel diceFair">
             <h2>Честность и последние</h2>
-            <div className="diceSeeds">
-              <span>nonce {result?.nonce ?? '—'}</span>
-              <span title={result?.serverSeedHash ?? ''}>{(result?.serverSeedHash ?? '—').slice(0, 10)}…</span>
-            </div>
-            <p>Номер сектора — первые 8 символов HMAC, разложенные по весам. Серверный сид раскрывается после ротации.</p>
+            <p>Сектор выбирает сервер в момент спина — результат можно проверить на странице честности.</p>
             {history.length > 0 && (
               <div className="diceHistory wheelHistory">
                 {history.map((entry, index) => (
@@ -373,8 +367,8 @@ export function Wheel() {
         <h2><Sparkles size={15} /> Почему шансы честные</h2>
         <div className="diceRulesGrid">
           <p>Сумма весов — 10 000. Сектор ×10 занимает 1% диска, «мимо» — 36%. Это видно и на колесе, и в легенде.</p>
-          <p>Выплата = ставка × множитель. При марже 5% средний возврат 95%: считайте длинную дистанцию, а не один спин.</p>
-          <p>Ролл детерминирован: тот же nonce и сид дают тот же сектор. Повтор с тем же Idempotency-Key не спишет дважды.</p>
+          <p>Выплата = ставка × множитель. Считайте длинную дистанцию, а не один спин.</p>
+          <p>Каждый спин списывает ставку один раз: повтор запроса не удваивает списание.</p>
         </div>
       </section>
     </div>

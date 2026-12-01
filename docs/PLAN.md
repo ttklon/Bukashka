@@ -283,7 +283,7 @@
 
 ## P14. Первый кейс, недавние дропы и нативный шаринг
 
-- [x] `src/shared/first-case.ts`: порог 20 % цены, `firstCaseFloor`, `firstCaseGuarantee`;
+- [x] `src/shared/first-case.ts`: порог 110 % цены (максимум 160), `firstCaseFloor`, `firstCaseGuarantee`;
       `firstCaseGuaranteeUsed` на профиле, для старых игроков — по `stats.spent > 0`.
 - [x] Одиночное и мультиоткрытие: гарантия добирает разницу **бонусом на баланс**, не меняя предмет
       и ролл; отдельная строка истории «Гарантия первого кейса» и `guarantee` в `OpenResult`.

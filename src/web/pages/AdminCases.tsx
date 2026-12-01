@@ -1194,7 +1194,7 @@ export function AdminCases({ token }: { token: string }) {
           <div className="caseBuilderHead">
             <div>
               <h3>{editId ? 'Изменить кейс' : 'Собрать кейс'}</h3>
-              <span>шансы задаёт редкость Valve · RTP проверяется до публикации</span>
+              <span>веса задаёт редкость площадки · RTP проверяется до публикации</span>
             </div>
             <button className="iconBtn" onClick={closeBuilder} aria-label="Закрыть конструктор">
               <X size={16} />
@@ -1513,7 +1513,7 @@ export function AdminCases({ token }: { token: string }) {
 
           <div className="caseBuilderFoot">
             <p className="adminHint">
-              Дешёвые Consumer/Industrial предметы попадают в полосу «армейское»: в движке пять полос Valve.
+              Дешёвые Consumer/Industrial предметы попадают в полосу «армейское»: в движке пять полос редкости.
               Опубликовать можно только кейс в допуске ±{data?.tolerancePp ?? 2} п.п.
             </p>
             <div className="adminHeadActions">

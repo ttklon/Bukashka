@@ -155,7 +155,7 @@ export function Dice() {
           <h1>Один бросок — ваш шанс</h1>
           <p>
             Выберите шанс и сторону: кость выбрасывает число от 0 до 99,99. Меньше шанс — больше множитель,
-            маржа {Math.round((config?.edge ?? 0.05) * 100)} % уже внутри, а ролл считается из HMAC.
+            а выплата видна до броска.
           </p>
         </div>
         <Link className="btn btnSm" to="/fair">
@@ -238,8 +238,7 @@ export function Dice() {
 
           <div className="diceStageFoot">
             <span>
-              <Info size={13} aria-hidden="true" /> RTP {Math.round((config?.rtp ?? 0.95) * 100)}% · шанс{' '}
-              {chance}% · множитель ×{multiplier.toFixed(2)}
+              <Info size={13} aria-hidden="true" /> шанс {chance}% · множитель ×{multiplier.toFixed(2)}
             </span>
             {result && (
               <b className={result.payout > 0 ? 'fairGood' : 'fairBad'}>
@@ -334,11 +333,7 @@ export function Dice() {
 
           <section className="panel diceFair">
             <h2>Честность и последние</h2>
-            <div className="diceSeeds">
-              <span>nonce {result?.nonce ?? '—'}</span>
-              <span title={result?.serverSeedHash ?? ''}>{(result?.serverSeedHash ?? '—').slice(0, 10)}…</span>
-            </div>
-            <p>Ролл — первые 8 символов HMAC, переведённые в 0–99,99. Сид раскрывается после ротации.</p>
+            <p>Результат зафиксирован сервером в момент броска — историю можно проверить на странице честности.</p>
             {history.length > 0 && (
               <div className="diceHistory">
                 {history.map((entry, index) => (
@@ -374,7 +369,7 @@ export function Dice() {
         <div className="diceRulesGrid">
           <p>Выигрышная зона — зелёная полоса. Для «меньше» это 0–{chance}, для «больше» — {threshold}–100.</p>
           <p>Множитель = 95 % ÷ шанс. Поэтому низкий шанс платит больше, но выпадает реже.</p>
-          <p>Каждый бросок — новый nonce и новый HMAC. Повтор с тем же Idempotency-Key не спишет второй раз.</p>
+          <p>Каждый бросок списывает ставку один раз: повтор запроса не удваивает списание.</p>
         </div>
       </section>
     </div>

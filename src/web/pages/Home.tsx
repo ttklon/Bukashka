@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { LazyMotion, domAnimation, m, useReducedMotion } from 'motion/react';
 import { Check, Gift, Heart, Search, Sparkles, X } from 'lucide-react';
 import type { CaseSummary } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
@@ -30,7 +31,12 @@ function CaseCard({
   onToggleFavorite: (id: string) => void;
 }) {
   return (
-    <div className="caseCardWrap">
+    <m.div
+      className="caseCardWrap"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, ease: [0.2, 0.7, 0.1, 1] }}
+    >
       <Link
         to={`/case/${item.id}`}
         className={`caseCard${wide ? ' caseCardWide' : ''}`}
@@ -55,7 +61,7 @@ function CaseCard({
       >
         <Heart size={14} fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" />
       </button>
-    </div>
+    </m.div>
   );
 }
 
@@ -139,6 +145,7 @@ function Onboarding() {
 
 export function Home() {
   const economy = useEconomy();
+  const reduceMotion = useReducedMotion();
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [favorites, setFavorites] = useState<string[]>(readFavorites);
@@ -208,132 +215,184 @@ export function Home() {
   }, [cases, query, sort, minPrice, maxPrice, onlyFavorites, favorites]);
 
   const totalItems = cases.reduce((sum, item) => sum + item.items, 0);
+  const featured = cases.find((item) => item.price <= 60) ?? cases[0] ?? null;
   const reset = () => {
     setFilters({ query: '', sort: 'popular', minPrice: '', maxPrice: '' });
     setOnlyFavorites(false);
   };
 
   return (
-    <div className="container page home">
-      <Onboarding />
-      <section className="banner" aria-labelledby="catalog-title">
-        <div className="bannerCopy">
-          <span className="bannerTag">Counter-Strike 2</span>
-          <h1 id="catalog-title">
-            Кейсы <em>CS2</em>
-          </h1>
-          <p>
-            Официальные шансы Valve, проверяемый дроп и мгновенная продажа. Цена и содержимое видны до открытия,
-            результат считается на сервере.
-          </p>
-          <div className="bannerActions">
-            <a className="btn btnPrimary" href="#catalog">
-              Открыть кейс
-            </a>
-            <Link className="btn" to="/fair">
-              Как проверяем дроп
-            </Link>
+    <LazyMotion features={domAnimation}>
+      <div className="container page home">
+        <Onboarding />
+        <section className="homeHero" aria-labelledby="catalog-title">
+          <div className="homeHeroCopy">
+            <span className="homeHeroTag">BUBS DROP · CS2</span>
+            <h1 id="catalog-title">
+              Открой кейс.
+              <br />
+              <em>Забери скин.</em>
+            </h1>
+            <p>
+              Скины из Counter-Strike 2, понятный состав и правила до открытия. Дроп считает сервер — вы видите
+              результат, а не обещание.
+            </p>
+            <div className="homeHeroActions">
+              <a className="btn btnPrimary" href="#catalog">
+                Выбрать кейс
+              </a>
+              <Link className="btn" to="/fair">
+                Как считается дроп
+              </Link>
+            </div>
+            <div className="homeHeroProof">
+              <span>
+                <b>{cases.length || '—'}</b> кейсов
+              </span>
+              <span>
+                <b>{Math.round(economy.targetRtp * 100)}%</b> возврат игрокам
+              </span>
+              <span>
+                <b>{economy.firstCaseGuaranteePercent}%</b> возврат первого кейса
+              </span>
+              <span>
+                <b>1 клик</b> продажа на баланс
+              </span>
+            </div>
           </div>
-          <div className="bannerStats">
-            <span>
-              <b>{cases.length || '—'}</b> кейсов
-            </span>
-            <span>
-              <b>{totalItems ? totalItems.toLocaleString('ru-RU') : '—'}</b> предметов
-            </span>
-            <span>
-              <b>0,26%</b> на ★
-            </span>
-          </div>
-        </div>
-        <div className="bannerArt" aria-hidden="true">
-          <img src="/art/mascot.png" alt="" fetchPriority="high" />
-          <span className="bannerSticker">проверяемый дроп</span>
-        </div>
+
+          <m.div
+            className="heroCase"
+            initial={reduceMotion ? false : { opacity: 0, y: 22 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, ease: [0.2, 0.7, 0.1, 1] }}
+            whileHover={reduceMotion ? undefined : { y: -5 }}
+          >
+            {featured ? (
+              <>
+                <div className="heroCaseTop">
+                  <span>кейс на витрине</span>
+                  <span className="heroCaseLive">
+                    <i aria-hidden="true" /> доступен
+                  </span>
+                </div>
+                <Link to={`/case/${featured.id}`} className="heroCaseArt" aria-label={`Открыть ${featured.name}`}>
+                  <img src={featured.image} alt="" fetchPriority="high" decoding="async" />
+                </Link>
+                <div className="heroCaseInfo">
+                  <div>
+                    <b>{featured.name}</b>
+                    <span>
+                      топ · {featured.topItem.name} · {money(featured.topItem.price)}
+                    </span>
+                  </div>
+                  <span className="heroCasePrice">
+                    <DropGlyph size={12} /> {money(featured.price)}
+                  </span>
+                </div>
+                <Link className="heroCaseCta" to={`/case/${featured.id}`}>
+                  Открыть кейс <span aria-hidden="true">→</span>
+                </Link>
+              </>
+            ) : (
+              <div className="heroCaseSkeleton" aria-hidden="true" />
+            )}
+          </m.div>
+        </section>
+
+      <section className="playModes" aria-label="Во что играть">
+        <a className="playMode playModeCases" href="#catalog">
+          <span className="playModeKicker">01 · кейсы</span>
+          <b>Открывай кейсы</b>
+          <p>{cases.length || 42} наборов: от дешёвых до ножей. Состав и цена видны до клика.</p>
+          <em>Смотреть каталог</em>
+        </a>
+        <Link className="playMode playModeBattles" to="/battles">
+          <span className="playModeKicker">02 · баттлы</span>
+          <b>Один кейс на всех</b>
+          <p>2–4 игрока, общий банк, победитель забирает скины.</p>
+          <em>Собрать лобби</em>
+        </Link>
+        <Link className="playMode playModeUpgrade" to="/upgrade">
+          <span className="playModeKicker">03 · апгрейд</span>
+          <b>Меняй на дороже</b>
+          <p>До четырёх скинов, видимый шанс и множитель до запуска.</p>
+          <em>Собрать набор</em>
+        </Link>
+        <Link className="playMode playModeGames" to="/games">
+          <span className="playModeKicker">04 · мини-игры</span>
+          <b>Быстрые раунды</b>
+          <p>Мины, плинко, кости, краш и колесо — без длинных сессий.</p>
+          <em>Выбрать игру</em>
+        </Link>
       </section>
 
-      <section className="modeRail" aria-label="Режимы">
-        <Link className="modeCard modeCardMain" to="/upgrade">
-          <span className="modeKicker">апгрейд</span>
-          <b>Обменять несколько скинов на один дорогой</b>
-          <p>До четырёх предметов, шанс и множитель видны до запуска, ролл считает сервер.</p>
-          <span className="modeCta">Собрать набор</span>
-        </Link>
-        <Link className="modeCard modeCardMines" to="/mines">
-          <span className="modeKicker">мины</span>
-          <b>Поле 5×5 и выплата в один клик</b>
-          <p>Открывайте клетки, забирайте до финала. Множитель и RTP видны до старта.</p>
-          <span className="modeCta">Открыть поле</span>
-        </Link>
-        <Link className="modeCard modeCardPlinko" to="/plinko">
-          <span className="modeKicker">плинко</span>
-          <b>Шарик, 12 рядов и 13 слотов</b>
-          <p>Три уровня риска, честная монета на каждом шаге и мгновенная выплата.</p>
-          <span className="modeCta">Бросить шарик</span>
-        </Link>
-        <Link className="modeCard modeCardDice" to="/dice">
-          <span className="modeKicker">кости</span>
-          <b>Шанс и множитель под контролем</b>
-          <p>Выберите, что выпадет — меньше или больше. Низкий шанс платит больше.</p>
-          <span className="modeCta">Бросить кость</span>
-        </Link>
-        <Link className="modeCard modeCardCrash" to="/crash">
-          <span className="modeKicker">краш</span>
-          <b>Множитель растёт — заберите вовремя</b>
-          <p>Авто-кэшаут, график и раскрытие сида после раунда. Прогноз честности в один клик.</p>
-          <span className="modeCta">В раунд</span>
-        </Link>
-        <Link className="modeCard modeCardWheel" to="/wheel">
-          <span className="modeKicker">колесо</span>
-          <b>Восемь секторов, один спин</b>
-          <p>Ширина сектора — это шанс. От «мимо» до ×10, выплата сразу и проверяемый HMAC-ролл.</p>
-          <span className="modeCta">Крутить</span>
-        </Link>
-        <Link className="modeCard modeCardDaily" to="/daily">
-          <span className="modeKicker">кейс дня</span>
-          <b>Один бесплатный кейс в сутки</b>
-          <p>После депозита и оборота — предмет без списания баланса. EV ограничен, условия видны заранее.</p>
-          <span className="modeCta">Открыть кейс</span>
-        </Link>
-        <Link className="modeCard" to="/bonus">
-          <span className="modeKicker">бонусы</span>
-          <b>Капля дня</b>
-          <p>Ежедневные капли и промокоды без условий по депозиту.</p>
-          <span className="modeCta">Забрать</span>
-        </Link>
-        <Link className="modeCard modeCardBattles" to="/battles">
-          <span className="modeKicker">баттлы</span>
-          <b>Один кейс — победитель забирает всё</b>
-          <p>Лобби на 2–4 игрока, приватные комнаты и живые зрители. Сид раскрывается после финала.</p>
-          <span className="modeCta">Собрать лобби</span>
-        </Link>
-        <Link className="modeCard modeCardRace" to="/race">
-          <span className="modeKicker">гонка недели</span>
-          <b>Фонд за оборот</b>
-          <p>Доля маржи недели — первым трём игрокам. Фонд растёт в реальном времени.</p>
-          <span className="modeCta">Смотреть таблицу</span>
-        </Link>
-        <Link className="modeCard modeCardVip" to="/vip">
-          <span className="modeKicker">vip-клуб</span>
-          <b>Статус за пополнения</b>
-          <p>Рейкбек и капля дня растут с каждым уровнем. Без подписки, квестов и сгорающих статусов.</p>
-          <span className="modeCta">Открыть клуб</span>
-        </Link>
-        <Link className="modeCard modeCardPartners" to="/partners">
-          <span className="modeKicker">партнёрам</span>
-          <b>{partnerPercent(economy.referralPercent, 0)}–{partnerPercent(economy.referralPercent, 20)} % с первого депозита</b>
-          <p>UTM-ссылка, воронка по каналам и автоматические комиссии в леджере.</p>
-          <span className="modeCta">Открыть дашборд</span>
-        </Link>
-        <Link className="modeCard modeCardStreamers" to="/stream">
-          <span className="modeKicker">стримерам</span>
-          <b>Живые дропы в OBS</b>
-          <p>Прозрачная плашка с реальными открытиями, без плагинов и чтения игры. URL собирается за минуту.</p>
-          <span className="modeCta">Собрать оверлей</span>
-        </Link>
-      </section>
+      <nav className="quickRail" aria-label="Все режимы">
+        <span className="quickRailLabel">ещё</span>
+        <Link to="/mines">Мины</Link>
+        <Link to="/plinko">Плинко</Link>
+        <Link to="/dice">Кости</Link>
+        <Link to="/crash">Краш</Link>
+        <Link to="/wheel">Колесо</Link>
+        <Link to="/daily">Кейс дня</Link>
+        <Link to="/bonus">Бонусы</Link>
+        <Link to="/race">Гонка</Link>
+        <Link to="/vip">VIP</Link>
+        <Link to="/partners">Партнёрам</Link>
+        <Link to="/stream">Стримерам</Link>
+      </nav>
 
       <section id="catalog" aria-label="Каталог кейсов">
+        <div className="shelfTabs" role="tablist" aria-label="Подборки кейсов">
+          <button
+            role="tab"
+            aria-selected={!minPrice && !maxPrice}
+            onClick={() => {
+              setMinPrice('');
+              setMaxPrice('');
+            }}
+          >
+            Все кейсы <span>{cases.length}</span>
+          </button>
+          <button
+            role="tab"
+            aria-selected={!minPrice && maxPrice === '50'}
+            onClick={() => {
+              setMinPrice('');
+              setMaxPrice('50');
+            }}
+          >
+            Стартовые <span>{cases.filter((item) => item.price <= 50).length}</span>
+          </button>
+          <button
+            role="tab"
+            aria-selected={minPrice === '50' && maxPrice === '100'}
+            onClick={() => {
+              setMinPrice('50');
+              setMaxPrice('100');
+            }}
+          >
+            Средние <span>{cases.filter((item) => item.price > 50 && item.price <= 100).length}</span>
+          </button>
+          <button
+            role="tab"
+            aria-selected={minPrice === '100' && !maxPrice}
+            onClick={() => {
+              setMinPrice('100');
+              setMaxPrice('');
+            }}
+          >
+            Премиум <span>{cases.filter((item) => item.price > 100).length}</span>
+          </button>
+          <button
+            role="tab"
+            aria-selected={onlyFavorites}
+            onClick={() => setOnlyFavorites((value) => !value)}
+          >
+            Избранное{favorites.length > 0 ? ` · ${favorites.length}` : ''}
+          </button>
+        </div>
+
         <div className="catalogBar">
           <label className="searchField">
             <Search size={16} aria-hidden="true" />
@@ -414,7 +473,7 @@ export function Home() {
           <span>
             {loading ? 'Загружаем каталог…' : `${visible.length} ${visible.length === 1 ? 'кейс' : 'кейсов'}`}
           </span>
-          <span className="catalogHint">цена фиксированная · шансы внутри кейса</span>
+          <span className="catalogHint">цена фиксированная · состав и правила внутри</span>
         </div>
 
         <div className="caseGrid">
@@ -463,67 +522,60 @@ export function Home() {
             <span className="stepNum">01</span>
             <h3>Смотрите содержимое</h3>
             <p>
-              В кейсе — реальные предметы с шансами по редкости и ценой Steam. Ожидаемая стоимость и маржа открыты.
+              В кейсе — реальные скины. Состав, цена и правила видны до открытия, без скрытых условий.
             </p>
           </article>
           <article className="step">
             <span className="stepNum">02</span>
             <h3>Открываете кейс</h3>
             <p>
-              Сервер бросает кубик по вашему клиентскому сиду и хешу серверного. Рулетка показывает уже посчитанный
-              результат.
+              Результат определяет сервер в момент открытия. Рулетка показывает уже готовый дроп — в браузере ничего
+              не подкручивается.
             </p>
           </article>
           <article className="step">
             <span className="stepNum">03</span>
             <h3>Забираете или продаёте</h3>
             <p>
-              Скин остаётся в инвентаре или уходит на баланс за {Math.round(economy.sellbackRate * 100)}% цены. Вывод в Steam подключим вместе с
-              трейд-ботом.
+              Скин остаётся в инвентаре или уходит на баланс за {Math.round(economy.sellbackRate * 100)}% цены. Вывод в Steam — по
+              трейд-ссылке, со статусом каждой заявки.
             </p>
           </article>
         </div>
       </section>
 
       <section className="section" aria-labelledby="fair-title">
-        <div className="honesty">
+        <div className="trustStrip">
           <div>
-            <span className="eyebrow">Честность</span>
+            <span className="eyebrow">Правила</span>
             <h2 className="sectionTitle" id="fair-title">
-              Дроп можно проверить
+              Понятно до первого клика
             </h2>
             <p>
-              До открытия вы видите хеш серверного сида. После ротации сервер раскрывает его целиком — и любой может
-              пересчитать HMAC-SHA256 и убедиться, что предмет выпал именно из этого ролла.
+              Цена, состав и правила есть на странице каждого кейса. Результат считает сервер, история дропов и проверка
+              сидов доступны в профиле — без мелкого шрифта.
             </p>
             <Link className="btn btnSm" to="/fair">
-              Открыть проверку сидов
+              Правила и вероятности
             </Link>
           </div>
-          <dl className="oddsTable">
-            <div>
-              <dt>Армейское</dt>
-              <dd>79,92%</dd>
-            </div>
-            <div>
-              <dt>Запрещённое</dt>
-              <dd>15,98%</dd>
-            </div>
-            <div>
-              <dt>Засекреченное</dt>
-              <dd>3,20%</dd>
-            </div>
-            <div>
-              <dt>Тайное</dt>
-              <dd>0,64%</dd>
-            </div>
-            <div>
-              <dt>★ редкое</dt>
-              <dd>0,26%</dd>
-            </div>
-          </dl>
+          <ul className="trustList">
+            <li>
+              <b>Цена без сюрпризов</b>
+              <span>Фиксированная стоимость кейса, доплат на финальном шаге нет.</span>
+            </li>
+            <li>
+              <b>Дроп считает сервер</b>
+              <span>Анимация показывает готовый результат, а не выбирает его.</span>
+            </li>
+            <li>
+              <b>Баланс и инвентарь</b>
+              <span>Продажа в один клик, вывод — по трейд-ссылке со статусом заявки.</span>
+            </li>
+          </ul>
         </div>
       </section>
-    </div>
+      </div>
+    </LazyMotion>
   );
 }

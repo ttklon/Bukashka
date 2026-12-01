@@ -151,7 +151,7 @@ async function main() {
   const payMethods = stats.data.payments?.providers ?? [];
   check(
     'первый кейс: гарантия в публичной экономике',
-    stats.data.economy?.firstCaseGuaranteePercent === 20,
+    stats.data.economy?.firstCaseGuaranteePercent === 110,
     `${stats.data.economy?.firstCaseGuaranteePercent ?? '?'}% цены`,
   );
   check(
@@ -442,7 +442,7 @@ async function main() {
       vip.data.tiers?.length === 5 &&
       vip.data.tier?.id === 'starter' &&
       (vip.data.tiers?.[4]?.minDeposit ?? 0) === 50_000 &&
-      (vip.data.dailyAmount ?? 0) >= 150,
+      (vip.data.dailyAmount ?? 0) >= 20,
     `${vip.data.tier?.name ?? '—'} · рейкбек ${vip.data.rakebackPercent ?? '?'}% · капля ${vip.data.dailyAmount ?? '?'}`,
   );
   const vipPage = await fetch(`${BASE}/vip`);
@@ -484,7 +484,7 @@ async function main() {
     check(
       'партнёрка: источник и ставка в дашборде',
       partnerAfter.status === 200 &&
-        (partnerAfter.data.partner?.percent ?? 0) >= 5 &&
+        (partnerAfter.data.partner?.percent ?? 0) >= 3 &&
         (smokeSource?.clicks ?? 0) >= 1 &&
         (smokeSource?.signups ?? 0) >= 1,
       `${smokeSource?.source ?? '—'} · ${smokeSource?.clicks ?? 0} клик · ${partnerAfter.data.partner?.percent ?? '?'}%`,

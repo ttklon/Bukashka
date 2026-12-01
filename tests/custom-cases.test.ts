@@ -45,7 +45,7 @@ test('конструктор: EV, цена и RTP считаются от вес
   assert.ok(Math.abs(preview.rtp - 94) <= 2, `RTP ${preview.rtp}`);
   const totalChance = preview.tiers.reduce((sum, tier) => sum + tier.chance, 0);
   assert.ok(Math.abs(totalChance - 100) < 0.5, `сумма весов ${totalChance}`);
-  assert.equal(preview.tiers.find((tier) => tier.tier === 'Covert')?.chance, 0.8);
+  assert.equal(preview.tiers.find((tier) => tier.tier === 'Covert')?.chance, 1);
 });
 
 test('конструктор: дешёвые редкости поднимаются в Mil-Spec и не выпадают', () => {

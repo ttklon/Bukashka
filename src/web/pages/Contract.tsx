@@ -79,8 +79,8 @@ export function Contract() {
           <h1>Собрать один предмет из нескольких</h1>
           <p>
             Кладёте от {MIN_ITEMS} до {MAX_ITEMS} предметов — получаете один из каталога. Стоимость результата
-            выбирается в вилке {Math.round(BAND_LOW * 100)}–{Math.round(BAND_HIGH * 100)}% от суммы, в среднем {Math.round(BAND_MEAN * 100)}%:
-            эта разница и есть маржа площадки.
+            выбирается в вилке {Math.round(BAND_LOW * 100)}–{Math.round(BAND_HIGH * 100)}% от суммы, в среднем{' '}
+            {Math.round(BAND_MEAN * 100)}%. Условия видны до сборки.
           </p>
         </div>
         <Link className="btn btnSm" to="/fair">
@@ -209,7 +209,7 @@ export function Contract() {
           <p className="upgradeHint">
             {stake.length < MIN_ITEMS
               ? `Добавьте ещё ${MIN_ITEMS - stake.length}`
-              : 'Ролл фиксируется сервером: цену в вилке определяет HMAC-хеш.'}
+              : 'Результат фиксируется сервером в момент сборки.'}
           </p>
         </aside>
       </div>
@@ -221,7 +221,7 @@ export function Contract() {
           </h2>
           <ol className="upgradeSteps">
             <li>Выбранные предметы списываются из инвентаря в момент сборки.</li>
-            <li>Сервер бросает roll и переводит его в долю от суммы: {Math.round(BAND_LOW * 100)}–{Math.round(BAND_HIGH * 100)}%.</li>
+            <li>Сервер выбирает долю от суммы в вилке {Math.round(BAND_LOW * 100)}–{Math.round(BAND_HIGH * 100)}%.</li>
             <li>Из каталога берётся предмет с ближайшей ценой к этой доле.</li>
             <li>Результат сразу попадает в инвентарь: его можно продать или вывести.</li>
           </ol>
@@ -232,7 +232,7 @@ export function Contract() {
           </h2>
           <p>
             Раскладка убирает «хвосты»: десяток мелких скинов превращается в один, который уже проходит минимум на
-            вывод или тянет на цель в апгрейде. Это не лотерея на удачу — вилка и маржа известны до нажатия.
+            вывод или тянет на цель в апгрейде. Это не лотерея на удачу — вилка известна до нажатия.
           </p>
           <div className="inlineActions">
             <Link className="btn btnSm" to="/upgrade">

@@ -1,11 +1,15 @@
 import type { FirstCaseGuarantee } from './types.ts';
 
 /**
- * Первый платный кейс новичка не может вернуть меньше 20 % цены. Это не подмена
+ * Первый платный кейс новичка возвращает не меньше 110 % цены. Это не подмена
  * ролла и не «дорогой скин»: выпадает тот же предмет, что и всегда, а разницу до
  * порога площадка добирает бонусом на баланс. Один раз на профиль.
+ *
+ * Верхняя граница защиты — 160 капель: она покрывает весь каталожный диапазон,
+ * но не превращает дорогой кейс в безлимитную страховку для нового профиля.
  */
-export const FIRST_CASE_GUARANTEE_PERCENT = 20;
+export const FIRST_CASE_GUARANTEE_PERCENT = 110;
+export const FIRST_CASE_GUARANTEE_MAX = 160;
 
 export function firstCaseFloor(casePrice: number): number {
   const price = Math.max(0, Math.round(Number(casePrice) || 0));
@@ -20,7 +24,7 @@ export function firstCaseGuarantee(
   if (used) return null;
   const floor = firstCaseFloor(casePrice);
   const prize = Math.max(0, Math.round(Number(prizePrice) || 0));
-  const amount = Math.max(0, floor - prize);
+  const amount = Math.min(FIRST_CASE_GUARANTEE_MAX, Math.max(0, floor - prize));
   if (amount <= 0) return null;
   return {
     percent: FIRST_CASE_GUARANTEE_PERCENT,
