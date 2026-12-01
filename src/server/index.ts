@@ -895,8 +895,10 @@ app.post('/api/auth/dev', async (req, reply) => {
   const referrer = guard.action === 'ignore' ? null : candidate;
   const review = guard.action === 'hold' && REFERRAL_IP_GUARD ? 'same_ip' : null;
   const preview = DEV_AUTO_LOGIN && body.preview === true;
-  const user = createUser({
+  const previewUser = preview ? userBySteamId(DEV_PREVIEW_STEAM_ID) : null;
+  const user = previewUser ?? createUser({
     name: typeof body.name === 'string' ? body.name : preview ? DEV_PREVIEW_NAME : undefined,
+    steamId: preview ? DEV_PREVIEW_STEAM_ID : undefined,
     balance: Number(process.env.DEV_LOGIN_BALANCE ?? (preview ? DEV_PREVIEW_BALANCE : 5000)),
     referredBy: referrer?.id ?? null,
     refSource: referrer ? normalizeReferralSource(req.cookies[REF_SOURCE_COOKIE], 'direct') : null,
@@ -905,7 +907,10 @@ app.post('/api/auth/dev', async (req, reply) => {
   });
   user.lastIp = req.ip;
   if (preview) {
-    user.ageConfirmedAt = new Date().toISOString();
+    if (previewUser && user.balance < 50_000) {
+      applyBalance(user, DEV_PREVIEW_BALANCE, 'bonus', 'пополнение предпросмотра');
+    }
+    user.ageConfirmedAt ||= new Date().toISOString();
     user.depositedTotal = Math.max(user.depositedTotal, DEV_PREVIEW_DEPOSITS);
   }
   updateUser(user);
@@ -919,7 +924,7 @@ app.post('/api/auth/dev', async (req, reply) => {
       detail: `совпал IP с партнёром ${referrer?.refCode ?? '—'} · комиссия ждёт проверки`,
     });
   }
-  grantWelcomeBonus(user);
+  if (!previewUser) grantWelcomeBonus(user);
   const token = createSession(user.id);
   // Сессия должна лежать в общей БД до ответа: на неё может прийти запрос на другую реплику.
   await flushNow();
