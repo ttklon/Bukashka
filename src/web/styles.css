@@ -51,11 +51,13 @@
 *::before,
 *::after {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html {
   -webkit-text-size-adjust: 100%;
   scrollbar-color: #3a2a4a var(--bg);
+  scroll-behavior: smooth;
 }
 
 body {
@@ -2139,16 +2141,20 @@ h3 {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
-    scroll-behavior: auto !important;
-  }
+/* «Меньше движения» — только явный выбор игрока в настройках.
+   Системную настройку не слушаем: иначе сайт выглядит мёртвым у всех,
+   чья ОС или встроенный браузер сообщает reduce по умолчанию. */
+html[data-motion='reduced'] {
+  scroll-behavior: auto;
+}
 
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -6540,10 +6546,8 @@ button.adminRow.active {
   animation: bubsSpin 720ms linear infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .batchSpinner {
-    animation-duration: 2.4s;
-  }
+html[data-motion='reduced'] .batchSpinner {
+  animation-duration: 2.4s;
 }
 
 @keyframes bubsSpin {
@@ -12848,12 +12852,10 @@ a.topRow:hover {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .crashRocket,
-  .crashLiveDot,
-  .crashCashout {
-    animation: none;
-  }
+html[data-motion='reduced'] .crashRocket,
+html[data-motion='reduced'] .crashLiveDot,
+html[data-motion='reduced'] .crashCashout {
+  animation: none;
 }
 
 /* ─────────────────────────── колесо ─────────────────────────── */
@@ -13250,11 +13252,9 @@ a.topRow:hover {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .wheelSpinBtn svg,
-  .wheelLabel {
-    transition: none;
-  }
+html[data-motion='reduced'] .wheelSpinBtn svg,
+html[data-motion='reduced'] .wheelLabel {
+  transition: none;
 }
 
 .wheelFairStrip {
@@ -14622,15 +14622,6 @@ a.topRow:hover {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .vipTierCard,
-  .vipTierCard:hover,
-  .vipTierCard.is-current {
-    transition: none;
-    transform: none;
-  }
-}
-
 html[data-motion='reduced'] .vipTierCard,
 html[data-motion='reduced'] .vipTierCard:hover,
 html[data-motion='reduced'] .vipTierCard.is-current {
@@ -15851,10 +15842,8 @@ html[data-motion='reduced'] .vipTierCard.is-current {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .partnerPreset {
-    transition: none;
-  }
+html[data-motion='reduced'] .partnerPreset {
+  transition: none;
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -16712,11 +16701,9 @@ html.isStreamOverlay body {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .streamOverlayDrop,
-  .streamOverlayLive i {
-    animation: none;
-  }
+html[data-motion='reduced'] .streamOverlayDrop,
+html[data-motion='reduced'] .streamOverlayLive i {
+  animation: none;
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -22020,4 +22007,562 @@ html.isStreamOverlay body {
     margin-inline-start: 0;
     flex: 0 0 auto;
   }
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   ЖИВОЙ ИНТЕРФЕЙС
+   Единый слой движения: фон, появление страниц и секций, карточки,
+   навигация, кнопки, лента, тосты. Всё это выключается одним
+   тумблером «Меньше движения» в настройках.
+   ══════════════════════════════════════════════════════════════════ */
+
+@keyframes ambient-drift {
+  0% {
+    transform: translate3d(-1.5%, -1%, 0) scale(1.06);
+  }
+  50% {
+    transform: translate3d(1.6%, 1.2%, 0) scale(1.14);
+  }
+  100% {
+    transform: translate3d(-0.5%, 1.8%, 0) scale(1.09);
+  }
+}
+
+@keyframes section-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+}
+
+@keyframes header-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+@keyframes rail-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-8px, 0, 0);
+  }
+}
+
+@keyframes feed-in {
+  from {
+    opacity: 0;
+    transform: translate3d(10px, 0, 0);
+  }
+}
+
+@keyframes underline-in {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes hero-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -7px, 0);
+  }
+}
+
+@keyframes hero-glow {
+  from {
+    box-shadow: 0 28px 60px -34px #000, 0 0 0 1px rgb(255 61 110 / 0.06);
+  }
+  to {
+    box-shadow: 0 34px 90px -40px rgb(255 61 110 / 0.55), 0 0 0 1px rgb(255 61 110 / 0.18);
+  }
+}
+
+@keyframes hero-sheen {
+  0%,
+  62% {
+    transform: translate3d(-130%, 0, 0) rotate(8deg);
+  }
+  100% {
+    transform: translate3d(140%, 0, 0) rotate(8deg);
+  }
+}
+
+@keyframes dot-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 0 rgb(255 61 110 / 0.55);
+  }
+  55% {
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 7px rgb(255 61 110 / 0);
+  }
+}
+
+@keyframes cta-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(255 61 110 / 0.3);
+  }
+  55% {
+    box-shadow: 0 0 0 9px rgb(255 61 110 / 0);
+  }
+}
+
+@keyframes toast-life {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* Медленное дыхание фона: страница не выглядит статичной даже без действий. */
+.appShell {
+  position: relative;
+  isolation: isolate;
+}
+
+.appShell::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(46ch 34ch at 18% 22%, rgb(255 61 110 / 0.09), transparent 66%),
+    radial-gradient(42ch 32ch at 82% 68%, rgb(134 223 90 / 0.065), transparent 68%),
+    radial-gradient(36ch 26ch at 62% 8%, rgb(242 193 78 / 0.045), transparent 70%);
+  animation: ambient-drift 26s ease-in-out infinite;
+  will-change: transform;
+}
+
+.appColumn {
+  position: relative;
+  z-index: 1;
+}
+
+.rail {
+  z-index: 2;
+}
+
+/* Появление страницы: секции входят каскадом, а не одним куском. */
+.page > :where(section, nav, article, aside, header, div):not(.overlay):not([role='dialog']) {
+  animation: section-in 0.46s var(--ease-out) both;
+}
+
+.page > :nth-child(2) {
+  animation-delay: 30ms;
+}
+
+.page > :nth-child(3) {
+  animation-delay: 60ms;
+}
+
+.page > :nth-child(4) {
+  animation-delay: 90ms;
+}
+
+.page > :nth-child(5) {
+  animation-delay: 115ms;
+}
+
+.page > :nth-child(n + 6) {
+  animation-delay: 135ms;
+}
+
+.siteHeader {
+  animation: header-in 0.42s var(--ease-out) both;
+}
+
+.wordmark .bolt {
+  transition: transform 0.32s var(--ease-out), box-shadow 0.32s var(--ease-out);
+}
+
+.wordmark:hover .bolt {
+  transform: rotate(-8deg) scale(1.07);
+  box-shadow: 0 0 22px -4px rgb(255 61 110 / 0.55);
+}
+
+.navLink[aria-current='page']::after {
+  transform-origin: left center;
+  animation: underline-in 0.28s var(--ease-out) both;
+}
+
+.navLink,
+.tab,
+.quickRail a,
+.segmented button,
+.shelfTabs button,
+.collectionChip,
+.collectionClear,
+.iconBtn,
+.searchClear,
+.closeBtn {
+  transition:
+    transform 0.16s var(--ease-snap),
+    background-color 0.18s var(--ease-snap),
+    border-color 0.18s var(--ease-snap),
+    color 0.18s var(--ease-snap);
+}
+
+.iconBtn:active,
+.searchClear:active,
+.closeBtn:active,
+.tab:active,
+.navLink:active,
+.quickRail a:active,
+.segmented button:active,
+.shelfTabs button:active,
+.collectionChip:active {
+  transform: scale(0.94);
+}
+
+.bellDot {
+  animation: dot-pulse 2.6s ease-out infinite;
+}
+
+/* Главная: витрина дышит, копия входит по строкам. */
+.homeHeroCopy > * {
+  animation: rise-in 0.55s var(--ease-out) both;
+}
+
+.homeHeroCopy > :nth-child(1) {
+  animation-delay: 0.05s;
+}
+
+.homeHeroCopy > :nth-child(2) {
+  animation-delay: 0.1s;
+}
+
+.homeHeroCopy > :nth-child(3) {
+  animation-delay: 0.16s;
+}
+
+.homeHeroCopy > :nth-child(4) {
+  animation-delay: 0.22s;
+}
+
+.homeHeroCopy > :nth-child(5) {
+  animation-delay: 0.28s;
+}
+
+.heroCase {
+  animation: hero-glow 5.2s ease-in-out infinite alternate;
+}
+
+.heroCaseArt {
+  position: relative;
+  animation: hero-float 6.2s ease-in-out infinite;
+}
+
+.heroCaseArt::after {
+  content: '';
+  position: absolute;
+  inset: -30% -20%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 42%, rgb(255 255 255 / 0.12) 50%, transparent 58%);
+  animation: hero-sheen 7s ease-in-out infinite;
+  will-change: transform;
+}
+
+.heroCaseCta {
+  position: relative;
+  overflow: hidden;
+  animation: cta-breathe 3.4s ease-out infinite;
+}
+
+.heroCaseCta::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / 0.3) 48%, transparent 66%);
+  transform: translate3d(-140%, 0, 0);
+  transition: transform 0.55s var(--ease-out);
+}
+
+.playMode {
+  transform: translate3d(0, 0, 0);
+}
+
+.playMode::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 34%, rgb(255 255 255 / 0.07) 48%, transparent 62%);
+  transform: translate3d(-130%, 0, 0);
+  transition: transform 0.65s var(--ease-out);
+}
+
+.playMode:hover::after {
+  transform: translate3d(130%, 0, 0);
+}
+
+/* Каталог: карточки появляются волной и заметно реагируют на курсор. */
+.caseGrid > .caseCardWrap {
+  animation: card-in 0.4s var(--ease-out) both;
+}
+
+.caseGrid > .caseCardWrap:nth-child(2) {
+  animation-delay: 20ms;
+}
+
+.caseGrid > .caseCardWrap:nth-child(3) {
+  animation-delay: 40ms;
+}
+
+.caseGrid > .caseCardWrap:nth-child(4) {
+  animation-delay: 60ms;
+}
+
+.caseGrid > .caseCardWrap:nth-child(5) {
+  animation-delay: 80ms;
+}
+
+.caseGrid > .caseCardWrap:nth-child(6) {
+  animation-delay: 100ms;
+}
+
+.caseGrid > .caseCardWrap:nth-child(7) {
+  animation-delay: 120ms;
+}
+
+.caseGrid > .caseCardWrap:nth-child(8) {
+  animation-delay: 140ms;
+}
+
+.caseGrid > .caseCardWrap:nth-child(9) {
+  animation-delay: 160ms;
+}
+
+.caseGrid > .caseCardWrap:nth-child(n + 10) {
+  animation-delay: 180ms;
+}
+
+.caseCard {
+  transition:
+    transform 0.22s var(--ease-out),
+    border-color 0.2s var(--ease-snap),
+    box-shadow 0.24s var(--ease-out),
+    background-color 0.2s var(--ease-snap);
+}
+
+.caseCard:hover,
+.caseCard:focus-visible {
+  transform: translate3d(0, -4px, 0);
+  box-shadow: 0 18px 38px -26px #000;
+}
+
+.caseCard:active {
+  transform: translate3d(0, -1px, 0) scale(0.99);
+}
+
+/* Кнопки: мягкий блик у главного действия и внятное нажатие. */
+.btnPrimary {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.btnPrimary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / 0.28) 48%, transparent 66%);
+  transform: translate3d(-140%, 0, 0);
+  transition: transform 0.55s var(--ease-out);
+}
+
+.btnPrimary:hover::after,
+.heroCaseCta:hover::after {
+  transform: translate3d(140%, 0, 0);
+}
+
+.btn:active {
+  transform: translate3d(0, 1px, 0) scale(0.985);
+}
+
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Живая лента: новые дропы входят сбоку. */
+.railItem {
+  transition: transform 0.2s var(--ease-out), border-color 0.2s var(--ease-snap);
+  animation: rail-in 0.38s var(--ease-out) both;
+}
+
+.railItem:nth-child(2) {
+  animation-delay: 50ms;
+}
+
+.railItem:nth-child(3) {
+  animation-delay: 100ms;
+}
+
+.railItem:nth-child(4) {
+  animation-delay: 150ms;
+}
+
+.railItem:nth-child(n + 5) {
+  animation-delay: 200ms;
+}
+
+.railItem:hover {
+  transform: translate3d(2px, 0, 0);
+  border-color: #3a3e48;
+}
+
+.feedStripItem {
+  animation: feed-in 0.36s var(--ease-out) both;
+}
+
+/* Тосты: нейтральный фон вместо случайного фиолетового, полоса жизни. */
+.toast {
+  position: relative;
+  overflow: hidden;
+  background: #181a20;
+  border-color: #31343d;
+  animation: toast-in 0.24s var(--ease-out) both;
+}
+
+.toast::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--mint);
+  transform-origin: left center;
+  animation: toast-life 3.6s linear forwards;
+}
+
+.toast[data-kind='error']::after {
+  background: var(--danger);
+}
+
+.toast[data-kind='info']::after {
+  background: var(--pink);
+}
+
+/* Поля ввода: фокус подсвечивает поле, а не только рамку браузера. */
+input,
+select,
+textarea {
+  transition: border-color 0.18s var(--ease-snap), box-shadow 0.18s var(--ease-snap);
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: color-mix(in oklab, var(--mint) 55%, var(--line));
+  box-shadow: 0 0 0 3px rgb(134 223 90 / 0.1);
+}
+
+/* Таблицы и списки отвечают на курсор. */
+tbody tr {
+  transition: background-color 0.16s var(--ease-snap);
+}
+
+tbody tr:hover {
+  background: rgb(255 255 255 / 0.025);
+}
+
+@keyframes result-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.965);
+  }
+  62% {
+    transform: translate3d(0, -2px, 0) scale(1.008);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.resultCard {
+  animation: result-pop 0.46s var(--ease-out) both;
+}
+
+/* Заглушка ленивой страницы: сетка-скелет вместо сухой строки. */
+.routeLoading {
+  display: grid;
+  gap: 14px;
+}
+
+.routeLoadingSkeleton {
+  border-radius: var(--r-md);
+  background: linear-gradient(100deg, #14151a 30%, #1b1e24 50%, #14151a 70%);
+  background-size: 220% 100%;
+  animation: shimmer 1.4s infinite linear;
+}
+
+.routeLoadingSkeleton:nth-child(1) {
+  height: 180px;
+}
+
+.routeLoadingSkeleton:nth-child(2) {
+  height: 34px;
+  max-width: 280px;
+}
+
+.routeLoadingSkeleton:nth-child(3) {
+  height: 260px;
+}
+
+/* Уважаем системное «меньше прозрачности»: фон становится спокойнее. */
+@media (prefers-reduced-transparency: reduce) {
+  .appShell::before {
+    opacity: 0.35;
+  }
+}
+
+/* Карточки остальных экранов входят той же волной, что и каталог. */
+:where(.gamesGrid, .achievementGrid, .bonusGrid, .vipTierGrid, .partnerGrid, .battleGrid, .lootGrid, .recentOpensGrid)
+  > * {
+  animation: card-in 0.42s var(--ease-out) both;
+}
+
+:where(.gamesGrid, .achievementGrid, .bonusGrid, .vipTierGrid, .partnerGrid, .battleGrid, .lootGrid, .recentOpensGrid)
+  > :nth-child(2) {
+  animation-delay: 40ms;
+}
+
+:where(.gamesGrid, .achievementGrid, .bonusGrid, .vipTierGrid, .partnerGrid, .battleGrid, .lootGrid, .recentOpensGrid)
+  > :nth-child(3) {
+  animation-delay: 80ms;
+}
+
+:where(.gamesGrid, .achievementGrid, .bonusGrid, .vipTierGrid, .partnerGrid, .battleGrid, .lootGrid, .recentOpensGrid)
+  > :nth-child(4) {
+  animation-delay: 120ms;
+}
+
+:where(.gamesGrid, .achievementGrid, .bonusGrid, .vipTierGrid, .partnerGrid, .battleGrid, .lootGrid, .recentOpensGrid)
+  > :nth-child(n + 5) {
+  animation-delay: 160ms;
 }

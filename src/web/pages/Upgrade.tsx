@@ -218,6 +218,11 @@ export function Upgrade() {
   };
 
   const animateTo = useCallback((to: number, onDone: () => void) => {
+    if (document.documentElement.dataset.motion === 'reduced') {
+      setDisplayChance(to);
+      onDone();
+      return;
+    }
     const from = 0;
     const duration = 2100;
     const start = performance.now();

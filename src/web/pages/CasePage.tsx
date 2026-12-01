@@ -15,7 +15,17 @@ const TIER_ORDER: Rarity[] = ['Extraordinary', 'Covert', 'Classified', 'Restrict
 
 /* ─────────────────────────── рулетка ─────────────────────────── */
 
-function Reel({ result, onDone, skip }: { result: OpenResult; onDone: () => void; skip: boolean }) {
+function Reel({
+  result,
+  onDone,
+  skip,
+  reduceMotion,
+}: {
+  result: OpenResult;
+  onDone: () => void;
+  skip: boolean;
+  reduceMotion: boolean;
+}) {
   const trackRef = useRef<HTMLDivElement>(null);
   const animationRef = useRef<Animation | null>(null);
   const finishedRef = useRef(false);
@@ -27,8 +37,6 @@ function Reel({ result, onDone, skip }: { result: OpenResult; onDone: () => void
     const viewport = track.parentElement?.clientWidth ?? 640;
     const jitter = (Math.random() - 0.5) * slot * 0.55;
     const distance = result.winIndex * slot + slot / 2 - viewport / 2 + jitter;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
     finishedRef.current = false;
     const finish = () => {
       if (finishedRef.current) return;
@@ -37,7 +45,7 @@ function Reel({ result, onDone, skip }: { result: OpenResult; onDone: () => void
       onDone();
     };
 
-    if (reduced) {
+    if (reduceMotion) {
       track.style.transform = `translate3d(${-distance}px, 0, 0)`;
       finish();
       return;
@@ -68,7 +76,7 @@ function Reel({ result, onDone, skip }: { result: OpenResult; onDone: () => void
       animation.onfinish = null;
       animation.cancel();
     };
-  }, [result, onDone]);
+  }, [result, onDone, reduceMotion]);
 
   useEffect(() => {
     if (skip && animationRef.current && animationRef.current.playState === 'running') {
@@ -110,7 +118,7 @@ function OpeningOverlay({
   onClose: () => void;
   onRecent: (drops: RecentDrop[]) => void;
 }) {
-  const { user, setUser, refresh, toast, setDepositOpen, setAuthOpen } = useApp();
+  const { user, setUser, refresh, toast, setDepositOpen, setAuthOpen, reduceMotion } = useApp();
   const economy = useEconomy();
   const [result, setResult] = useState<OpenResult | null>(null);
   const [batch, setBatch] = useState<OpenBatchResult | null>(null);
@@ -336,7 +344,7 @@ function OpeningOverlay({
           </div>
         ) : result ? (
           phase === 'spin' ? (
-            <Reel result={result} skip={skip} onDone={() => setPhase('result')} />
+            <Reel result={result} skip={skip} reduceMotion={reduceMotion} onDone={() => setPhase('result')} />
           ) : (
             <div
               className="resultCard"

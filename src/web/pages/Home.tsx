@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { LazyMotion, domAnimation, m, useReducedMotion } from 'motion/react';
+import { LazyMotion, domAnimation, m } from 'motion/react';
 import { Check, Gift, Heart, Search, Sparkles, X } from 'lucide-react';
 import type { CaseSummary } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
@@ -33,12 +33,7 @@ function CaseCard({
   onToggleFavorite: (id: string) => void;
 }) {
   return (
-    <m.div
-      className="caseCardWrap"
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: [0.2, 0.7, 0.1, 1] }}
-    >
+    <div className="caseCardWrap">
       <Link
         to={`/case/${item.id}`}
         className={`caseCard${wide ? ' caseCardWide' : ''}`}
@@ -63,7 +58,7 @@ function CaseCard({
       >
         <Heart size={14} fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" />
       </button>
-    </m.div>
+    </div>
   );
 }
 
@@ -150,7 +145,8 @@ function Onboarding() {
 
 export function Home() {
   const economy = useEconomy();
-  const reduceMotion = useReducedMotion();
+  // Единый переключатель «меньше движения»; стартовое значение учитывает систему, но выбор в настройках главнее.
+  const { reduceMotion } = useApp();
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [favorites, setFavorites] = useState<string[]>(readFavorites);

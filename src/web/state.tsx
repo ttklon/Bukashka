@@ -37,6 +37,23 @@ interface AppState {
 
 const AppContext = createContext<AppState | null>(null);
 
+/**
+ * Стартовое состояние движения. Сохранённый выбор игрока главнее всего.
+ * Системную настройку слушаем только на верхнем уровне страницы: во встроенном
+ * превью media-запрос часто сообщает reduce по умолчанию, и сайт выглядел мёртвым.
+ */
+function defaultReduceMotion(): boolean {
+  const stored = readLocal('bubs:motion');
+  if (stored === 'reduced') return true;
+  if (stored === 'auto') return false;
+  try {
+    if (window.top !== window.self) return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
@@ -45,13 +62,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [depositOpen, setDepositOpen] = useState(false);
   const [muted, setMutedState] = useState(isMuted);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [reduceMotion, setReduceMotion] = useState(() => readLocal('bubs:motion') === 'reduced');
+  const [reduceMotion, setReduceMotion] = useState(defaultReduceMotion);
   const [devLoginAvailable, setDevLoginAvailable] = useState(false);
   const counter = useRef(0);
 
   useEffect(() => {
     document.documentElement.dataset.motion = reduceMotion ? 'reduced' : 'auto';
-    writeLocal('bubs:motion', reduceMotion ? 'reduced' : 'auto');
   }, [reduceMotion]);
 
   const dismissToast = useCallback((id: number) => {
@@ -157,7 +173,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const toggleReduceMotion = useCallback(() => setReduceMotion((value) => !value), []);
+  const toggleReduceMotion = useCallback(() => {
+    setReduceMotion((value) => {
+      const next = !value;
+      writeLocal('bubs:motion', next ? 'reduced' : 'auto');
+      return next;
+    });
+  }, []);
 
   const requireUser = useCallback(() => {
     if (user) return true;

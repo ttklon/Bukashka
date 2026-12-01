@@ -852,8 +852,8 @@ function SettingsModal() {
           </div>
         )}
         <p className="modalNote">
-          «Меньше движения» отключает анимации рулетки, ленты и переходов — как системная настройка
-          <code>prefers-reduced-motion</code>.
+          «Меньше движения» отключает анимации рулетки, ленты и переходов. Если в системе включено
+          ограничение движения, сайт учтёт его при первом визите; выбор здесь всегда главнее.
         </p>
       </div>
     </Overlay>
@@ -1033,10 +1033,11 @@ export function App() {
           )}
           <Suspense
             fallback={
-              <div className="container page">
-                <div className="empty" aria-busy="true" aria-live="polite">
-                  <p>Загружаем страницу…</p>
-                </div>
+              <div className="container page routeLoading" aria-busy="true" aria-live="polite">
+                <span className="visually-hidden">Загружаем страницу…</span>
+                <div className="routeLoadingSkeleton" />
+                <div className="routeLoadingSkeleton" />
+                <div className="routeLoadingSkeleton" />
               </div>
             }
           >
