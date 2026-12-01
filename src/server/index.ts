@@ -882,7 +882,7 @@ app.post('/api/auth/dev', async (req, reply) => {
   if (limited(`ip:${req.ip}`, 30, 600_000)) {
     return reply.status(429).send({ error: 'Слишком много dev-профилей с одного адреса', code: 'rate_limited' });
   }
-  const body = (req.body ?? {}) as { name?: string };
+  const body = (req.body ?? {}) as { name?: string; preview?: boolean };
   const viewer = currentUser(req);
   const candidate = userByRefCode(String(req.cookies[REF_COOKIE] ?? ''));
   const guard = referralGuard({
@@ -894,16 +894,17 @@ app.post('/api/auth/dev', async (req, reply) => {
   });
   const referrer = guard.action === 'ignore' ? null : candidate;
   const review = guard.action === 'hold' && REFERRAL_IP_GUARD ? 'same_ip' : null;
+  const preview = DEV_AUTO_LOGIN && body.preview === true;
   const user = createUser({
-    name: typeof body.name === 'string' ? body.name : DEV_AUTO_LOGIN ? DEV_PREVIEW_NAME : undefined,
-    balance: Number(process.env.DEV_LOGIN_BALANCE ?? (DEV_AUTO_LOGIN ? DEV_PREVIEW_BALANCE : 5000)),
+    name: typeof body.name === 'string' ? body.name : preview ? DEV_PREVIEW_NAME : undefined,
+    balance: Number(process.env.DEV_LOGIN_BALANCE ?? (preview ? DEV_PREVIEW_BALANCE : 5000)),
     referredBy: referrer?.id ?? null,
     refSource: referrer ? normalizeReferralSource(req.cookies[REF_SOURCE_COOKIE], 'direct') : null,
     referralReview: review,
     regIp: req.ip,
   });
   user.lastIp = req.ip;
-  if (DEV_AUTO_LOGIN) {
+  if (preview) {
     user.ageConfirmedAt = new Date().toISOString();
     user.depositedTotal = Math.max(user.depositedTotal, DEV_PREVIEW_DEPOSITS);
   }

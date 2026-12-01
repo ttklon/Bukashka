@@ -126,7 +126,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!alive || existing?.user) return;
         // В предпросмотре iframe может блокировать cookie, поэтому сессия
         // дополнительно переносится bearer-токеном в localStorage.
-        const data = await api.post<{ user: User; token: string }>('/api/auth/dev');
+        const data = await api.post<{ user: User; token: string }>('/api/auth/dev', { preview: true });
         if (!alive) return;
         setDevToken(data.token);
         setUser(data.user);
