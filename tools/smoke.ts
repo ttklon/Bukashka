@@ -18,6 +18,7 @@ const BATTLE_TIMEOUT_MS = Number(process.env.SMOKE_BATTLE_TIMEOUT_MS ?? 25_000);
 interface Reply<T = Record<string, unknown>> {
   status: number;
   data: T;
+  headers?: Headers;
 }
 
 class Client {
@@ -52,7 +53,7 @@ class Client {
     } catch {
       data = { raw: text.slice(0, 200) };
     }
-    return { status: response.status, data: data as T };
+    return { status: response.status, data: data as T, headers: response.headers };
   }
 
   get<T = Record<string, unknown>>(path: string, headers?: Record<string, string>) {
@@ -72,6 +73,7 @@ interface CaseSummary {
   id: string;
   name: string;
   price: number;
+  tags?: string[];
 }
 interface InventoryItem {
   uid: string;
@@ -163,6 +165,11 @@ async function main() {
   const catalog = await new Client().get<{ cases: CaseSummary[] }>('/api/cases');
   const cases = catalog.data.cases ?? [];
   check('каталог', catalog.status === 200 && cases.length >= 40, `${cases.length} кейсов`);
+  check(
+    'каталог: подборки по оружию',
+    cases.some((entry) => entry.tags?.includes('gloves')) && cases.some((entry) => entry.tags?.includes('ak')),
+    `${cases.filter((entry) => entry.tags?.length).length} кейсов с тегами`,
+  );
   const cheapest = [...cases].sort((a, b) => a.price - b.price)[0];
   if (!cheapest) throw new Error('каталог пуст');
 
@@ -642,6 +649,32 @@ async function main() {
   check('выход везде', logout.status === 200 && afterLogout.status === 401, `код ${afterLogout.status}`);
   const partnerAnon = await new Client().get('/api/me/partner');
   check('партнёрка: API без сессии', partnerAnon.status === 401, `код ${partnerAnon.status}`);
+
+  // Безопасность сессии: чужой Origin и повторное использование старого токена
+  const csrf = await new Client().post('/api/me/age', { adult: true }, { origin: 'https://evil.example' });
+  check('CSRF: чужой Origin отклонён', csrf.status === 403, `код ${csrf.status}`);
+
+  const rotateA = new Client();
+  const firstLogin = await rotateA.post<{ token?: string }>('/api/auth/dev', { name: 'Smoke rotate' });
+  const firstToken = firstLogin.data.token ?? '';
+  const rotateB = new Client();
+  const secondLogin = await rotateB.post<{ token?: string }>('/api/auth/dev', { name: 'Smoke rotate' }, {
+    authorization: `Bearer ${firstToken}`,
+  });
+  const oldSession = await new Client().get('/api/me', { authorization: `Bearer ${firstToken}` });
+  const newSession = await new Client().get('/api/me', { authorization: `Bearer ${secondLogin.data.token ?? ''}` });
+  check(
+    'сессия: старый токен отозван после нового входа',
+    Boolean(firstToken) && oldSession.status === 401 && newSession.status === 200,
+    `старый ${oldSession.status} · новый ${newSession.status}`,
+  );
+
+  const privateMe = await new Client().get('/api/me');
+  check(
+    'приватный API не кэшируется',
+    String(privateMe.headers?.get('cache-control') ?? '').includes('no-store'),
+    String(privateMe.headers?.get('cache-control') ?? '—'),
+  );
 
   // Админка
   if (ADMIN_TOKEN) {

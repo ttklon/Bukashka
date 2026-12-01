@@ -9,18 +9,22 @@ export class ApiError extends Error {
 }
 
 const DEV_TOKEN_KEY = 'bubs:dev-token';
+/** In-memory запасной вариант: в sandbox-iframe localStorage может быть запрещён. */
+let memoryDevToken = '';
 
 /** Dev-предпросмотр: bearer-токен работает даже там, где iframe блокирует cookie. */
 export function setDevToken(token: string | null) {
+  memoryDevToken = token ?? '';
   try {
     if (token) localStorage.setItem(DEV_TOKEN_KEY, token);
     else localStorage.removeItem(DEV_TOKEN_KEY);
   } catch {
-    /* localStorage может быть недоступен в приватном режиме */
+    /* localStorage может быть недоступен в приватном режиме или sandbox-iframe */
   }
 }
 
 function devToken(): string {
+  if (memoryDevToken) return memoryDevToken;
   try {
     return localStorage.getItem(DEV_TOKEN_KEY) ?? '';
   } catch {

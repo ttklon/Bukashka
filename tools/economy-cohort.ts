@@ -2,7 +2,7 @@
  * Экономика новичка и точка окупаемости.
  *
  * Считает по тем же кейсам и весам, что реальное открытие:
- *  1) сколько в среднем стоит гарантия первого кейса (добор до цены, не больше 150);
+ *  1) сколько в среднем стоит гарантия первого кейса (добор до 110 % цены, не больше 160);
  *  2) сколько стоит приветственный бонус и подарки за активный день;
  *  3) при каком обороте маржа покрывает CAC и подарки.
  *
@@ -92,12 +92,13 @@ const perTurnover = (turnover: number) => {
   return { gross, net };
 };
 
-console.log('\n  Оборот   маржа   подарки   вклад    после CAC');
+console.log('\n  Оборот   маржа   подарки  доля   вклад    после CAC');
 for (const turnover of [500, 1000, 2000, 3000, 5000, 10_000]) {
   const { gross, net } = perTurnover(turnover);
   const afterCac = net - cac;
+  const share = (giftsPerActiveDay / turnover) * 100;
   console.log(
-    `  ${String(turnover).padStart(6)}  ${gross.toFixed(0).padStart(6)}  ${giftsPerActiveDay.toFixed(0).padStart(7)}  ${net.toFixed(0).padStart(6)}  ${afterCac.toFixed(0).padStart(9)}`,
+    `  ${String(turnover).padStart(6)}  ${gross.toFixed(0).padStart(6)}  ${giftsPerActiveDay.toFixed(0).padStart(7)}  ${`${share.toFixed(1)}%`.padStart(6)}  ${net.toFixed(0).padStart(6)}  ${afterCac.toFixed(0).padStart(9)}`,
   );
 }
 
@@ -108,5 +109,9 @@ console.log(
 );
 console.log(
   `  Оборот, после которого покрыт CAC: ${Math.ceil(breakEvenFirstDay)} (один активный день с полным набором квестов)`,
+);
+const giftShareAt2k = (giftsPerActiveDay / 2000) * 100;
+console.log(
+  `  Доля подарков при обороте 2 000: ${giftShareAt2k.toFixed(1)}% — ${giftShareAt2k > 15 ? 'ВЫШЕ порога 15%, поднять алерт' : 'ниже порога 15%'}.`,
 );
 console.log('  Дальше каждый день: маржа × оборот − подарки. RTP кейсов при этом не меняется.');

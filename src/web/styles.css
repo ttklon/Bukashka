@@ -852,6 +852,37 @@ h3 {
   font-size: 0.82rem;
 }
 
+.firstCasePromise {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-block-start: 0.9rem;
+  padding: 0.8rem 0.9rem;
+  background: linear-gradient(120deg, rgb(255 209 102 / 0.1), rgb(95 242 224 / 0.04));
+  border: 1px solid rgb(255 209 102 / 0.28);
+  border-radius: var(--r-sm);
+  color: var(--ink);
+}
+
+.firstCasePromise svg {
+  flex: 0 0 auto;
+  color: var(--gold);
+  margin-block-start: 1px;
+}
+
+.firstCasePromise b {
+  display: block;
+  font-size: 0.86rem;
+  margin-block-end: 0.18rem;
+}
+
+.firstCasePromise span {
+  display: block;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--ink-dim);
+}
+
 .fairStrip {
   display: flex;
   flex-wrap: wrap;
@@ -21951,4 +21982,91 @@ html.isStreamOverlay body {
 
 .shelfTabs button[aria-selected='true'] span {
   color: #ffb3c6;
+}
+
+.collectionRail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block: 0 12px;
+  padding: 8px 10px;
+  border: 1px solid rgb(95 242 224 / 0.14);
+  border-radius: var(--r-sm);
+  background: rgb(95 242 224 / 0.035);
+}
+
+.collectionRailLabel {
+  margin-inline-end: 2px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mint);
+}
+
+.collectionChip,
+.collectionClear {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-dim);
+  font-size: 0.74rem;
+  font-weight: 600;
+  transition: border-color 0.18s, color 0.18s, background-color 0.18s;
+}
+
+.collectionChip span {
+  font-size: 0.66rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.collectionChip:hover,
+.collectionClear:hover {
+  border-color: rgb(95 242 224 / 0.3);
+  color: var(--ink);
+}
+
+.collectionChip.isOn {
+  border-color: rgb(95 242 224 / 0.45);
+  background: rgb(95 242 224 / 0.1);
+  color: #d9fff7;
+}
+
+.collectionChip.isOn span {
+  color: #9ff5e7;
+}
+
+.collectionClear {
+  margin-inline-start: auto;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 560px) {
+  .collectionRail {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .collectionRail::-webkit-scrollbar {
+    display: none;
+  }
+
+  .collectionChip,
+  .collectionRailLabel {
+    flex: 0 0 auto;
+  }
+
+  .collectionClear {
+    margin-inline-start: 0;
+    flex: 0 0 auto;
+  }
 }

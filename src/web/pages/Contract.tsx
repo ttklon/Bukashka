@@ -192,10 +192,6 @@ export function Contract() {
               <dd>{stakeValue > 0 ? `${money(low)} – ${money(high)}` : '—'}</dd>
             </div>
             <div>
-              <dt>Маржа площадки</dt>
-              <dd>10%</dd>
-            </div>
-            <div>
               <dt>Предметов</dt>
               <dd>
                 {stake.length}/{MAX_ITEMS}
@@ -260,7 +256,7 @@ export function Contract() {
               <div>
                 <h2>Раскладка собрана</h2>
                 <p className="modalSub">
-                  вилка {money(result.stakeValue)} → {Math.round(result.factor * 100)}% · nonce {result.nonce}
+                  вилка {money(result.stakeValue)} → {Math.round(result.factor * 100)}%
                 </p>
               </div>
               <button className="closeBtn" onClick={() => setResult(null)} aria-label="Закрыть">

@@ -273,7 +273,8 @@ export interface GiftShareAlert {
   detail: string;
 }
 
-export const GIFT_SHARE_WARN = 20;
+// Новые дефолты подарков ниже, поэтому и порог внимания ниже: 15 % — уже сигнал.
+export const GIFT_SHARE_WARN = 15;
 export const GIFT_SHARE_CRITICAL = 35;
 
 export function giftShareAlert(report: GiftReport): GiftShareAlert | null {

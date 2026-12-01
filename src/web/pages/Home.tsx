@@ -9,6 +9,7 @@ import { DropGlyph } from '../components/Coins.tsx';
 import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
 import { partnerPercent } from '../../shared/partner.ts';
+import { CASE_TAGS } from '../../shared/case-tags.ts';
 
 type Sort = 'popular' | 'cheap' | 'rich' | 'new';
 
@@ -79,11 +80,13 @@ function readFavorites(): string[] {
 function stateFromUrl() {
   const params = new URLSearchParams(window.location.search);
   const sort = params.get('sort');
+  const tag = params.get('tag');
   return {
     query: params.get('q') ?? '',
     sort: (SORTS.some((item) => item.key === sort) ? sort : 'popular') as Sort,
     minPrice: params.get('min') ?? '',
     maxPrice: params.get('max') ?? '',
+    tag: CASE_TAGS.some((item) => item.id === tag) ? tag! : '',
   };
 }
 
@@ -94,6 +97,7 @@ function stateFromUrl() {
  */
 function Onboarding() {
   const { user } = useApp();
+  const economy = useEconomy();
   const [hidden, setHidden] = useState(() =>
     Boolean(user && localStorage.getItem(`bubs:onboarding:${user.id}`) === 'done'),
   );
@@ -102,7 +106,7 @@ function Onboarding() {
   const steps = [
     { label: 'Подтвердить 18+', done: Boolean(user.ageConfirmedAt), to: null },
     { label: 'Забрать каплю дня', done: Boolean(user.dailyClaimedAt), to: '/bonus' },
-    { label: 'Открыть первый кейс', done: user.stats.opened > 0, to: '/' },
+    { label: `Открыть первый кейс · гарантия ${economy.firstCaseGuaranteePercent}%`, done: user.stats.opened > 0, to: '/' },
     { label: 'Заглянуть в инвентарь', done: user.inventory.length > 0, to: '/inventory' },
   ];
   const done = steps.filter((step) => step.done).length;
@@ -151,11 +155,12 @@ export function Home() {
   const [favorites, setFavorites] = useState<string[]>(readFavorites);
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [filters, setFilters] = useState(stateFromUrl);
-  const { query, sort, minPrice, maxPrice } = filters;
+  const { query, sort, minPrice, maxPrice, tag } = filters;
   const setQuery = (value: string) => setFilters((prev) => ({ ...prev, query: value }));
   const setSort = (value: Sort) => setFilters((prev) => ({ ...prev, sort: value }));
   const setMinPrice = (value: string) => setFilters((prev) => ({ ...prev, minPrice: value }));
   const setMaxPrice = (value: string) => setFilters((prev) => ({ ...prev, maxPrice: value }));
+  const setTag = (value: string) => setFilters((prev) => ({ ...prev, tag: value }));
 
   const toggleFavorite = (id: string) => {
     setFavorites((current) => {
@@ -172,12 +177,13 @@ export function Home() {
     if (sort !== 'popular') params.set('sort', sort);
     if (minPrice) params.set('min', minPrice);
     if (maxPrice) params.set('max', maxPrice);
+    if (tag) params.set('tag', tag);
     const search = params.toString();
     if (window.location.pathname !== '/') return;
     if (window.location.search !== (search ? `?${search}` : '')) {
       window.history.replaceState({}, '', `/${search ? `?${search}` : ''}`);
     }
-  }, [query, sort, minPrice, maxPrice]);
+  }, [query, sort, minPrice, maxPrice, tag]);
 
   useEffect(() => {
     const onPop = () => setFilters(stateFromUrl());
@@ -206,18 +212,19 @@ export function Home() {
     const from = Number(minPrice) || 0;
     const to = Number(maxPrice) || Number.POSITIVE_INFINITY;
     let list = cases.filter((item) => item.price >= from && item.price <= to);
+    if (tag) list = list.filter((item) => item.tags?.includes(tag));
     if (onlyFavorites) list = list.filter((item) => favorites.includes(item.id));
     if (needle) list = list.filter((item) => item.name.toLowerCase().includes(needle));
     if (sort === 'cheap') list = [...list].sort((a, b) => a.price - b.price);
     if (sort === 'rich') list = [...list].sort((a, b) => b.topItem.price - a.topItem.price);
     if (sort === 'new') list = [...list].sort((a, b) => b.released.localeCompare(a.released));
     return list;
-  }, [cases, query, sort, minPrice, maxPrice, onlyFavorites, favorites]);
+  }, [cases, query, sort, minPrice, maxPrice, tag, onlyFavorites, favorites]);
 
   const totalItems = cases.reduce((sum, item) => sum + item.items, 0);
   const featured = cases.find((item) => item.price <= 60) ?? cases[0] ?? null;
   const reset = () => {
-    setFilters({ query: '', sort: 'popular', minPrice: '', maxPrice: '' });
+    setFilters({ query: '', sort: 'popular', minPrice: '', maxPrice: '', tag: '' });
     setOnlyFavorites(false);
   };
 
@@ -346,10 +353,11 @@ export function Home() {
         <div className="shelfTabs" role="tablist" aria-label="Подборки кейсов">
           <button
             role="tab"
-            aria-selected={!minPrice && !maxPrice}
+            aria-selected={!minPrice && !maxPrice && !tag}
             onClick={() => {
               setMinPrice('');
               setMaxPrice('');
+              setTag('');
             }}
           >
             Все кейсы <span>{cases.length}</span>
@@ -360,6 +368,7 @@ export function Home() {
             onClick={() => {
               setMinPrice('');
               setMaxPrice('50');
+              setTag('');
             }}
           >
             Стартовые <span>{cases.filter((item) => item.price <= 50).length}</span>
@@ -370,6 +379,7 @@ export function Home() {
             onClick={() => {
               setMinPrice('50');
               setMaxPrice('100');
+              setTag('');
             }}
           >
             Средние <span>{cases.filter((item) => item.price > 50 && item.price <= 100).length}</span>
@@ -380,6 +390,7 @@ export function Home() {
             onClick={() => {
               setMinPrice('100');
               setMaxPrice('');
+              setTag('');
             }}
           >
             Премиум <span>{cases.filter((item) => item.price > 100).length}</span>
@@ -391,6 +402,29 @@ export function Home() {
           >
             Избранное{favorites.length > 0 ? ` · ${favorites.length}` : ''}
           </button>
+        </div>
+
+        <div className="collectionRail" role="group" aria-label="Подборки по оружию">
+          <span className="collectionRailLabel">Оружие</span>
+          {CASE_TAGS.map((entry) => {
+            const count = cases.filter((item) => item.tags?.includes(entry.id)).length;
+            if (!count) return null;
+            return (
+              <button
+                key={entry.id}
+                className={`collectionChip${tag === entry.id ? ' isOn' : ''}`}
+                aria-pressed={tag === entry.id}
+                onClick={() => setTag(tag === entry.id ? '' : entry.id)}
+              >
+                {entry.label} <span>{count}</span>
+              </button>
+            );
+          })}
+          {tag && (
+            <button className="collectionClear" onClick={() => setTag('')}>
+              Сбросить
+            </button>
+          )}
         </div>
 
         <div className="catalogBar">

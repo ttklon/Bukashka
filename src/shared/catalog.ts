@@ -1,3 +1,4 @@
+import { caseTagIds } from './case-tags.ts';
 import type { CaseRevision } from './case-versions.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -562,6 +563,7 @@ export function toSummary(c: CaseRecord, resolver?: CasePriceResolver): CaseSumm
     released: c.released,
     accent: c.accent,
     topItem: c.topItem,
+    tags: caseTagIds(c.contents),
   };
 }
 

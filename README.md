@@ -227,6 +227,7 @@ docs/            архитектура, план работ, чек-лист а
 - [`docs/DESIGN.md`](docs/DESIGN.md) — токены, правила, анимации, откуда брать референсы.
 - [`docs/VIDEO-INGEST.md`](docs/VIDEO-INGEST.md) — как загрузить видео референса и что я с ним делаю.
 - [`docs/DEPLOY.md`](docs/DEPLOY.md) — установка на VPS: Compose, systemd, HTTPS, бэкапы, диагностика.
+- [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md) — аудит P24-03: сессии, CSRF, лимиты, депозиты, остаточные риски.
 
 ## Демо и ограничения
 

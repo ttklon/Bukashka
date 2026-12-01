@@ -285,7 +285,6 @@ function OpeningOverlay({
               : phase === 'spin'
                 ? `Открываем «${data.name}»`
                 : 'Дроп зафиксирован'}
-            {result ? ` · nonce ${result.nonce}` : ''}
           </span>
           <button className="closeBtn" onClick={onClose} aria-label="Закрыть" disabled={phase === 'spin' && !batch}>
             <X size={16} />
@@ -399,7 +398,7 @@ function OpeningOverlay({
 
         {result && phase === 'spin' && (
           <div className="reelFoot">
-            <span className="proof">sha256(server seed) = {result.serverSeedHash.slice(0, 32)}…</span>
+            <span className="proof">Результат уже зафиксирован на сервере</span>
             <button className="btn btnSm" onClick={() => setSkip(true)} disabled={skip}>
               Показать результат
             </button>
@@ -408,11 +407,9 @@ function OpeningOverlay({
 
         {result && phase === 'result' && (
           <div className="reelFoot">
-            <span className="proof">
-              HMAC-SHA256(server, {result.clientSeed}:{result.nonce}:{data.id})
-            </span>
+            <span className="proof">Ролл зафиксирован — его можно проверить</span>
             <Link className="btn btnSm" to="/fair" onClick={onClose}>
-              Проверить сиды
+              Как проверяется дроп
             </Link>
           </div>
         )}
@@ -512,10 +509,7 @@ export function CasePage({ id }: { id: string }) {
               В игре с <b>{dateRu(data.released)}</b>
             </span>
             <span>
-              Ожидаемая стоимость: <b>{money(data.ev)}</b> капель
-            </span>
-            <span>
-              Маржа площадки: <b>{data.houseEdge.toLocaleString('ru-RU')}%</b>
+              Цена окончательная: <b>{money(data.price)}</b> капель
             </span>
           </div>
         </div>
@@ -577,13 +571,25 @@ export function CasePage({ id }: { id: string }) {
         </span>
       </div>
 
+      {user && !user.firstCaseGuaranteeUsed && (
+        <div className="firstCasePromise">
+          <ShieldCheck size={18} aria-hidden="true" />
+          <div>
+            <b>Первый платный кейс — без минуса</b>
+            <span>
+              Если дроп окажется меньше {economy.firstCaseGuaranteePercent}% цены, начислим разницу на баланс.
+              Один раз на профиль, максимум {economy.firstCaseGuaranteeMax} капель — для дорогих кейсов гарантия
+              ограничена этим потолком.
+            </span>
+          </div>
+        </div>
+      )}
+
       <div className="fairStrip">
         <ShieldCheck size={16} aria-hidden="true" />
-        <span>
-          Дроп считается на сервере. Хеш сида: <b>{user?.serverSeedHash.slice(0, 12) ?? 'войдите'}…</b>
-        </span>
+        <span>Дроп считает сервер, а проверить результат можно на странице правил.</span>
         <Link to="/fair" className="fairMore">
-          проверить
+          как это работает
         </Link>
       </div>
 

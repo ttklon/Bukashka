@@ -53,6 +53,8 @@ export interface CaseSummary {
   released: string;
   accent: string;
   topItem: { name: string; image: string; price: number };
+  /** Подборки по оружию: считаются по содержимому на сервере. */
+  tags?: string[];
 }
 
 export interface CaseDetails extends CaseSummary {
@@ -243,7 +245,7 @@ export interface User {
   referralCredited: boolean;
   /** Выплаты комиссий: 7 дней удержания, затем освобождение или клоубэк. */
   referralPayouts?: ReferralPayout[];
-  /** Первый платный кейс уже открыт: гарантия 20 % больше не срабатывает. */
+  /** Первый платный кейс уже открыт: гарантия 110 % больше не срабатывает. */
   firstCaseGuaranteeUsed?: boolean;
   /** Комиссия не начислена автоматически: совпал IP с партнёром. Ждёт решения владельца. */
   referralReview?: 'same_ip' | 'approved' | 'rejected' | null;

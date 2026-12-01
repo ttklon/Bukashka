@@ -16,7 +16,6 @@ import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
-import { useEconomy } from '../lib/economy.ts';
 import { DropGlyph } from '../components/Coins.tsx';
 
 interface DailyTop {
@@ -73,7 +72,6 @@ function countdown(ms: number) {
 }
 
 export function DailyCase() {
-  const economy = useEconomy();
   const { user, refresh, toast, setAuthOpen, setUser } = useApp();
   const [data, setData] = useState<DailyPayload | null>(null);
   const [result, setResult] = useState<DailyOpen | null>(null);
@@ -126,7 +124,6 @@ export function DailyCase() {
   };
 
   const rules = data?.rules ?? { minDeposit: 500, minWager: 2000, cooldownHours: 24 };
-  const expectedGgr = Math.round(rules.minWager * (1 - economy.targetRtp));
   const ready = Boolean(data?.available);
   const action = !user
     ? { label: 'Войти и проверить', icon: <LogIn size={15} />, onClick: () => setAuthOpen(true), link: '' }
@@ -150,8 +147,7 @@ export function DailyCase() {
           </h1>
           <p>
             Один бесплатный кейс после подтверждённого пополнения и оборота. Это не лотерея за вход и не
-            «подарок», который потом отыгрывается: условия видны заранее, шансы — из того же тикета, что и у
-            платных кейсов.
+            «подарок», который потом отыгрывается: условия и вероятности открыты заранее, как и у платных кейсов.
           </p>
           <div className="dailyHeroMeta">
             <span>
@@ -161,7 +157,7 @@ export function DailyCase() {
               <Timer size={13} aria-hidden="true" /> кулдаун {rules.cooldownHours} ч
             </span>
             <span>
-              <Sparkles size={13} aria-hidden="true" /> EV ≈ {data?.case ? money(Math.round(data.case.ev)) : '…'}
+              <Sparkles size={13} aria-hidden="true" /> без отыгрыша
             </span>
             <span>
               <CalendarCheck size={13} aria-hidden="true" /> серия {data?.streak ?? 0} · выдач {data?.claims ?? 0}
@@ -368,7 +364,7 @@ export function DailyCase() {
         <div>
           <h2>Почему такие условия</h2>
           <ul>
-            <li>Кейс финансируется маржой с оборота: {money(rules.minWager)} капель ставок при расчётном возврате {Math.round(economy.targetRtp * 100)} % дают около {money(expectedGgr)} капель маржи. EV кейса — {data?.case ? money(Math.round(data.case.ev)) : '—'}, то есть выдача окупается оборотом, а не печатает деньги.</li>
+            <li>Кейс открывается за оборот, а не за деньги: условия видны заранее, отыгрыша нет. Один профиль — один кейс в 24 часа.</li>
             <li>Депозит от {money(rules.minDeposit)} отсекает пустые профили и мультиаккаунты. Один профиль — один кейс в 24 часа.</li>
             <li>Предмет зачисляется в инвентарь. Его можно продать или вывести по общим правилам, шансы не меняются от баланса.</li>
             <li>Кейс дня не заменяет ответственные лимиты: пауза, дневной лимит и 18+ действуют на него так же.</li>

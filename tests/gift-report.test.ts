@@ -100,7 +100,10 @@ test('подарки: алерт срабатывает по доле и не ш
   assert.equal(alert?.level, 'red');
   assert.match(alert?.title ?? '', /80/);
 
-  const amber = { ...report, totalCost: 6_000, shareOfTurnover: 24 };
+  const quiet = { ...report, totalCost: 6_000, shareOfTurnover: 12 };
+  assert.equal(giftShareAlert(quiet), null);
+
+  const amber = { ...report, totalCost: 6_000, shareOfTurnover: 16 };
   assert.equal(giftShareAlert(amber)?.level, 'amber');
 
   const noTurnover = { ...report, totalCost: 6_000, turnover: 0, shareOfTurnover: 0 };

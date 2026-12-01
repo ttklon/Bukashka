@@ -379,6 +379,7 @@ function countProviderError(code: string) {
 const HOST = process.env.HOST ?? '0.0.0.0';
 const DIST = fileURLToPath(new URL('../../dist', import.meta.url));
 const SESSION_COOKIE = 'bubs_sid';
+const STEAM_STATE_COOKIE = 'bubs_oid_state';
 const REF_COOKIE = 'bubs_ref';
 const REF_SOURCE_COOKIE = 'bubs_ref_src';
 const TRADE_URL_RE = /^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/;
@@ -665,6 +666,15 @@ app.addHook('onSend', async (req, reply, payload) => {
     // no-cache по умолчанию — но публичные чтения сами ставят свой max-age (см. sendCached)
     reply.header('Cache-Control', 'no-cache');
   }
+  // Персональные API не должны попадать ни в CDN, ни в кэш браузера.
+  if (
+    ['/api/me', '/api/auth/', '/api/deposits', '/api/withdrawals', '/api/inventory', '/api/support', '/api/notifications'].some(
+      (prefix) => req.url.startsWith(prefix),
+    )
+  ) {
+    reply.header('Cache-Control', 'private, no-store');
+    reply.header('Vary', 'Cookie, Authorization');
+  }
   reply.header('X-Content-Type-Options', 'nosniff');
   // /overlay встраивается только в наш же /stream; страницы — только в превью
   // Arena (e2b) и собственный фрейм. Чужие сайты кадр не получат.
@@ -775,13 +785,26 @@ app.get('/api/status', async () => {
 
 /* ─────────────────────────── сессии ─────────────────────────── */
 
+function secureEqual(leftValue: string, rightValue: string): boolean {
+  const left = Buffer.from(leftValue);
+  const right = Buffer.from(rightValue);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function requestSessionToken(req: {
+  cookies?: Record<string, string | undefined>;
+  headers?: Record<string, unknown>;
+}): string | undefined {
+  const header = String(req.headers?.authorization ?? '');
+  const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  return bearer || req.cookies?.[SESSION_COOKIE];
+}
+
 function currentUser(req: {
   cookies: Record<string, string | undefined>;
   headers?: Record<string, unknown>;
 }): User | null {
-  const header = String(req.headers?.authorization ?? '');
-  const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  return userBySession(bearer || req.cookies[SESSION_COOKIE]);
+  return userBySession(requestSessionToken(req));
 }
 
 function requireUser(
@@ -925,6 +948,7 @@ app.post('/api/auth/dev', async (req, reply) => {
     });
   }
   if (!previewUser) grantWelcomeBonus(user);
+  dropSession(requestSessionToken(req));
   const token = createSession(user.id);
   // Сессия должна лежать в общей БД до ответа: на неё может прийти запрос на другую реплику.
   await flushNow();
@@ -939,7 +963,7 @@ app.post('/api/auth/dev', async (req, reply) => {
 });
 
 app.post('/api/auth/logout', async (req, reply) => {
-  dropSession(req.cookies[SESSION_COOKIE]);
+  dropSession(requestSessionToken(req));
   reply.clearCookie(SESSION_COOKIE, { path: '/' });
   return { ok: true };
 });
@@ -967,6 +991,9 @@ app.post('/api/me/logout-all', async (req, reply) => {
  */
 app.get('/auth/steam', async (req, reply) => {
   const realm = process.env.STEAM_REALM;
+  if (limited(`steam-start:${req.ip}`, 30, 60_000)) {
+    return reply.status(429).type('text/html; charset=utf-8').send('Слишком много попыток входа. Подождите минуту.');
+  }
   if (!realm) {
     return reply
       .status(501)
@@ -980,10 +1007,19 @@ app.get('/auth/steam', async (req, reply) => {
   <a href="/" style="display:inline-block;background:#ff3d6e;color:#2a0b12;text-decoration:none;font-weight:700;padding:10px 16px;border-radius:6px">Вернуться на сайт</a>
 </div></body></html>`);
   }
+  // state защищает от login CSRF: чужой OpenID-ответ не залогинит жертву в аккаунт атакующего.
+  const state = randomUUID().replace(/-/g, '');
+  reply.setCookie(STEAM_STATE_COOKIE, state, {
+    path: '/auth/steam',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: req.protocol === 'https',
+    maxAge: 10 * 60,
+  });
   const params = new URLSearchParams({
     'openid.ns': 'http://specs.openid.net/auth/2.0',
     'openid.mode': 'checkid_setup',
-    'openid.return_to': `${realm}/auth/steam/callback`,
+    'openid.return_to': `${realm}/auth/steam/callback?state=${state}`,
     'openid.realm': realm,
     'openid.identity': 'http://specs.openid.net/auth/2.0/identifier_select',
     'openid.claimed_id': 'http://specs.openid.net/auth/2.0/identifier_select',
@@ -993,6 +1029,12 @@ app.get('/auth/steam', async (req, reply) => {
 
 app.get('/auth/steam/callback', async (req, reply) => {
   const query = req.query as Record<string, string>;
+  const expectedState = req.cookies?.[STEAM_STATE_COOKIE] ?? '';
+  reply.clearCookie(STEAM_STATE_COOKIE, { path: '/auth/steam' });
+  if (limited(`steam-callback:${req.ip}`, 20, 60_000)) return reply.redirect('/?auth=slow');
+  if (!expectedState || !secureEqual(expectedState, String(query.state ?? ''))) {
+    return reply.redirect('/?auth=failed');
+  }
   const claimed = query['openid.claimed_id'] ?? '';
   const match = claimed.match(/^https:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/);
   if (!match) return reply.redirect('/?auth=failed');
@@ -1078,6 +1120,8 @@ app.get('/auth/steam/callback', async (req, reply) => {
 
   user.lastIp = req.ip;
   updateUser(user);
+  // Ротация сессии: старый токен не должен пережить новый вход.
+  dropSession(req.cookies?.[SESSION_COOKIE]);
   const token = createSession(user.id);
   await flushNow();
   reply.setCookie(SESSION_COOKIE, token, {
@@ -2705,6 +2749,8 @@ app.get('/api/admin/invoices', async (req, reply) => {
 /* ─────────────────────────── депозит скинов из Steam ─────────────────────────── */
 
 const DEPOSIT_MAX_ITEMS = 20;
+/** Предметы, по которым прямо сейчас идёт проверка инвентаря: два параллельных запроса не создадут дубль. */
+const depositAssetsInFlight = new Set<string>();
 
 function wearFromMarketName(marketHashName: string): Wear | null {
   const match = marketHashName.match(/\((Factory New|Minimal Wear|Field-Tested|Well-Worn|Battle-Scarred)\)$/);
@@ -2768,64 +2814,85 @@ app.post('/api/deposits', async (req, reply) => {
     return reply.status(429).send({ error: 'Слишком часто. Подождите немного.', code: 'rate_limited' });
   }
 
-  const inventory = await fetchSteamInventory(user.steamId);
-  if (!inventory.ok) {
-    return reply.status(502).send({ error: 'Не удалось перечитать инвентарь Steam', code: `steam_${inventory.code}` });
-  }
-  /** Предмет уже в заявке (в том числе принятой) — второй раз не принимаем. */
+  /** Что уже принято/ждёт проверки — читаем до резервирования, без ожидания Steam. */
   const claimed = new Set(
     allDeposits()
       .filter((deposit) => deposit.status !== 'rejected')
       .flatMap((deposit) => deposit.items.map((item) => item.assetId)),
   );
-  const duplicate = wanted.find((assetId) => claimed.has(assetId));
-  if (duplicate) {
-    return reply.status(409).send({
-      error: 'Один из предметов уже в заявке — обновите инвентарь',
-      code: 'already_deposited',
-    });
-  }
-
-  const byId = new Map<string, SteamAsset>(inventory.assets.map((asset) => [asset.assetId, asset]));
-  const items: DepositItem[] = [];
+  const reservedAssets: string[] = [];
   for (const assetId of wanted) {
-    const asset = byId.get(assetId);
-    if (!asset) return reply.status(409).send({ error: 'Предмет не найден в инвентаре — обновите список', code: 'asset_missing' });
-    if (!asset.tradable || !asset.marketable) {
-      return reply.status(409).send({ error: `«${asset.name}» нельзя передать`, code: 'not_tradable' });
-    }
-    const priced = priceItem(asset.marketHashName);
-    if (!priced.skinId) {
+    if (claimed.has(assetId) || depositAssetsInFlight.has(assetId)) {
       return reply.status(409).send({
-        error: `«${asset.marketHashName}» нет в каталоге — принимаем только скины CS2`,
-        code: 'unknown_item',
+        error: 'Один из предметов уже в заявке — обновите инвентарь',
+        code: 'already_deposited',
       });
     }
-    items.push({
-      assetId: asset.assetId,
-      name: asset.name,
-      marketHashName: asset.marketHashName,
-      image: asset.image,
-      wear: priced.wear,
-      skinId: priced.skinId,
-      price: priced.price,
+    reservedAssets.push(assetId);
+  }
+  for (const assetId of reservedAssets) depositAssetsInFlight.add(assetId);
+  try {
+    const inventory = await fetchSteamInventory(user.steamId);
+    if (!inventory.ok) {
+      return reply.status(502).send({ error: 'Не удалось перечитать инвентарь Steam', code: `steam_${inventory.code}` });
+    }
+    /** Пока ходили в Steam, заявку мог создать параллельный запрос: проверяем ещё раз. */
+    const claimedNow = new Set(
+      allDeposits()
+        .filter((deposit) => deposit.status !== 'rejected')
+        .flatMap((deposit) => deposit.items.map((item) => item.assetId)),
+    );
+    const duplicate = wanted.find((assetId) => claimedNow.has(assetId));
+    if (duplicate) {
+      return reply.status(409).send({
+        error: 'Один из предметов уже в заявке — обновите инвентарь',
+        code: 'already_deposited',
+      });
+    }
+
+    const byId = new Map<string, SteamAsset>(inventory.assets.map((asset) => [asset.assetId, asset]));
+    const items: DepositItem[] = [];
+    for (const assetId of wanted) {
+      const asset = byId.get(assetId);
+      if (!asset) return reply.status(409).send({ error: 'Предмет не найден в инвентаре — обновите список', code: 'asset_missing' });
+      if (!asset.tradable || !asset.marketable) {
+        return reply.status(409).send({ error: `«${asset.name}» нельзя передать`, code: 'not_tradable' });
+      }
+      const priced = priceItem(asset.marketHashName);
+      if (!priced.skinId) {
+        return reply.status(409).send({
+          error: `«${asset.marketHashName}» нет в каталоге — принимаем только скины CS2`,
+          code: 'unknown_item',
+        });
+      }
+      items.push({
+        assetId: asset.assetId,
+        name: asset.name,
+        marketHashName: asset.marketHashName,
+        image: asset.image,
+        wear: priced.wear,
+        skinId: priced.skinId,
+        price: priced.price,
+      });
+    }
+    const totalValue = items.reduce((sum, item) => sum + item.price, 0);
+    if (totalValue < 10) {
+      return reply.status(400).send({ error: 'Минимальная сумма депозита — 10 капель', code: 'below_minimum' });
+    }
+    const deposit = createDeposit({ userId: user.id, items, totalValue });
+    counters.depositsCreated += 1;
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: user.name,
+      action: 'deposit_created',
+      target: `${user.name} (${user.id.slice(0, 8)})`,
+      detail: `${items.length} шт. на ${totalValue}`,
     });
+    return { deposit };
+  } finally {
+    for (const assetId of reservedAssets) depositAssetsInFlight.delete(assetId);
   }
-  const totalValue = items.reduce((sum, item) => sum + item.price, 0);
-  if (totalValue < 10) {
-    return reply.status(400).send({ error: 'Минимальная сумма депозита — 10 капель', code: 'below_minimum' });
-  }
-  const deposit = createDeposit({ userId: user.id, items, totalValue });
-  counters.depositsCreated += 1;
-  addAudit({
-    id: randomUUID(),
-    at: new Date().toISOString(),
-    actor: user.name,
-    action: 'deposit_created',
-    target: `${user.name} (${user.id.slice(0, 8)})`,
-    detail: `${items.length} шт. на ${totalValue}`,
-  });
-  return { deposit };
 });
 
 app.get('/api/deposits', async (req, reply) => {
@@ -2937,14 +3004,51 @@ app.post('/api/admin/deposits/:id/reject', async (req, reply) => {
 
 const rate = new Map<string, number[]>();
 const idempotent = new Map<string, { at: number; payload: unknown }>();
+const RATE_KEYS_SOFT_LIMIT = 4000;
+const IDEMPOTENT_TTL_MS = 10 * 60_000;
+const IDEMPOTENT_SOFT_LIMIT = 2500;
 
+/**
+ * Ключи лимитера живут в памяти. Без уборки поток случайных IP/ключей
+ * превращается в утечку: раз в несколько тысяч запросов выбрасываем всё,
+ * что точно старше самого длинного окна (1 час).
+ */
 function limited(userId: string, limit = 8, windowMs = 3000): boolean {
   const now = Date.now();
+  if (rate.size > RATE_KEYS_SOFT_LIMIT) {
+    const staleBefore = now - 3_600_000;
+    for (const [key, values] of rate) {
+      const last = values[values.length - 1] ?? 0;
+      if (last < staleBefore) rate.delete(key);
+    }
+  }
   const stamps = (rate.get(userId) ?? []).filter((t) => now - t < windowMs);
   if (stamps.length >= limit) return true;
   stamps.push(now);
   rate.set(userId, stamps);
   return false;
+}
+
+function cachedIdempotent(key: string): unknown | undefined {
+  const cached = idempotent.get(key);
+  if (!cached) return undefined;
+  if (Date.now() - cached.at >= IDEMPOTENT_TTL_MS) {
+    idempotent.delete(key);
+    return undefined;
+  }
+  return cached.payload;
+}
+
+/** Идемпотентные ответы не должны расти бесконечно: старые вытесняем пачкой. */
+function rememberIdempotent(key: string, payload: unknown): void {
+  if (idempotent.size >= IDEMPOTENT_SOFT_LIMIT) {
+    const cutoff = Date.now() - IDEMPOTENT_TTL_MS;
+    for (const [entryKey, entry] of idempotent) {
+      if (entry.at < cutoff) idempotent.delete(entryKey);
+    }
+    if (idempotent.size >= IDEMPOTENT_SOFT_LIMIT) idempotent.clear();
+  }
+  idempotent.set(key, { at: Date.now(), payload });
 }
 
 function reelFor(caseId: string, winnerIndex: number, prize: ReturnType<typeof drawItem>) {
@@ -2966,8 +3070,8 @@ app.post('/api/cases/:id/open', async (req, reply) => {
   const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
   const idempotencyId = idempotencyKey ? `${user.id}:${idempotencyKey}` : '';
   if (idempotencyId) {
-    const cached = idempotent.get(idempotencyId);
-    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+    const cached = cachedIdempotent(idempotencyId);
+    if (cached !== undefined) return cached;
   }
 
   const price = effectiveCasePrice(record);
@@ -3047,7 +3151,7 @@ app.post('/api/cases/:id/open', async (req, reply) => {
     guarantee,
   };
 
-  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  if (idempotencyId) rememberIdempotent(idempotencyId, payload);
   return payload;
 });
 
@@ -3173,8 +3277,8 @@ app.post('/api/contract', async (req, reply) => {
   const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
   const idempotencyId = idempotencyKey ? `${user.id}:contract:${idempotencyKey}` : '';
   if (idempotencyId) {
-    const cached = idempotent.get(idempotencyId);
-    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+    const cached = cachedIdempotent(idempotencyId);
+    if (cached !== undefined) return cached;
   }
 
   const stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
@@ -3233,7 +3337,7 @@ app.post('/api/contract', async (req, reply) => {
     nonce: user.nonce,
     serverSeedHash: user.serverSeedHash,
   };
-  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  if (idempotencyId) rememberIdempotent(idempotencyId, payload);
   return payload;
 });
 
@@ -3967,8 +4071,8 @@ app.post('/api/upgrade', async (req, reply) => {
   const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
   const idempotencyId = idempotencyKey ? `${user.id}:${idempotencyKey}` : '';
   if (idempotencyId) {
-    const cached = idempotent.get(idempotencyId);
-    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+    const cached = cachedIdempotent(idempotencyId);
+    if (cached !== undefined) return cached;
   }
 
   if (!Array.isArray(stakeUids) || stakeUids.length < 1 || stakeUids.length > 4) {
@@ -4053,7 +4157,7 @@ app.post('/api/upgrade', async (req, reply) => {
     target,
   };
 
-  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  if (idempotencyId) rememberIdempotent(idempotencyId, payload);
   return payload;
 });
 
@@ -4388,8 +4492,8 @@ app.post('/api/plinko', async (req, reply) => {
   const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
   const idempotencyId = idempotencyKey ? `${user.id}:plinko:${idempotencyKey}` : '';
   if (idempotencyId) {
-    const cached = idempotent.get(idempotencyId);
-    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+    const cached = cachedIdempotent(idempotencyId);
+    if (cached !== undefined) return cached;
   }
 
   user.nonce += 1;
@@ -4442,7 +4546,7 @@ app.post('/api/plinko', async (req, reply) => {
     serverSeedHash: user.serverSeedHash,
     roll,
   };
-  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  if (idempotencyId) rememberIdempotent(idempotencyId, payload);
   return payload;
 });
 
@@ -4511,8 +4615,8 @@ app.post('/api/dice', async (req, reply) => {
   const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
   const idempotencyId = idempotencyKey ? `${user.id}:dice:${idempotencyKey}` : '';
   if (idempotencyId) {
-    const cached = idempotent.get(idempotencyId);
-    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+    const cached = cachedIdempotent(idempotencyId);
+    if (cached !== undefined) return cached;
   }
 
   counters.diceGames += 1;
@@ -4571,7 +4675,7 @@ app.post('/api/dice', async (req, reply) => {
     clientSeed: user.clientSeed,
     serverSeedHash: user.serverSeedHash,
   };
-  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  if (idempotencyId) rememberIdempotent(idempotencyId, payload);
   return payload;
 });
 
@@ -4635,8 +4739,8 @@ app.post('/api/wheel/spin', async (req, reply) => {
   const idempotencyKey = String(req.headers['idempotency-key'] ?? '');
   const idempotencyId = idempotencyKey ? `${user.id}:wheel:${idempotencyKey}` : '';
   if (idempotencyId) {
-    const cached = idempotent.get(idempotencyId);
-    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.payload;
+    const cached = cachedIdempotent(idempotencyId);
+    if (cached !== undefined) return cached;
   }
 
   const edge = economy().wheelEdge;
@@ -4693,7 +4797,7 @@ app.post('/api/wheel/spin', async (req, reply) => {
     segments: segments.map((segment) => segment.multiplier),
     edge,
   };
-  if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
+  if (idempotencyId) rememberIdempotent(idempotencyId, payload);
   return payload;
 });
 
@@ -5714,12 +5818,25 @@ const ADMIN_TOKEN = process.env.ADMIN_TOKEN ?? '';
 const ADMIN_TOTP_SECRET = totpSecretFrom(process.env.ADMIN_TOTP_SECRET ?? '');
 const ADMIN_COOKIE = 'bubs_admin';
 const adminSessions = new Map<string, number>();
+
+/** Сессии админки — тоже память: чистим просроченные и ограничиваем число. */
+function pruneAdminSessions(now = Date.now()): void {
+  for (const [token, expires] of adminSessions) {
+    if (expires <= now) adminSessions.delete(token);
+  }
+  while (adminSessions.size > 200) {
+    const oldest = adminSessions.keys().next().value;
+    if (!oldest) break;
+    adminSessions.delete(oldest);
+  }
+}
 /** Счётчики входа в админку: успешные, ошибки и 429 — без персональных данных. */
 const adminGateStats = { ok: 0, failed: 0, limited: 0 };
 
 function adminSessionValid(req: { cookies?: Record<string, string | undefined> }): boolean {
   const token = req.cookies?.[ADMIN_COOKIE];
   if (!token) return false;
+  if (adminSessions.size > 150) pruneAdminSessions();
   const expires = adminSessions.get(token);
   if (!expires) return false;
   if (expires < Date.now()) {
@@ -5797,6 +5914,7 @@ app.post('/api/admin/session', async (req, reply) => {
   if (ADMIN_TOTP_SECRET && !verifyTotp(ADMIN_TOTP_SECRET, String(code ?? ''))) {
     return reply.status(401).send({ error: 'Неверный или просроченный код 2FA', code: 'admin_totp' });
   }
+  pruneAdminSessions();
   const session = randomUUID().replace(/-/g, '');
   adminSessions.set(session, Date.now() + 8 * 3_600_000);
   reply.setCookie(ADMIN_COOKIE, session, {
@@ -7935,12 +8053,11 @@ app.get('/api/feed/stream', async (req, reply) => {
 /* ─────────────────────────── метрики Prometheus ─────────────────────────── */
 
 app.get('/metrics', async (req, reply) => {
-  const provided =
-    String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '') ||
-    String((req.query as { token?: string }).token ?? '');
+  // Только Bearer-заголовок: токен в query попадал бы в access-логи и Referer.
+  const provided = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
   // С токеном — только по токену; без токена отдаём агрегаты всем (там нет персональных данных),
   // но оператору проще задать METRICS_TOKEN и закрыть эндпоинт.
-  const allowed = METRICS_TOKEN ? provided === METRICS_TOKEN : true;
+  const allowed = METRICS_TOKEN ? secureEqual(provided, METRICS_TOKEN) : true;
   if (!allowed) return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
 
   const users = allUsers();
