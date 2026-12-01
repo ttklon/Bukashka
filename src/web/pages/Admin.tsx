@@ -9,6 +9,8 @@ import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { SupportMacros } from './SupportMacros.tsx';
 import { ErrorBoundary } from '../components/ErrorBoundary.tsx';
+import { OwnerPnlPanel } from '../components/OwnerPnlPanel.tsx';
+import type { OwnerPnlReport } from '../../shared/owner-pl.ts';
 import { readSession, removeSession, writeSession } from '../lib/storage.ts';
 
 /**
@@ -402,6 +404,7 @@ const when = (iso: string) => {
 };
 
 const ADMIN_SECTIONS = [
+  ['admin-pnl', 'Деньги'],
   ['admin-autopilot', 'Автопилот'],
   ['admin-partners', 'Партнёры'],
   ['admin-economy', 'Экономика'],
@@ -419,7 +422,7 @@ const ADMIN_SECTIONS = [
 export function Admin() {
   const { toast } = useApp();
   const [token, setToken] = useState(() => readSession(TOKEN_KEY) ?? '');
-  const [activeSection, setActiveSection] = useState<string>('admin-autopilot');
+  const [activeSection, setActiveSection] = useState<string>('admin-pnl');
   const [input, setInput] = useState('');
   const [overview, setOverview] = useState<Overview | null>(null);
   const [series, setSeries] = useState<SeriesPayload | null>(null);
@@ -469,6 +472,10 @@ export function Admin() {
   const [giftDays, setGiftDays] = useState(30);
   const [giftBusy, setGiftBusy] = useState(false);
   const [risk, setRisk] = useState<AdminRiskPayload | null>(null);
+  const [pnl, setPnl] = useState<OwnerPnlReport | null>(null);
+  const [pnlDays, setPnlDays] = useState(14);
+  const [pnlTests, setPnlTests] = useState(false);
+  const [pnlAutoTested, setPnlAutoTested] = useState(false);
   const [economyBusy, setEconomyBusy] = useState<'save' | 'reset' | null>(null);
 
   const fail = useCallback(
@@ -597,7 +604,7 @@ export function Admin() {
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list, queue, skinQueue, depositFunnelData, ticketQueue, chart, promoList, economyData, auto, digestData, raceData, partnerData, giftData, riskData] = await Promise.all([
+        const [head, list, queue, skinQueue, depositFunnelData, ticketQueue, chart, promoList, economyData, auto, digestData, raceData, partnerData, giftData, riskData, pnlData] = await Promise.all([
           api.get<Overview>('/api/admin/overview', adminHeaders(key)),
           api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, adminHeaders(key)),
           api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', adminHeaders(key)),
@@ -613,6 +620,7 @@ export function Admin() {
           api.get<PartnerReport>('/api/admin/partners', adminHeaders(key)).catch(() => null),
           api.get<AdminGiftReport>(`/api/admin/gifts?days=${giftDays}`, adminHeaders(key)).catch(() => null),
           api.get<AdminRiskPayload>('/api/admin/risk', adminHeaders(key)).catch(() => null),
+          api.get<OwnerPnlReport>('/api/admin/pnl?days=14', adminHeaders(key)).catch(() => null),
         ]);
         setOverview(head);
         setUsers(list.users);
@@ -632,6 +640,7 @@ export function Admin() {
         setPartners(partnerData);
         setGifts(giftData);
         setRisk(riskData);
+        setPnl(pnlData);
         setSelected((current) => {
           if (!current) return current;
           const fresh = list.users.find((user) => user.id === current.id);
@@ -643,6 +652,37 @@ export function Admin() {
     },
     [fail, giftDays],
   );
+
+  const loadPnl = async (days: number, tests: boolean) => {
+    if (!token) return;
+    try {
+      const query = `/api/admin/pnl?days=${days}${tests ? '&tests=1' : ''}`;
+      setPnl(await api.get<OwnerPnlReport>(query, adminHeaders(token)));
+    } catch (error) {
+      fail(error);
+    }
+  };
+
+  const changePnlDays = async (days: number) => {
+    if (!token) return;
+    setPnlDays(days);
+    await loadPnl(days, pnlTests);
+  };
+
+  const togglePnlTests = async () => {
+    const next = !pnlTests;
+    setPnlTests(next);
+    await loadPnl(pnlDays, next);
+  };
+
+  // На стенде реальных игроков нет: вместо нулей сразу показываем тестовые
+  // профили с явной пометкой. На боевом сервере условие не срабатывает.
+  useEffect(() => {
+    if (!token || !pnl || pnlAutoTested || pnlTests || pnl.accounts > 0 || pnl.excludedAccounts === 0) return;
+    setPnlAutoTested(true);
+    setPnlTests(true);
+    void loadPnl(pnlDays, true);
+  }, [token, pnl, pnlTests, pnlAutoTested, pnlDays]);
 
   const changeGiftDays = async (days: number) => {
     if (!token) return;
@@ -1197,6 +1237,16 @@ export function Admin() {
         ))}
         <span className="adminJumpHint">← →</span>
       </nav>
+
+      {token && (
+        <OwnerPnlPanel
+          report={pnl}
+          days={pnlDays}
+          includeTest={pnlTests}
+          onDays={(days) => void changePnlDays(days)}
+          onIncludeTest={() => void togglePnlTests()}
+        />
+      )}
 
       {autopilot && (
         <section className="panel adminAutopilot" id="admin-autopilot" aria-label="Автопилот площадки">

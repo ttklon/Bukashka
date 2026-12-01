@@ -1,0 +1,314 @@
+/**
+ * P&L владельца: не «сколько денег на экране», а сколько остаётся после
+ * выплаченных скинов, sellback и бонусов.
+ *
+ * Считаем по пожизненным счётчикам игрока и доступному леджеру. Леджер в
+ * профиле обрезан, поэтому дневной ряд — это движение денег по последним
+ * записям, а не аудиторская выписка. Для решений этого достаточно: формулы
+ * прозрачны, а расхождение с леджером всегда можно увидеть в сверке.
+ */
+
+import type { LedgerKind } from './types.ts';
+
+export interface OwnerPnlLedgerRow {
+  at: string;
+  kind: LedgerKind | string;
+  amount: number;
+  note?: string;
+}
+
+export interface OwnerPnlAccount {
+  id: string;
+  name: string;
+  balance: number;
+  inventoryValue: number;
+  depositedTotal: number;
+  withdrawnDone: number;
+  withdrawnPending: number;
+  spent: number;
+  won: number;
+  /** Выигрыши апгрейда: обмен предметами, не денежная ставка. */
+  upgradeWon?: number;
+  soldValue: number;
+  soldPayout: number;
+  bonusValue: number;
+  referralEarned: number;
+  freeCaseValue: number;
+  ledger: OwnerPnlLedgerRow[];
+}
+
+export interface OwnerPnlOptions {
+  targetRtp?: number;
+  sellbackRate?: number;
+  days?: number;
+  now?: number;
+  minimumTurnover?: number;
+  /** Показать тестовые профили стенда (по умолчанию скрыты). */
+  includeTest?: boolean;
+}
+
+export interface OwnerPnlSeriesPoint {
+  date: string;
+  deposits: number;
+  turnover: number;
+  bonus: number;
+  sales: number;
+}
+
+export interface OwnerPnlPlayer {
+  id: string;
+  name: string;
+  contribution: number;
+  deposits: number;
+  withdrawals: number;
+  liability: number;
+  spent: number;
+  won: number;
+}
+
+export interface OwnerPnlReport {
+  targetRtp: number;
+  sellbackRate: number;
+  days: number;
+  accounts: number;
+  excludedAccounts: number;
+  turnover: number;
+  prizeValue: number;
+  upgradePrizeValue: number;
+  deposits: number;
+  withdrawnDone: number;
+  withdrawnPending: number;
+  bonusCost: number;
+  freeCaseCost: number;
+  referralCost: number;
+  sellbackProfit: number;
+  grossGgr: number;
+  netRevenue: number;
+  nominalRtp: number | null;
+  realizedRtp: number | null;
+  ownerMargin: number | null;
+  bonusShare: number | null;
+  liability: number;
+  cash: number;
+  equity: number;
+  expectedMarginAllSold: number;
+  expectedNetPer1000: number;
+  status: { level: 'ok' | 'watch' | 'risk' | 'warming'; headline: string; notes: string[] };
+  series: OwnerPnlSeriesPoint[];
+  topContributors: OwnerPnlPlayer[];
+  topWinners: OwnerPnlPlayer[];
+  ledgerRows: number;
+  ledgerCoverageDays: number;
+  generatedAt: string;
+}
+
+const DAY = 86_400_000;
+
+const safe = (value: unknown): number => {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : 0;
+};
+
+const pct = (value: number | null): string => (value === null ? '—' : `${(value * 100).toFixed(1)}%`);
+
+/**
+ * Тестовые профили dev-стенда (смоук, QA, гости, прогоны P16 и т. п.) не должны
+ * портить картину владельца: их бонусы и выигрыши не имеют отношения к деньгам.
+ * На боевом сервере таких имён нет, поэтому фильтр ничего не скрывает.
+ */
+const TEST_ACCOUNT = /(^|[\s_.-])(гость|смоук|smoke|qa|crash|rewardtester|тест|test|demo|демо|preview|проверка|debug|check|ttl|age|partner|dice|log|mines)([\s_.-]|$)/i;
+const TEST_RUN = /p\d{2}/i;
+
+export const isTestAccountName = (name: string): boolean => {
+  const clean = name.trim();
+  if (!clean) return true;
+  return TEST_ACCOUNT.test(clean) || TEST_RUN.test(clean) || /^(mines|dice)/i.test(clean) || /(test|tester)$/i.test(clean);
+};
+
+const dayKey = (at: string): string | null => {
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) return null;
+  return date.toISOString().slice(0, 10);
+};
+
+/**
+ * Собирает отчёт. Намеренно не «сглаживает» отрицательную маржу: владелец
+ * должен видеть проблему сразу, а не красивый график.
+ */
+export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOptions = {}): OwnerPnlReport {
+  const now = Number.isFinite(options.now) ? Number(options.now) : Date.now();
+  const days = Math.min(90, Math.max(1, Math.round(safe(options.days) || 14)));
+  const targetRtp = Math.min(1.05, Math.max(0.5, safe(options.targetRtp) || 0.94));
+  const sellbackRate = Math.min(1, Math.max(0.5, safe(options.sellbackRate) || 0.9));
+  const minimumTurnover = Math.max(0, safe(options.minimumTurnover) || 1_000);
+  const included = options.includeTest
+    ? accounts
+    : accounts.filter((account) => !isTestAccountName(String(account.name ?? '')));
+  const excludedAccounts = options.includeTest ? 0 : accounts.length - included.length;
+
+  let turnover = 0;
+  let prizeValue = 0;
+  let upgradePrizeValue = 0;
+  let deposits = 0;
+  let withdrawnDone = 0;
+  let withdrawnPending = 0;
+  let bonusCost = 0;
+  let freeCaseCost = 0;
+  let referralCost = 0;
+  let soldValue = 0;
+  let soldPayout = 0;
+  let balance = 0;
+  let inventory = 0;
+  let ledgerRows = 0;
+  let oldestLedger = Number.POSITIVE_INFINITY;
+
+  const players: OwnerPnlPlayer[] = [];
+  const byDay = new Map<string, OwnerPnlSeriesPoint>();
+  const since = now - (days - 1) * DAY;
+  const sinceKey = new Date(since).toISOString().slice(0, 10);
+
+  for (const account of included) {
+    const spent = Math.max(0, safe(account.spent));
+    const won = Math.max(0, safe(account.won));
+    const upgradeWon = Math.min(won, Math.max(0, safe(account.upgradeWon)));
+    const sold = Math.max(0, safe(account.soldValue));
+    const paidForSold = Math.min(sold, Math.max(0, safe(account.soldPayout)));
+    const bonus = Math.max(0, safe(account.bonusValue));
+    const free = Math.max(0, safe(account.freeCaseValue));
+    const referral = Math.max(0, safe(account.referralEarned));
+    const cashIn = Math.max(0, safe(account.depositedTotal));
+    const cashOut = Math.max(0, safe(account.withdrawnDone));
+    const pending = Math.max(0, safe(account.withdrawnPending));
+    const wallet = safe(account.balance);
+    const stock = Math.max(0, safe(account.inventoryValue));
+
+    turnover += spent;
+    prizeValue += won;
+    upgradePrizeValue += upgradeWon;
+    deposits += cashIn;
+    withdrawnDone += cashOut;
+    withdrawnPending += pending;
+    bonusCost += bonus;
+    freeCaseCost += free;
+    referralCost += referral;
+    soldValue += sold;
+    soldPayout += paidForSold;
+    balance += wallet;
+    inventory += stock;
+
+    const liability = wallet + stock + pending;
+    players.push({
+      id: account.id,
+      name: account.name,
+      contribution: Math.round(cashIn - cashOut - liability),
+      deposits: cashIn,
+      withdrawals: cashOut,
+      liability,
+      spent,
+      won,
+    });
+
+    for (const row of account.ledger ?? []) {
+      ledgerRows += 1;
+      const at = new Date(row.at).getTime();
+      if (Number.isFinite(at)) oldestLedger = Math.min(oldestLedger, at);
+      const key = dayKey(row.at);
+      if (!key || key < sinceKey) continue;
+      const point = byDay.get(key) ?? { date: key, deposits: 0, turnover: 0, bonus: 0, sales: 0 };
+      const amount = safe(row.amount);
+      if (row.kind === 'deposit' && amount > 0) point.deposits += amount;
+      if (amount < 0 && (row.kind === 'purchase' || row.kind === 'game' || row.kind === 'battle' || row.kind === 'upgrade')) {
+        point.turnover += Math.abs(amount);
+      }
+      if (row.kind === 'bonus' && amount > 0 && row.note !== 'стартовый баланс' && row.note !== 'пополнение предпросмотра') point.bonus += amount;
+      if (row.kind === 'sale' && amount > 0) point.sales += amount;
+      byDay.set(key, point);
+    }
+  }
+
+  // Апгрейд — обмен предметами: его выигрыш не должен раздувать выплаты,
+  // иначе RTP и маржа выглядят хуже, чем есть.
+  const paidPrizeValue = Math.max(0, prizeValue - upgradePrizeValue);
+  const grossGgr = turnover - paidPrizeValue;
+  const sellbackProfit = Math.max(0, soldValue - soldPayout);
+  const netRevenue = grossGgr + sellbackProfit - bonusCost - freeCaseCost - referralCost;
+  const nominalRtp = turnover > 0 ? paidPrizeValue / turnover : null;
+  const realizedRtp = turnover > 0 ? (paidPrizeValue - sellbackProfit) / turnover : null;
+  const ownerMargin = turnover > 0 ? netRevenue / turnover : null;
+  const bonusShare = turnover > 0 ? (bonusCost + freeCaseCost) / turnover : null;
+  const liability = balance + inventory + withdrawnPending;
+  const cash = deposits - withdrawnDone;
+  const equity = cash - liability;
+  const expectedMarginAllSold = 1 - targetRtp + targetRtp * (1 - sellbackRate);
+  const expectedNetPer1000 = Math.round(1000 * expectedMarginAllSold);
+  const ledgerCoverageDays = Number.isFinite(oldestLedger) ? Math.max(0, Math.round((now - oldestLedger) / DAY)) : 0;
+
+  const notes: string[] = [];
+  let level: OwnerPnlReport['status']['level'] = 'ok';
+  let headline = 'Маржа в норме';
+  if (turnover < minimumTurnover) {
+    level = 'warming';
+    headline = 'Рано делать вывод';
+    notes.push(`Оборот ${Math.round(turnover)} из ${Math.round(minimumTurnover)} капель: выборка слишком мала.`);
+  } else if (netRevenue < 0) {
+    level = 'risk';
+    headline = 'Маржа отрицательная';
+    notes.push('Выплаты и бонусы выше оборота. Проверьте RTP кейсов, крупные дропы и стоимость акций.');
+  } else if (bonusShare !== null && bonusShare > 0.15) {
+    level = 'watch';
+    headline = 'Бонусы съедают маржу';
+    notes.push(`Бонусы и кейс дня — ${pct(bonusShare)} оборота; ориентир — не выше 15%.`);
+  } else if (nominalRtp !== null && nominalRtp > targetRtp + 0.05) {
+    level = 'watch';
+    headline = 'Фактический RTP выше цели';
+    notes.push(`Факт ${pct(nominalRtp)} против цели ${pct(targetRtp)}: это может быть дисперсия, но цены стоит проверить.`);
+  }
+  if (level === 'ok') notes.push(`Цель ${pct(targetRtp)}: на 1 000 оборота ожидаем ${Math.round(1000 * (1 - targetRtp))} капель до бонусов.`);
+  if (sellbackProfit > 0) notes.push(`Sellback принёс ${Math.round(sellbackProfit)} капель: продажа по ${pct(sellbackRate)} дешевле стоимости скина.`);
+  if (equity < 0) notes.push('Обязательства выше кассы: проверьте бонусы и незавершённые выводы, это не обязательно убыток.');
+  if (ledgerRows === 0) notes.push('Леджер пуст: дневной график появится после первых операций.');
+
+  const series = [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const sorted = players.sort((a, b) => b.contribution - a.contribution);
+  const topContributors = sorted.filter((player) => player.contribution > 0).slice(0, 8);
+  const topWinners = sorted
+    .filter((player) => player.contribution < 0)
+    .sort((a, b) => a.contribution - b.contribution)
+    .slice(0, 8);
+
+  return {
+    targetRtp,
+    sellbackRate,
+    days,
+    accounts: included.length,
+    excludedAccounts,
+    turnover,
+    prizeValue,
+    upgradePrizeValue,
+    deposits,
+    withdrawnDone,
+    withdrawnPending,
+    bonusCost,
+    freeCaseCost,
+    referralCost,
+    sellbackProfit,
+    grossGgr,
+    netRevenue,
+    nominalRtp,
+    realizedRtp,
+    ownerMargin,
+    bonusShare,
+    liability,
+    cash,
+    equity,
+    expectedMarginAllSold,
+    expectedNetPer1000,
+    status: { level, headline, notes: notes.slice(0, 5) },
+    series,
+    topContributors,
+    topWinners,
+    ledgerRows,
+    ledgerCoverageDays,
+    generatedAt: new Date(now).toISOString(),
+  };
+}

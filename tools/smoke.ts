@@ -817,6 +817,38 @@ async function main() {
       'x-admin-token': ADMIN_TOKEN,
     });
     check('админка: сводка', overview.status === 200, `пользователей ${overview.data.totals?.users ?? '?'}`);
+    const pnl = await new Client().get<{
+      accounts?: number;
+      netRevenue?: number;
+      liability?: number;
+      ownerMargin?: number | null;
+      status?: { level?: string };
+      series?: unknown[];
+      excludedAccounts?: number;
+    }>('/api/admin/pnl?days=14&tests=1', { 'x-admin-token': ADMIN_TOKEN });
+    check(
+      'админка: P&L владельца',
+      pnl.status === 200 &&
+        (pnl.data.accounts ?? 0) > 0 &&
+        typeof pnl.data.netRevenue === 'number' &&
+        typeof pnl.data.liability === 'number' &&
+        typeof pnl.data.status?.level === 'string' &&
+        Array.isArray(pnl.data.series),
+      `net ${pnl.data.netRevenue ?? '?'} · маржа ${pnl.data.ownerMargin ?? '—'} · статус ${pnl.data.status?.level ?? '?'}`,
+    );
+    const pnlReal = await new Client().get<{ accounts?: number; excludedAccounts?: number }>(
+      '/api/admin/pnl?days=14',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'P&L: тестовые отделены от реальных',
+      pnlReal.status === 200 &&
+        typeof pnlReal.data.excludedAccounts === 'number' &&
+        (pnlReal.data.accounts ?? 0) + (pnlReal.data.excludedAccounts ?? 0) > 0,
+      `реальных ${pnlReal.data.accounts ?? '?'} · скрыто тестовых ${pnlReal.data.excludedAccounts ?? '?'}`,
+    );
+    const pnlAnon = await new Client().get('/api/admin/pnl');
+    check('P&L: только с токеном', pnlAnon.status === 401, `код ${pnlAnon.status}`);
     const gifts = await new Client().get<{
       totalCost?: number;
       categories?: unknown[];
@@ -865,6 +897,19 @@ async function main() {
     );
     const healthAnon = await new Client().get('/api/admin/cases/health');
     check('RTP-контроль: только с токеном', healthAnon.status === 401, `код ${healthAnon.status}`);
+    const fitAll = await new Client().post<{ changed?: number; skipped?: string[]; summary?: { total?: number } }>(
+      '/api/admin/cases/fit-all',
+      {},
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'RTP-контроль: массовое выравнивание',
+      fitAll.status === 200 &&
+        typeof fitAll.data.changed === 'number' &&
+        Array.isArray(fitAll.data.skipped) &&
+        (fitAll.data.summary?.total ?? 0) > 0,
+      `выровнено ${fitAll.data.changed ?? '?'} · пропущено ${fitAll.data.skipped?.length ?? 0}`,
+    );
 
     const customCases = await new Client().get<{
       cases?: unknown[];

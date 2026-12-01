@@ -100,7 +100,6 @@ export function PublicProfile({ id }: { id: string }) {
                 </span>
               )}
               <span className="publicVerified">
-                <ShieldCheck size={12} aria-hidden="true" /> 18+
               </span>
             </div>
           </div>
@@ -230,7 +229,6 @@ export function PublicProfile({ id }: { id: string }) {
 
       <p className="publicFoot">
         Показаны только данные, которые игрок открыл сам. Баланс, пополнения, KYC и история операций не публикуются.
-        Азартные игры — 18+.
       </p>
     </div>
   );

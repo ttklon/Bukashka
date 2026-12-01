@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ShieldCheck, X } from 'lucide-react';
-import type { CaseDetails, Item, OpenBatchResult, OpenResult, Rarity } from '../../shared/types.ts';
+import { Check, Dices, RotateCcw, ShieldCheck, X } from 'lucide-react';
+import type { CaseDetails, CaseItem, Item, OpenBatchResult, OpenResult, Rarity } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { Link, navigate } from '../lib/router.tsx';
-import { dateRu, floatText, money, RARITY_RU, RARITY_TINT, shortName, WEAR_RU } from '../lib/format.ts';
+import { dateRu, floatText, money, percent, RARITY_RU, RARITY_TINT, shortName, WEAR_RU } from '../lib/format.ts';
 import { tick, winSound } from '../lib/sound.ts';
 import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
 import { Coins, DropGlyph } from '../components/Coins.tsx';
 import { addRecent, readRecent, writeRecent, type RecentDrop } from '../lib/recent.ts';
 import { readLocal, writeLocal } from '../lib/storage.ts';
+import { buildDemoReel, drawCaseItem } from '../../shared/demo-draw.ts';
 
 const TIER_ORDER: Rarity[] = ['Extraordinary', 'Covert', 'Classified', 'Restricted', 'Mil-Spec Grade'];
 
@@ -432,17 +433,216 @@ function OpeningOverlay({
   );
 }
 
+/* ─────────────────────────── демо без списаний ─────────────────────────── */
+
+function caseEntryToItem(entry: CaseItem): Item {
+  return {
+    id: entry.skin.id,
+    name: entry.skin.name,
+    image: entry.skin.image,
+    rarity: entry.tier,
+    wear: 'Factory New',
+    float: 0,
+    price: entry.price,
+    category: entry.skin.category,
+  };
+}
+
+function makeDemo(data: CaseDetails) {
+  const winner = drawCaseItem(data.contents);
+  if (!winner) return null;
+  const { reel, winIndex } = buildDemoReel(data.contents, winner, 72);
+  return { reel: reel.map(caseEntryToItem), winIndex, entry: winner };
+}
+
+function DemoOverlay({
+  data,
+  count,
+  reduceMotion,
+  onClose,
+  onReal,
+}: {
+  data: CaseDetails;
+  count: number;
+  reduceMotion: boolean;
+  onClose: () => void;
+  onReal?: () => void;
+}) {
+  const [demo, setDemo] = useState(() => makeDemo(data));
+  const [phase, setPhase] = useState<'spin' | 'result'>('spin');
+
+  if (!demo) return null;
+  const fake = {
+    reel: demo.reel,
+    winIndex: demo.winIndex,
+    item: { item: caseEntryToItem(demo.entry) },
+  } as unknown as OpenResult;
+
+  const again = () => {
+    setDemo(makeDemo(data));
+    setPhase('spin');
+  };
+
+  return (
+    <div
+      className="overlay demoOverlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Демо-открытие кейса ${data.name}`}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="reelPanel demoPanel">
+        <div className="reelPanelHead">
+          <span>
+            <em className="demoBadge">демо</em> {phase === 'spin' ? 'Прокрутка без списаний' : 'Так выглядит дроп'}
+          </span>
+          <button className="closeBtn" onClick={onClose} aria-label="Закрыть демо">
+            <X size={16} />
+          </button>
+        </div>
+
+        {phase === 'spin' ? (
+          <Reel result={fake} skip={false} reduceMotion={reduceMotion} onDone={() => setPhase('result')} />
+        ) : (
+          <div className="resultCard" style={{ ['--tier' as string]: RARITY_TINT[demo.entry.tier] }}>
+            <div className="resultArt">
+              <img loading="lazy" decoding="async" src={demo.entry.skin.image} alt={demo.entry.skin.name} referrerPolicy="no-referrer" />
+            </div>
+            <div>
+              <span className="resultKicker">
+                {RARITY_RU[demo.entry.tier]} · шанс {percent(demo.entry.chance)}
+              </span>
+              <h2 className="resultName">{shortName(demo.entry.skin.name)}</h2>
+              <div className="resultMeta">
+                <span>стоимость {money(demo.entry.price)} капель</span>
+                <span>ничего не списано</span>
+              </div>
+              <p className="demoNotice">
+                Это демонстрация вероятностей, а не результат раунда. Настоящий дроп фиксируется на сервере и
+                проверяется по seed.
+              </p>
+              <div className="resultActions">
+                <button className="btn btnSm" onClick={again}>
+                  <RotateCcw size={14} /> Ещё прокрутка
+                </button>
+                {onReal && (
+                  <button className="btn btnPrimary btnSm" onClick={onReal}>
+                    Открыть настоящий{count > 1 ? ` ×${count}` : ''} · {money(data.price * count)}
+                  </button>
+                )}
+                <button className="btn btnSm" onClick={onClose}>
+                  Вернуться к составу
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="reelFoot">
+          <span className="proof">Демо не тратит капли и не влияет на статистику</span>
+          <button className="btn btnSm" onClick={onClose}>
+            Закрыть
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────── шансы и математика ─────────────────────────── */
+
+function CaseTransparency({
+  data,
+  sellbackRate,
+  onDemo,
+}: {
+  data: CaseDetails;
+  sellbackRate: number;
+  onDemo: () => void;
+}) {
+  const nominal = data.price > 0 ? data.ev / data.price : 0;
+  const afterSale = nominal * sellbackRate;
+  const top = [...data.contents].sort((left, right) => right.price - left.price).slice(0, 6);
+  const odds = [...data.odds].sort((left, right) => right.chance - left.chance);
+
+  return (
+    <section className="caseChances" aria-label="Шансы и математика кейса">
+      <div className="caseChancesHead">
+        <div>
+          <span className="caseKicker">без скрытых условий</span>
+          <h2>Шансы до покупки</h2>
+          <p>Вероятности зафиксированы в кейсе. Ниже — точный шанс и средний возврат, а не «до 100×».</p>
+        </div>
+        <button className="btn btnSm caseDemoBtn" onClick={onDemo}>
+          <Dices size={15} /> Прокрутить бесплатно
+        </button>
+      </div>
+
+      <div className="oddsRail" role="list" aria-label="Шансы по редкостям">
+        {odds.map((odd) => (
+          <div className="oddChip" role="listitem" key={odd.tier} style={{ ['--tier' as string]: odd.color }}>
+            <span className="oddTier">{RARITY_RU[odd.tier]}</span>
+            <b>{percent(odd.chance)}</b>
+            <i style={{ width: `${Math.max(3, odd.chance * 100)}%` }} aria-hidden="true" />
+          </div>
+        ))}
+      </div>
+
+      <div className="caseChancesBody">
+        <div className="chanceMath">
+          <div>
+            <span>Возврат до продажи</span>
+            <b>{percent(nominal)}</b>
+            <small>средняя стоимость дропа / цена кейса</small>
+          </div>
+          <div>
+            <span>Если продать сразу</span>
+            <b>{percent(afterSale)}</b>
+            <small>после комиссии продажи {percent(1 - sellbackRate)}</small>
+          </div>
+          <div>
+            <span>Средний дроп</span>
+            <b>{money(data.ev)}</b>
+            <small>при цене {money(data.price)} капель</small>
+          </div>
+        </div>
+
+        <div className="chanceTop">
+          <div className="chanceTopHead">
+            <span>самые дорогие предметы</span>
+            <span>шанс</span>
+            <span>цена</span>
+          </div>
+          {top.map((entry) => (
+            <div className="chanceTopRow" key={entry.skin.id}>
+              <span className="chanceTopName">
+                <img src={entry.skin.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                <b>{shortName(entry.skin.name)}</b>
+              </span>
+              <span>{percent(entry.chance)}</span>
+              <span>{money(entry.price)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 /* ─────────────────────────── страница ─────────────────────────── */
 
 export function CasePage({ id }: { id: string }) {
   const economy = useEconomy();
-  const { user, requireUser, setDepositOpen, toast } = useApp();
+  const { user, requireUser, setDepositOpen, toast, reduceMotion } = useApp();
   const [data, setData] = useState<CaseDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const [count, setCount] = useState(1);
   const [fast, setFast] = useState(() => readLocal('bubs:fast') === '1');
   const [recent, setRecent] = useState<RecentDrop[]>([]);
+  const [demoOpen, setDemoOpen] = useState(false);
 
   useEffect(() => {
     writeLocal('bubs:fast', fast ? '1' : '0');
@@ -607,6 +807,18 @@ export function CasePage({ id }: { id: string }) {
         </Link>
       </div>
 
+      <CaseTransparency
+        data={data}
+        sellbackRate={economy.sellbackRate}
+        onDemo={() => {
+          if (!data.contents.length) {
+            toast('В этом кейсе пока нет предметов', 'error');
+            return;
+          }
+          setDemoOpen(true);
+        }}
+      />
+
       {recent.length > 0 && (
         <section className="recentOpens" aria-label="Ваши недавние открытия">
           <div className="recentOpensHead">
@@ -645,6 +857,7 @@ export function CasePage({ id }: { id: string }) {
           <article className="lootCard" key={entry.skin.id} style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}>
             <img src={entry.skin.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
             <span className="lootName">{shortName(entry.skin.name)}</span>
+            <span className="lootChance">{percent(entry.chance)}</span>
             <Coins className="lootPrice" value={entry.price} size={10} />
           </article>
         ))}
@@ -680,6 +893,19 @@ export function CasePage({ id }: { id: string }) {
           зачислим на баланс — один раз на профиль, не больше {economy.firstCaseGuaranteeMax} капель.
         </li>
       </ul>
+
+      {demoOpen && (
+        <DemoOverlay
+          data={data}
+          count={count}
+          reduceMotion={reduceMotion}
+          onClose={() => setDemoOpen(false)}
+          onReal={() => {
+            setDemoOpen(false);
+            startOpen();
+          }}
+        />
+      )}
 
       {opening && (
         <OpeningOverlay

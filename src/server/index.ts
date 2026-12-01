@@ -80,6 +80,7 @@ import {
 } from '../shared/withdraw-bundle.ts';
 import { caseMastery } from '../shared/case-mastery.ts';
 import { buildDepositFunnel } from '../shared/deposit-funnel.ts';
+import { buildOwnerPnl, type OwnerPnlAccount } from '../shared/owner-pl.ts';
 import { depositTimeline, depositReviewHours } from '../shared/deposit-status.ts';
 import { depositRiskScore } from '../shared/deposit-risk.ts';
 import { maskIp } from '../shared/sessions.ts';
@@ -3853,6 +3854,8 @@ app.post('/api/inventory/sell-batch', async (req, reply) => {
     if (index < 0) continue;
     const [entry] = user.inventory.splice(index, 1);
     const gain = Math.round(entry.item.price * economy().sellbackRate);
+    user.stats.soldValue = Math.round((user.stats.soldValue ?? 0) + entry.item.price);
+    user.stats.soldPayout = Math.round((user.stats.soldPayout ?? 0) + gain);
     applyBalance(user, gain, 'sale', `продажа: ${entry.item.name}`);
     soldUids.push(entry.uid);
     names.push(entry.item.name);
@@ -4697,6 +4700,7 @@ app.post('/api/upgrade', async (req, reply) => {
     };
     user.inventory.unshift(item);
     user.stats.won += target.price;
+    user.stats.upgradeWon = (user.stats.upgradeWon ?? 0) + target.price;
     user.stats.best = Math.max(user.stats.best, target.price);
   }
 
@@ -6543,7 +6547,7 @@ function inventoryValueOf(user: User): number {
 /** Бонусы, которые реально были подарены. Dev-стартовый баланс — не подарок. */
 function bonusReceivedOf(user: User): number {
   return user.ledger
-    .filter((entry) => entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс')
+    .filter((entry) => entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс' && entry.note !== 'пополнение предпросмотра')
     .reduce((sum, entry) => sum + entry.amount, 0);
 }
 
@@ -6687,6 +6691,48 @@ function adminView(user: User, everyone: User[] = allUsers(), ipIndex = sameIpIn
   };
 }
 
+/**
+ * Пульт владельца: P&L по всему парку аккаунтов, а не только «GGR на экране».
+ * sellback и бонусы вычитаются отдельно, обязательства считаются по балансу,
+ * инвентарю и незавершённым выводам.
+ */
+app.get('/api/admin/pnl', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const query = (req.query ?? {}) as { days?: string; tests?: string };
+  const accounts: OwnerPnlAccount[] = allUsers().map((user) => {
+    const ledgerBonus = user.ledger
+      .filter((entry) => entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс' && entry.note !== 'пополнение предпросмотра')
+      .reduce((sum, entry) => sum + entry.amount, 0);
+    const saleHistory = user.history.filter((entry) => entry.kind === 'sale');
+    const historySoldValue = saleHistory.reduce((sum, entry) => sum + (entry.item?.price ?? entry.value), 0);
+    const historySoldPayout = saleHistory.reduce((sum, entry) => sum + entry.value, 0);
+    return {
+      id: user.id,
+      name: user.name,
+      balance: user.balance,
+      inventoryValue: inventoryValueOf(user),
+      depositedTotal: user.depositedTotal,
+      withdrawnDone: user.withdrawals.filter((request) => request.status === 'done').reduce((sum, request) => sum + withdrawalValue(request), 0),
+      withdrawnPending: pendingWithdrawalAmount(user),
+      spent: user.stats.spent,
+      won: user.stats.won,
+      upgradeWon: user.stats.upgradeWon ?? 0,
+      soldValue: Math.max(user.stats.soldValue ?? 0, historySoldValue),
+      soldPayout: Math.max(user.stats.soldPayout ?? 0, historySoldPayout),
+      bonusValue: Math.max(user.stats.bonusValue ?? 0, ledgerBonus),
+      referralEarned: user.referralEarned ?? 0,
+      freeCaseValue: (user.freeCaseLog ?? []).reduce((sum, claim) => sum + claim.value, 0),
+      ledger: user.ledger.map((entry) => ({ at: entry.at, kind: entry.kind, amount: entry.amount, note: entry.note })),
+    };
+  });
+  return buildOwnerPnl(accounts, {
+    targetRtp: economy().targetRtp,
+    sellbackRate: economy().sellbackRate,
+    days: Number(query.days) || 14,
+    includeTest: query.tests === '1',
+  });
+});
+
 app.get('/api/admin/overview', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const users = allUsers();
@@ -6699,7 +6745,7 @@ app.get('/api/admin/overview', async (req, reply) => {
       sum +
       user.ledger
         // «Стартовый баланс» — это dev-вход, а не маркетинговый расход: в P&L его не считаем.
-        .filter((entry) => entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс')
+        .filter((entry) => entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс' && entry.note !== 'пополнение предпросмотра')
         .reduce((inner, entry) => inner + entry.amount, 0),
     0,
   );
@@ -7083,19 +7129,21 @@ app.get('/api/admin/cases/health', async (req, reply) => {
   return caseHealthPayload();
 });
 
+type CaseFitResult =
+  | { ok: true; name: string; fitted: number; action: 'custom' | 'manual' | 'dynamic' }
+  | { ok: false; reason: 'not_found' | 'no_ev'; name?: string };
+
 /**
- * Возвращает кейс к целевой марже: в режиме target-rtp убирает ручную цену,
- * в режиме catalog — ставит цену, решённую от EV. Никаких скрытых округлений:
- * цена и результат сразу видны в таблице.
+ * Одна операция «приведи кейс к цели»: её используют и точечная кнопка, и
+ * массовое выравнивание. Цена всегда пересчитывается от EV, а не хранится
+ * отдельным «красивым» числом.
  */
-app.post('/api/admin/cases/:id/fit-price', async (req, reply) => {
-  if (adminDenied(req, reply)) return;
-  const { id } = req.params as { id: string };
+function fitCaseToTarget(id: string): CaseFitResult {
   const found = caseEconomy({ includeDrafts: true }).find((entry) => entry.id === id);
-  if (!found) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  if (!found) return { ok: false, reason: 'not_found' };
   const targetRtp = economy().targetRtp;
   const fitted = fitCasePrice(found.ev, targetRtp);
-  if (!(fitted > 0)) return reply.status(409).send({ error: 'У кейса нет EV — цену не рассчитать', code: 'no_ev' });
+  if (!(fitted > 0)) return { ok: false, reason: 'no_ev', name: found.name };
 
   if (found.custom) {
     const specs = customCasesSetting();
@@ -7104,19 +7152,11 @@ app.post('/api/admin/cases/:id/fit-price', async (req, reply) => {
       specs.map((entry) => (entry.id === id ? { ...entry, price: fitted, updatedAt: new Date().toISOString() } : entry)),
     );
     reloadCustomCases();
-    addAudit({
-      id: randomUUID(),
-      at: new Date().toISOString(),
-      actor: 'admin',
-      action: 'custom_case_price_fit',
-      target: found.name,
-      detail: `цена ${fitted} капель при EV ${Math.round(found.ev)} и цели ${Math.round(targetRtp * 100)}%`,
-    });
-    return { ok: true, case: caseHealthPayload().cases.find((entry) => entry.id === id) ?? null };
+    return { ok: true, name: found.name, fitted, action: 'custom' };
   }
 
   const overrides = { ...economy().casePriceOverrides };
-  let action = 'manual';
+  let action: 'manual' | 'dynamic' = 'manual';
   if (economy().casePriceMode === 'target-rtp') {
     delete overrides[id];
     action = 'dynamic';
@@ -7130,15 +7170,53 @@ app.post('/api/admin/cases/:id/fit-price', async (req, reply) => {
     updatedBy: 'admin',
   };
   saveSetting('economy', economyConfig);
+  return { ok: true, name: found.name, fitted, action };
+}
+
+app.post('/api/admin/cases/:id/fit-price', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const result = fitCaseToTarget(id);
+  if (!result.ok) {
+    return result.reason === 'not_found'
+      ? reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' })
+      : reply.status(409).send({ error: 'У кейса нет EV — цену не рассчитать', code: 'no_ev' });
+  }
   addAudit({
     id: randomUUID(),
     at: new Date().toISOString(),
     actor: 'admin',
-    action: 'case_price_fit',
-    target: found.name,
-    detail: `${action}: цена ${fitted} капель при EV ${Math.round(found.ev)} и цели ${Math.round(targetRtp * 100)}%`,
+    action: result.action === 'custom' ? 'custom_case_price_fit' : 'case_price_fit',
+    target: result.name,
+    detail: `${result.action}: цена ${result.fitted} капель при цели ${Math.round(economy().targetRtp * 100)}%`,
   });
   return { ok: true, case: caseHealthPayload().cases.find((entry) => entry.id === id) ?? null };
+});
+
+/**
+ * Автоматическое выравнивание всех кейсов, которые вышли из коридора.
+ * Одна запись в аудит, а не 30 одинаковых: владельцу важен итог.
+ */
+app.post('/api/admin/cases/fit-all', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const outliers = caseHealthPayload().cases.filter((entry) => entry.status === 'high' || entry.status === 'low');
+  const changed: { name: string; fitted: number }[] = [];
+  const skipped: string[] = [];
+  for (const row of outliers) {
+    const result = fitCaseToTarget(row.id);
+    if (result.ok) changed.push({ name: result.name, fitted: result.fitted });
+    else skipped.push(result.name ?? row.name);
+  }
+  if (changed.length) {
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: 'admin',
+      action: 'case_prices_fit_all',
+      detail: `выровнено ${changed.length} из ${outliers.length}: ${changed.slice(0, 6).map((entry) => entry.name).join(', ')}${changed.length > 6 ? '…' : ''}`,
+    });
+  }
+  return { ok: true, changed: changed.length, skipped, ...caseHealthPayload() };
 });
 
 app.post('/api/admin/cases/reset-prices', async (req, reply) => {
@@ -8565,7 +8643,7 @@ app.get('/api/admin/series', async (req, reply) => {
         bucket.sales += entry.amount;
       } else if (entry.kind === 'deposit' && entry.amount > 0) {
         bucket.deposits += entry.amount;
-      } else if (entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс') {
+      } else if (entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс' && entry.note !== 'пополнение предпросмотра') {
         bucket.bonuses += entry.amount;
       }
     }
@@ -10714,7 +10792,7 @@ function moneyWindow(fromMs: number, toMs = Date.now()) {
       active.add(user.id);
       if ((entry.kind === 'purchase' || entry.kind === 'battle' || entry.kind === 'game') && entry.amount < 0) stakes += -entry.amount;
       else if (entry.kind === 'deposit' && entry.amount > 0) deposits += entry.amount;
-      else if (entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс') bonuses += entry.amount;
+      else if (entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс' && entry.note !== 'пополнение предпросмотра') bonuses += entry.amount;
     }
     for (const entry of user.history) {
       if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice', 'wheel', 'crash'].includes(entry.kind) || entry.value <= 0) continue;

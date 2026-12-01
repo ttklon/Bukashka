@@ -93,7 +93,7 @@ export function Sidebar() {
         </div>
       </div>
 
-      <span className="railFoot">живая лента · 18+</span>
+      <span className="railFoot">живая лента</span>
     </aside>
   );
 }

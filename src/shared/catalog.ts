@@ -554,6 +554,7 @@ function priceWith(resolver: CasePriceResolver | undefined, c: CaseRecord): numb
 }
 
 export function toSummary(c: CaseRecord, resolver?: CasePriceResolver): CaseSummary {
+  const topChance = c.contents.reduce((best, item) => (item.price > best.price ? item : best), c.contents[0])?.chance;
   return {
     id: c.id,
     name: c.name,
@@ -563,6 +564,7 @@ export function toSummary(c: CaseRecord, resolver?: CasePriceResolver): CaseSumm
     released: c.released,
     accent: c.accent,
     topItem: c.topItem,
+    topChance,
     tags: caseTagIds(c.contents),
   };
 }

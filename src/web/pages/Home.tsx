@@ -3,7 +3,7 @@ import { LazyMotion, domAnimation, m } from 'motion/react';
 import { Check, Gift, Heart, Search, Sparkles, X } from 'lucide-react';
 import type { CaseSummary } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
-import { money } from '../lib/format.ts';
+import { money, percent } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { DropGlyph } from '../components/Coins.tsx';
 import { useApp } from '../state.tsx';
@@ -13,6 +13,17 @@ import { CASE_TAGS } from '../../shared/case-tags.ts';
 import { readLocal, writeLocal } from '../lib/storage.ts';
 
 type Sort = 'popular' | 'cheap' | 'rich' | 'new';
+
+interface FairStats {
+  opens: number;
+  wagered: number;
+  won: number;
+  rtp: number | null;
+  users: number;
+  players: number;
+  inventoryValue: number;
+  biggest: number;
+}
 
 const SORTS: { key: Sort; label: string }[] = [
   { key: 'popular', label: 'Все' },
@@ -44,6 +55,7 @@ function CaseCard({
           <img src={item.image} alt={item.name} loading={wide ? 'eager' : 'lazy'} decoding="async" referrerPolicy="no-referrer" />
         </span>
         <span className="caseName">{item.name}</span>
+        {item.topChance ? <span className="caseTopChance">топ-дроп {percent(item.topChance)}</span> : null}
         <span className="casePricePill">
           <DropGlyph size={11} />
           {money(item.price)}
@@ -148,6 +160,7 @@ export function Home() {
   // Единый переключатель «меньше движения»; стартовое значение учитывает систему, но выбор в настройках главнее.
   const { reduceMotion } = useApp();
   const [cases, setCases] = useState<CaseSummary[]>([]);
+  const [fair, setFair] = useState<FairStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [favorites, setFavorites] = useState<string[]>(readFavorites);
   const [onlyFavorites, setOnlyFavorites] = useState(false);
@@ -197,6 +210,19 @@ export function Home() {
       })
       .catch(() => undefined)
       .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void api
+      .get<FairStats>('/api/fair/stats')
+      .then((data) => {
+        if (alive) setFair(data);
+      })
+      .catch(() => undefined);
     return () => {
       alive = false;
     };
@@ -254,7 +280,8 @@ export function Home() {
                 <b>{cases.length || '—'}</b> кейсов
               </span>
               <span>
-                <b>{Math.round(economy.targetRtp * 100)}%</b> возврат игрокам
+                <b>{fair?.rtp ?? Math.round(economy.targetRtp * 100)}%</b>{' '}
+                {fair?.rtp ? 'фактический возврат' : 'цель возврата'}
               </span>
               <span>
                 <b>{economy.firstCaseGuaranteePercent}%</b> возврат первого кейса
@@ -308,7 +335,7 @@ export function Home() {
         <a className="playMode playModeCases" href="#catalog">
           <span className="playModeKicker">01 · кейсы</span>
           <b>Открывай кейсы</b>
-          <p>{cases.length || 42} наборов: от дешёвых до ножей. Состав и цена видны до клика.</p>
+          <p>{cases.length || '…'} наборов: от дешёвых до ножей. Состав и цена видны до клика.</p>
           <em>Смотреть каталог</em>
         </a>
         <Link className="playMode playModeBattles" to="/battles">
@@ -331,20 +358,39 @@ export function Home() {
         </Link>
       </section>
 
-      <nav className="quickRail" aria-label="Все режимы">
-        <span className="quickRailLabel">ещё</span>
-        <Link to="/mines">Мины</Link>
-        <Link to="/plinko">Плинко</Link>
-        <Link to="/dice">Кости</Link>
-        <Link to="/crash">Краш</Link>
-        <Link to="/wheel">Колесо</Link>
-        <Link to="/daily">Кейс дня</Link>
-        <Link to="/bonus">Бонусы</Link>
-        <Link to="/race">Гонка</Link>
-        <Link to="/vip">VIP</Link>
-        <Link to="/partners">Партнёрам</Link>
-        <Link to="/stream">Стримерам</Link>
-      </nav>
+      <section className="vaultBand" aria-labelledby="vault-title">
+        <img className="vaultArt" src="/art/hero-vault.jpg" alt="" loading="lazy" decoding="async" />
+        <div className="vaultCopy">
+          <span className="vaultKicker">предметы, а не очки</span>
+          <h2 id="vault-title">Скин остаётся у вас, пока вы сами не решите его продать</h2>
+          <p>
+            Каждый дроп — вещь в инвентаре с ценой и историей. Продажа в один клик возвращает{' '}
+            {Math.round(economy.sellbackRate * 100)}% на баланс, остальное можно вывести или обменять в баттле.
+          </p>
+          <div className="vaultStats">
+            <div>
+              <b>{fair ? money(fair.inventoryValue) : '—'}</b>
+              <span>в инвентарях игроков</span>
+            </div>
+            <div>
+              <b>{fair ? money(fair.opens) : '—'}</b>
+              <span>открытых кейсов</span>
+            </div>
+            <div>
+              <b>{fair ? fair.players : '—'}</b>
+              <span>игроков с дропами</span>
+            </div>
+          </div>
+          <div className="vaultActions">
+            <Link className="btn btnPrimary" to="/inventory">
+              Открыть инвентарь
+            </Link>
+            <a className="vaultLink" href="#catalog">
+              Выбрать кейс <span aria-hidden="true">→</span>
+            </a>
+          </div>
+        </div>
+      </section>
 
       <section id="catalog" aria-label="Каталог кейсов">
         <div className="shelfTabs" role="tablist" aria-label="Подборки кейсов">

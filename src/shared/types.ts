@@ -53,6 +53,8 @@ export interface CaseSummary {
   released: string;
   accent: string;
   topItem: { name: string; image: string; price: number };
+  /** Шанс самого дорогого предмета — для метки «топ-дроп» на витрине. */
+  topChance?: number;
   /** Подборки по оружию: считаются по содержимому на сервере. */
   tags?: string[];
 }
@@ -223,6 +225,13 @@ export interface User {
     /** Пожизненные счётчики для достижений: история обрезается, счётчик — нет. */
     battles?: number;
     sales?: number;
+    /** Сколько стоили проданные предметы и сколько реально выплачено: разница — заработок на sellback. */
+    soldValue?: number;
+    soldPayout?: number;
+    /** Пожизненная стоимость бонусов, включая акции, но без dev-стартового баланса. */
+    bonusValue?: number;
+    /** Выигрыши в апгрейде: это обмен предметами, а не ставка деньгами — в GGR не входят. */
+    upgradeWon?: number;
   };
   clientSeed: string;
   serverSeedHash: string;

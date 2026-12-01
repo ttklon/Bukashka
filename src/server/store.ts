@@ -1068,7 +1068,11 @@ export function sellItem(user: User, uid: string, rate = 0.9): InventoryItem | n
   if (index < 0) return null;
   const [item] = user.inventory.splice(index, 1);
   const share = Math.min(1, Math.max(0.5, Number(rate) || 0.9));
-  applyBalance(user, Math.round(item.item.price * share), 'sale', `продажа: ${item.item.name}`);
+  const payout = Math.round(item.item.price * share);
+  user.stats.soldValue = Math.round((user.stats.soldValue ?? 0) + item.item.price);
+  user.stats.soldPayout = Math.round((user.stats.soldPayout ?? 0) + payout);
+  user.stats.sales = (user.stats.sales ?? 0) + 1;
+  applyBalance(user, payout, 'sale', `продажа: ${item.item.name}`);
   updateUser(user);
   return item;
 }
@@ -1082,6 +1086,9 @@ export function applyBalance(
   ref?: string,
 ): LedgerEntry {
   user.balance += delta;
+  if (kind === 'bonus' && delta > 0 && note !== 'стартовый баланс' && note !== 'пополнение предпросмотра') {
+    user.stats.bonusValue = Math.round((user.stats.bonusValue ?? 0) + delta);
+  }
   const entry: LedgerEntry = {
     id: randomUUID(),
     at: new Date().toISOString(),

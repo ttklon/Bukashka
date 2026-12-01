@@ -382,6 +382,24 @@ export function AdminCases({ token }: { token: string }) {
     }
   };
 
+  const fitAll = async () => {
+    setBusy('all');
+    try {
+      const result = await api.post<{ changed: number; skipped: string[] }>(
+        '/api/admin/cases/fit-all',
+        {},
+        { 'x-admin-token': token },
+      );
+      await load();
+      const skipped = result.skipped.length ? ` · пропущено ${result.skipped.length}` : '';
+      toast(`Выровнено кейсов: ${result.changed}${skipped}`, result.changed ? 'ok' : 'info');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не удалось выровнять кейсы', 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const reset = async () => {
     if (!window.confirm('Снять все ручные цены кейсов? В режиме «каталог» цены вернутся к базовым и RTP может уйти от цели.')) {
       return;
@@ -879,6 +897,14 @@ export function AdminCases({ token }: { token: string }) {
         <div className="adminHeadActions">
           <button className="btn btnSm" onClick={startCreate}>
             <Hammer size={14} /> Собрать кейс
+          </button>
+          <button
+            className="btn btnSm"
+            onClick={() => void fitAll()}
+            disabled={busy !== null || attention === 0}
+            title={attention ? `Привести ${attention} кейсов к целевой марже` : 'Все кейсы уже в коридоре'}
+          >
+            <Sparkles size={14} /> Выровнять {attention || ''}
           </button>
           <button className="btn btnSm" onClick={() => void load()} disabled={busy !== null}>
             <RefreshCw size={14} /> Пересчитать

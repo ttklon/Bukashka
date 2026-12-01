@@ -130,7 +130,6 @@ export function Overlay() {
 
         <footer className="streamOverlayFoot">
           <span>только реальные открытия</span>
-          <span>18+</span>
           <span>{host}</span>
         </footer>
       </section>

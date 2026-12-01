@@ -14,6 +14,7 @@ test('каталог не пустой, у кейсов положительна
   for (const entry of cases) {
     assert.ok(entry.price >= 25, `${entry.name}: ${entry.price}`);
     assert.ok(entry.items > 0);
+    assert.ok((entry.topChance ?? 0) > 0, `${entry.name}: нет шанса топ-дропа`);
   }
 });
 

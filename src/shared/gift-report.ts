@@ -104,7 +104,7 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
 
 export function giftCategory(note: string): GiftCategory | null {
   const text = String(note ?? '').toLowerCase();
-  if (!text || text.includes('стартовый баланс')) return null;
+  if (!text || text.includes('стартовый баланс') || text.includes('предпросмотра')) return null;
   if (text.includes('приветственн')) return 'welcome';
   if (text.includes('бонус к первому пополнению') || text.includes('бонус к пополнению')) return 'deposit';
   if (text.includes('капля дня')) return 'daily';

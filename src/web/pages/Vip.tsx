@@ -365,7 +365,7 @@ export function Vip() {
             <li>VIP не меняет RTP кейсов и игр и не гарантирует прибыль. Играйте на сумму, которую готовы потерять.</li>
           </ul>
           <span className="vipFineFoot">
-            <ShieldCheck size={13} aria-hidden="true" /> 18+ · статус не является финансовым инструментом
+            <ShieldCheck size={13} aria-hidden="true" /> статус не является финансовым инструментом
           </span>
         </div>
       </section>

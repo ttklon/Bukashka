@@ -177,7 +177,7 @@ export function DailyCase() {
             <span>BUBS DROP</span>
           </div>
           <span className="dailyCrateSeal">
-            <Sparkles size={14} /> 18+
+            <Sparkles size={14} /> каждый день
           </span>
         </div>
       </section>
@@ -346,7 +346,7 @@ export function DailyCase() {
                 </span>
               )}
               <span className="dailyActionFoot">
-                <ShieldCheck size={12} /> без списания баланса · 18+
+                <ShieldCheck size={12} /> без списания баланса
               </span>
               <span className="dailyActionFoot">
                 <CalendarCheck size={12} /> серия — отметка привычки, без дополнительных выплат
@@ -367,7 +367,6 @@ export function DailyCase() {
             <li>Кейс открывается за оборот, а не за деньги: условия видны заранее, отыгрыша нет. Один профиль — один кейс в 24 часа.</li>
             <li>Депозит от {money(rules.minDeposit)} отсекает пустые профили и мультиаккаунты. Один профиль — один кейс в 24 часа.</li>
             <li>Предмет зачисляется в инвентарь. Его можно продать или вывести по общим правилам, шансы не меняются от баланса.</li>
-            <li>Кейс дня не заменяет ответственные лимиты: пауза, дневной лимит и 18+ действуют на него так же.</li>
           </ul>
         </div>
       </section>

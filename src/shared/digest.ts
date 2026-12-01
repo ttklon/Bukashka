@@ -52,11 +52,13 @@ const hours = (value: number) => {
 export function buildOwnerDigest(input: OwnerDigestInput): string {
   const ggr = (Number(input.stakes) || 0) - (Number(input.payout) || 0);
   const net = ggr - (Number(input.bonuses) || 0);
+  const stakes = Number(input.stakes) || 0;
+  const margin = stakes > 0 ? `${((net / stakes) * 100).toFixed(1)}%` : '—';
   const lines = [
     'BUBS DROP · OWNER DIGEST',
     `${input.day} · ${input.time}`,
     '',
-    `GGR ${n(ggr)} · NET ${n(net)}`,
+    `GGR ${n(ggr)} · NET ${n(net)} · маржа ${margin}`,
     `ставки ${n(input.stakes)} · выдача ${n(input.payout)}`,
     `бонусы ${n(input.bonuses)} · партнёрам ${n(input.partnerPayout)}`,
     `депозиты ${n(input.deposits)} · новые ${n(input.newUsers)} · активные ${n(input.active)}`,

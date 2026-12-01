@@ -648,7 +648,6 @@ export function Partners() {
       <section className="partnerFine">
         <div className="partnerFineMark" aria-hidden="true">
           <ShieldCheck size={18} />
-          <span>18+</span>
         </div>
         <div>
           <h2>Условия без звёздочек</h2>

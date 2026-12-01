@@ -558,7 +558,7 @@ function Footer() {
               <Link to="/terms">Соглашение</Link>
               <Link to="/privacy">Данные</Link>
               <Link to="/refunds">Оплата и возвраты</Link>
-              <Link to="/legal">Правила и 18+</Link>
+              <Link to="/legal">Правила</Link>
               <Link to="/status">Статус сервиса</Link>
               <Link to="/admin">Админка</Link>
               <a href="mailto:support@bubsdrop.fan">Поддержка</a>
@@ -569,10 +569,11 @@ function Footer() {
           <span className="ageBadge" aria-label="Только для совершеннолетних">
             18+
           </span>
-          <strong>18+.</strong> Проект независимый и не связан с Valve Corporation; Counter-Strike и Steam — товарные
-          знаки Valve. Скины в инвентаре — виртуальные предметы. Играйте ответственно и только там, где это разрешено
-          законом: если игра перестала приносить удовольствие, остановитесь. Каталог предметов: ByMykel/CSGO-API,
-          изображения — Steam CDN.
+          <span>
+            Независимый проект, не связан с Valve Corporation. Counter-Strike и Steam — товарные знаки Valve. Скины —
+            виртуальные предметы. Каталог: ByMykel/CSGO-API, изображения — Steam CDN.
+          </span>
+          <Link to="/legal">Правила и лимиты</Link>
         </div>
       </div>
     </footer>
@@ -966,10 +967,7 @@ function AgeGate() {
           18+
         </span>
         <h2 id="ageGateTitle">Сколько вам лет?</h2>
-        <p>
-          BUBS DROP — сервис для совершеннолетних: здесь деньги и скины. Ответ нужен один раз и сохраняется в
-          профиле; солгать технически можно, но возвраты и споры решаются по правилам.
-        </p>
+        <p>BUBS DROP — сервис для совершеннолетних. Ответ нужен один раз и сохраняется в профиле.</p>
         <div className="ageGateActions">
           <button type="button" className="btn btnGreen" onClick={() => void answer(true)} disabled={busy}>
             {busy ? 'Сохраняем…' : 'Мне есть 18'}
