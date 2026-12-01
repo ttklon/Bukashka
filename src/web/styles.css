@@ -22566,3 +22566,29 @@ tbody tr:hover {
   > :nth-child(n + 5) {
   animation-delay: 160ms;
 }
+
+/* На тач-устройствах hover не должен «залипать» после тапа: реакция — на :active. */
+@media (hover: none) {
+  .caseCard:hover {
+    transform: none;
+    box-shadow: none;
+  }
+
+  .caseCard:hover .caseArt img {
+    transform: none;
+  }
+
+  .playMode:hover {
+    transform: none;
+  }
+
+  .playMode::after,
+  .btnPrimary::after,
+  .heroCaseCta::after {
+    display: none;
+  }
+
+  .railItem:hover {
+    transform: none;
+  }
+}
