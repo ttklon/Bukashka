@@ -53,6 +53,7 @@ import {
   searchTargets,
   skinByMarketHashName,
 } from '../shared/catalog.ts';
+import { duplicateName, findRevision, pushRevision } from '../shared/case-versions.ts';
 import { CURRENCY } from '../shared/currency.ts';
 import type { PublicProfileView } from '../shared/public-profile.ts';
 import type { PublicStatus, ServiceComponent } from '../shared/status.ts';
@@ -79,6 +80,7 @@ import {
   assignExperiment,
   buildExperimentReport,
   FTD_EXPERIMENT,
+  type ExperimentReport,
   type ExperimentUserRow,
 } from '../shared/experiments.ts';
 import { auditSeo, parseSeoHead } from '../shared/seo.ts';
@@ -249,6 +251,7 @@ import {
   type PartnerReviewItem,
 } from '../shared/partner-report.ts';
 import { freeCaseProgress, type FreeCaseRules } from '../shared/free-case.ts';
+import { STREAK_REWARD_DAYS, STREAK_REWARD_DEFAULT, STREAK_REWARD_MAX, streakRewardStatus } from '../shared/streak.ts';
 import {
   PARTNER_TIERS,
   REFERRAL_HOLD_DAYS,
@@ -558,6 +561,7 @@ app.addHook('onResponse', async (req, reply) => {
 const CUSTOM_CASES_KEY = 'custom_cases';
 const LEDGER_RUNS_KEY = 'ledger_runs';
 const EXPERIMENT_EXPOSURES_KEY = 'experiment_exposures';
+const EXPERIMENT_DECISIONS_KEY = 'experiment_decisions';
 
 function customCasesSetting(): CustomCaseSpec[] {
   const value = getSetting<CustomCaseSpec[]>(CUSTOM_CASES_KEY);
@@ -1236,6 +1240,7 @@ app.get('/api/me/achievements', async (req, reply) => {
       bonusReceived: bonusReceivedOf(user),
       dailyClaims: (user.freeCaseLog ?? []).length,
       lastDailyAt: user.freeCaseLog?.[0]?.at ?? null,
+      streakReward: streakStatus(user),
     },
   };
 });
@@ -3218,6 +3223,8 @@ app.post('/api/inventory/:uid/withdraw', async (req, reply) => {
     return reply.status(400).send({
       error: `Минимум для вывода — ${WITHDRAW_MIN} капель. Этот предмет дешевле: продайте его на баланс.`,
       code: 'below_minimum',
+      minValue: WITHDRAW_MIN,
+      saleValue: Math.floor(entry.item.price * economy().sellbackRate),
     });
   }
   if (activeWithdrawals(user) >= WITHDRAW_MAX_ACTIVE) {
@@ -4871,6 +4878,23 @@ const FREE_CASE_RULES: FreeCaseRules = {
   cooldownHours: Math.max(1, Number(process.env.FREE_CASE_COOLDOWN_HOURS ?? 24) || 24),
 };
 
+const STREAK_REWARD = Math.max(
+  0,
+  Math.min(STREAK_REWARD_MAX, Math.round(Number(process.env.STREAK_REWARD ?? STREAK_REWARD_DEFAULT) || 0)),
+);
+
+function streakStatus(user: User | null) {
+  return streakRewardStatus(
+    {
+      log: user?.freeCaseLog ?? [],
+      lastClaimAt: user?.streakRewardAt ?? null,
+      selfExcluded: user ? selfExcluded(user) : false,
+      reward: STREAK_REWARD,
+    },
+    Date.now(),
+  );
+}
+
 function freeCaseWindow(since: number) {
   let claims = 0;
   let value = 0;
@@ -4935,8 +4959,9 @@ function freeCasePayload(user: User | null) {
     available: FREE_CASE_ENABLED && progress.ready,
     rules: FREE_CASE_RULES,
     ...progress,
-    /** Серия — витрина привычки, а не дополнительная выплата. */
+    /** Серия — витрина привычки; награда платится отдельным действием и только за 7 дней. */
     streak: dailyClaimStreak(user?.freeCaseLog ?? []),
+    streakReward: streakStatus(user),
     claims: (user?.freeCaseLog ?? []).length,
     lastClaimAt: user?.freeCaseLog?.[0]?.at ?? null,
     case: {
@@ -5065,6 +5090,73 @@ app.post('/api/bonus/free-case/open', async (req, reply) => {
     clientSeed: user.clientSeed,
     serverSeedHash: user.serverSeedHash,
     freeCase: freeCasePayload(user),
+  };
+});
+
+/**
+ * Награда за семидневную серию кейса дня. Деньги идут через леджер, один раз
+ * за окно серии; на паузе ответственной игры выплата не начисляется.
+ */
+app.post('/api/me/streak/claim', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  if (selfExcluded(user)) {
+    counters.limitBlocks.selfExclusion += 1;
+    return reply.status(403).send({
+      error: 'Награда за серию на паузе: сначала завершите период ответственной игры.',
+      code: 'rg_paused',
+      until: user.limits.selfExclusionUntil,
+    });
+  }
+  if (limited(`streak:${user.id}`, 3, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const status = streakStatus(user);
+  if (status.claimed) {
+    return reply.status(409).send({ error: status.reason ?? 'Награда уже получена', code: 'already_claimed' });
+  }
+  if (STREAK_REWARD <= 0) {
+    return reply.status(410).send({ error: 'Награда за серию временно выключена', code: 'streak_disabled' });
+  }
+  if (!status.ready) {
+    return reply.status(409).send({
+      error: status.reason ?? 'Серия ещё не собрана',
+      code: 'streak_not_ready',
+      daysLeft: status.daysToReward,
+      streak: status.streak,
+    });
+  }
+  const at = new Date().toISOString();
+  applyBalance(user, STREAK_REWARD, 'bonus', `награда за ${STREAK_REWARD_DAYS} дней серии`);
+  user.streakRewardAt = at;
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'bonus',
+    title: `Серия ${STREAK_REWARD_DAYS} дней: +${STREAK_REWARD}`,
+    value: STREAK_REWARD,
+    at,
+    detail: 'награда за кейс дня · без отыгрыша',
+  });
+  notify(user, {
+    kind: 'bonus',
+    title: `Награда за серию +${STREAK_REWARD} капель`,
+    body: `${STREAK_REWARD_DAYS} дней подряд · уже на балансе, без отыгрыша`,
+  });
+  addAudit({
+    id: randomUUID(),
+    at,
+    actor: user.name,
+    action: 'streak_reward',
+    target: user.id.slice(0, 8),
+    detail: `${STREAK_REWARD_DAYS} дней · ${STREAK_REWARD} капель`,
+  });
+  updateUser(user);
+  return {
+    ok: true,
+    reward: STREAK_REWARD,
+    balance: user.balance,
+    streakReward: streakStatus(user),
   };
 });
 
@@ -6200,6 +6292,7 @@ app.post('/api/admin/cases/custom', async (req, reply) => {
     published: body.published === true,
     createdAt: now,
     updatedAt: now,
+    revisions: [],
   };
   const check = customCaseRtp(spec);
   if (spec.published && Math.abs(check.rtp - check.target) > CASE_RTP_TOLERANCE) {
@@ -6247,16 +6340,25 @@ app.put('/api/admin/cases/custom/:id', async (req, reply) => {
   if (preview.missing.length) {
     return reply.status(400).send({ error: `Предметы не найдены: ${preview.missing.slice(0, 3).join(', ')}`, code: 'unknown_items' });
   }
+  const now = new Date().toISOString();
+  const nextPrice =
+    body.price === undefined
+      ? current.price
+      : Math.min(1_000_000, Math.max(0, Math.round(Number(body.price) || 0)));
+  const contentChanged =
+    name !== current.name ||
+    nextPrice !== current.price ||
+    itemIds.join('\u0000') !== current.itemIds.join('\u0000');
   const next: CustomCaseSpec = {
     ...current,
     name,
     itemIds,
-    price:
-      body.price === undefined
-        ? current.price
-        : Math.min(1_000_000, Math.max(0, Math.round(Number(body.price) || 0))),
+    price: nextPrice,
     published: body.published === undefined ? current.published : body.published === true,
-    updatedAt: new Date().toISOString(),
+    updatedAt: now,
+    revisions: contentChanged
+      ? pushRevision(current.revisions, current, now, randomUUID())
+      : current.revisions,
   };
   if (!next.price) next.price = fitCasePrice(preview.ev, economy().targetRtp);
   const check = customCaseRtp(next);
@@ -6277,6 +6379,114 @@ app.put('/api/admin/cases/custom/:id', async (req, reply) => {
     detail: `${next.itemIds.length} предметов · цена ${next.price} · ${next.published ? 'опубликован' : 'черновик'}`,
   });
   return { ok: true, case: customCaseSnapshot().find((entry) => entry.id === id), warnings: check.warnings, ...caseHealthPayload() };
+});
+
+app.get('/api/admin/cases/custom/:id/revisions', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const current = customCasesSetting().find((entry) => entry.id === id);
+  if (!current) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  const revisions = [...(current.revisions ?? [])].reverse().map((revision) => {
+    const check = customCaseRtp({ id: current.id, itemIds: revision.itemIds, price: revision.price });
+    return {
+      ...revision,
+      rtp: Math.round(check.rtp * 1000) / 10,
+      items: revision.itemIds.length,
+      available: revision.itemIds.every((itemId) => previewCustomCase([itemId], 0).missing.length === 0),
+    };
+  });
+  return { id, name: current.name, revisions, limit: 12 };
+});
+
+app.post('/api/admin/cases/custom/:id/rollback', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const body = (req.body ?? {}) as { revisionId?: unknown };
+  const revisionId = String(body.revisionId ?? '');
+  const specs = customCasesSetting();
+  const current = specs.find((entry) => entry.id === id);
+  if (!current) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  const revision = findRevision(current.revisions, revisionId);
+  if (!revision) return reply.status(404).send({ error: 'Версия не найдена', code: 'revision_not_found' });
+  const itemIds = normalizeCustomItems(revision.itemIds);
+  const missing = previewCustomCase(itemIds, 0).missing;
+  if (itemIds.length < CUSTOM_CASE_ITEMS_MIN || missing.length) {
+    return reply.status(409).send({
+      error: missing.length ? `Предметы из версии больше недоступны: ${missing.slice(0, 3).join(', ')}` : 'В версии слишком мало предметов',
+      code: 'revision_unavailable',
+    });
+  }
+  if (
+    revision.name.toLowerCase() !== current.name.toLowerCase() &&
+    caseEconomy({ includeDrafts: true }).some((entry) => entry.id !== id && entry.name.toLowerCase() === revision.name.toLowerCase())
+  ) {
+    return reply.status(409).send({ error: 'Название из версии уже занято другим кейсом', code: 'duplicate_name' });
+  }
+  const now = new Date().toISOString();
+  const next: CustomCaseSpec = {
+    ...current,
+    name: normalizeCustomName(revision.name),
+    itemIds,
+    price: Math.min(1_000_000, Math.max(0, revision.price)),
+    published: false,
+    updatedAt: now,
+    revisions: pushRevision(current.revisions, current, now, randomUUID()),
+  };
+  const check = customCaseRtp(next);
+  saveSetting(CUSTOM_CASES_KEY, specs.map((entry) => (entry.id === id ? next : entry)));
+  reloadCustomCases();
+  addAudit({
+    id: randomUUID(),
+    at: now,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'custom_case_rolled_back',
+    target: `${next.name} (${id})`,
+    detail: `версия ${revisionId} · ${next.itemIds.length} предметов · цена ${next.price} · возвращён черновик`,
+  });
+  return { ok: true, case: customCaseSnapshot().find((entry) => entry.id === id), warnings: check.warnings, ...caseHealthPayload() };
+});
+
+app.post('/api/admin/cases/custom/:id/duplicate', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const specs = customCasesSetting();
+  const current = specs.find((entry) => entry.id === id);
+  if (!current) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  if (specs.length >= CUSTOM_CASE_LIMIT) {
+    return reply.status(409).send({ error: `Достигнут лимит ${CUSTOM_CASE_LIMIT} пользовательских кейсов`, code: 'limit' });
+  }
+  const taken = new Set(caseEconomy({ includeDrafts: true }).map((entry) => entry.name.toLowerCase()));
+  const base = current.name.replace(/ \(копия( \d+)?\)$/, '');
+  let name = duplicateName(current.name);
+  let counter = 2;
+  while (taken.has(name.toLowerCase())) {
+    const suffix = ` (копия ${counter})`;
+    name = `${base.slice(0, Math.max(1, CUSTOM_CASE_NAME_MAX - suffix.length))}${suffix}`;
+    counter += 1;
+  }
+  const now = new Date().toISOString();
+  const duplicate: CustomCaseSpec = {
+    id: `custom-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`,
+    name,
+    itemIds: [...current.itemIds],
+    price: current.price,
+    published: false,
+    createdAt: now,
+    updatedAt: now,
+    revisions: [],
+  };
+  const check = customCaseRtp(duplicate);
+  saveSetting(CUSTOM_CASES_KEY, [...specs, duplicate]);
+  reloadCustomCases();
+  addAudit({
+    id: randomUUID(),
+    at: now,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'custom_case_duplicated',
+    target: `${name} (${duplicate.id})`,
+    detail: `копия ${current.name} (${id}) · ${duplicate.itemIds.length} предметов · черновик`,
+  });
+  return { ok: true, case: customCaseSnapshot().find((entry) => entry.id === duplicate.id), warnings: check.warnings, ...caseHealthPayload() };
 });
 
 app.post('/api/admin/cases/custom/:id/publish', async (req, reply) => {
@@ -7211,8 +7421,23 @@ app.get('/api/me/experiments', async (req, reply) => {
   };
 });
 
-app.get('/api/admin/experiments/ftd', async (req, reply) => {
-  if (adminDenied(req, reply)) return;
+interface ExperimentDecisionRecord {
+  id: string;
+  at: string;
+  actor: string;
+  decision: ExperimentReport['decision'];
+  label: string;
+  note: string;
+  totalExposed: number;
+  perGroup: number[];
+}
+
+function experimentDecisions(): ExperimentDecisionRecord[] {
+  const raw = getSetting<ExperimentDecisionRecord[]>(EXPERIMENT_DECISIONS_KEY);
+  return Array.isArray(raw) ? raw.slice(-20) : [];
+}
+
+function ftdReport() {
   const exposures = exposureMap();
   const tickets = allTickets();
   const usersRows: ExperimentUserRow[] = [];
@@ -7240,6 +7465,59 @@ app.get('/api/admin/experiments/ftd', async (req, reply) => {
     converted: usersRows.filter((row) => row.firstDeposit > 0).length,
     assignmentsStable: usersRows.every((row) => row.variant === assignExperiment(row.userId)),
   };
+}
+
+app.get('/api/admin/experiments/ftd', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return { ...ftdReport(), history: experimentDecisions().reverse(), latestDecision: experimentDecisions().at(-1) ?? null };
+});
+
+/**
+ * Фиксирует продуктовое решение по A/B в аудите. До набора 100 показов на
+ * группу разрешено только «рано решать»: раскатка на шуме запрещена.
+ */
+app.post('/api/admin/experiments/ftd/decision', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { decision?: unknown; note?: unknown };
+  const report = ftdReport();
+  const requested = String(body.decision ?? report.decision) as ExperimentReport['decision'];
+  if (!['insufficient', 'ship', 'iterate', 'stop'].includes(requested)) {
+    return reply.status(400).send({ error: 'Неизвестное решение', code: 'bad_decision' });
+  }
+  if (!report.sampleReady && requested !== 'insufficient') {
+    return reply.status(409).send({
+      error: `Рано фиксировать «${requested}»: нужно по ${report.minPerGroup} показов на группу, сейчас ${report.groups.map((group) => group.exposed).join(' / ')} (не хватает ${report.remaining}).`,
+      code: 'sample_too_small',
+      report,
+    });
+  }
+  if (report.sampleReady && requested === 'insufficient') {
+    return reply.status(409).send({
+      error: 'Выборка уже набрана — зафиксируйте ship, iterate или stop.',
+      code: 'sample_ready',
+      report,
+    });
+  }
+  const record: ExperimentDecisionRecord = {
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    decision: requested,
+    label: report.decisionLabel,
+    note: String(body.note ?? '').slice(0, 240),
+    totalExposed: report.totalExposed,
+    perGroup: report.groups.map((group) => group.exposed),
+  };
+  saveSetting(EXPERIMENT_DECISIONS_KEY, [...experimentDecisions(), record].slice(-20));
+  addAudit({
+    id: randomUUID(),
+    at: record.at,
+    actor: record.actor,
+    action: 'experiment_decision',
+    target: `ftd_nudge_v1 · ${requested}`,
+    detail: `${report.decisionLabel} · показов ${record.perGroup.join(' / ')} · ${record.note || report.reason}`,
+  });
+  return { ok: true, decision: record, report, history: experimentDecisions().reverse() };
 });
 
 /* ─────────────────────────── сверка леджера ─────────────────────────── */
@@ -7276,18 +7554,25 @@ app.get('/api/admin/ledger/history.csv', async (req, reply) => {
  */
 app.post('/api/admin/ledger/backfill', async (req, reply) => {
   if (adminDenied(req, reply)) return;
-  const result = await backfillLedger();
-  if (result.created > 0) {
+  const query = (req.query ?? {}) as { dryRun?: string };
+  const dryRun = query.dryRun === '1' || query.dryRun === 'true';
+  const result = await backfillLedger({ dryRun });
+  const detail = `просканировано ${result.scanned} · создано ${result.created} · уже в леджере ${result.alreadyCovered} · нулевой баланс ${result.zeroBalance}${dryRun ? ' · предпросмотр' : ''}`;
+  if (!dryRun) {
     addAudit({
       id: randomUUID(),
       at: new Date().toISOString(),
-      actor: 'admin',
+      actor: process.env.ADMIN_NAME ?? 'admin',
       action: 'ledger_backfill',
       target: 'ledger_entries',
-      detail: `вступительных остатков: ${result.created}`,
+      detail,
     });
   }
-  return { ...result, reconcile: await reconcileLedger() };
+  return {
+    ...result,
+    report: detail,
+    reconcile: dryRun ? null : await reconcileLedger(),
+  };
 });
 
 /* ─────────────────────────── SEO-оболочка ─────────────────────────── */
@@ -7654,6 +7939,52 @@ app.get('/api/admin/og/debug', async (req, reply) => {
       type: snapshot.ogType,
     },
     htmlBytes: Buffer.byteLength(html),
+  };
+});
+
+/**
+ * Пакетная проверка OG: рендерит те же оболочки, что получают краулеры,
+ * и считает score по всем кейсам, гайдам или статическим страницам.
+ */
+app.get('/api/admin/og/batch', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const query = (req.query ?? {}) as { scope?: string; limit?: string };
+  const scope = ['cases', 'guides', 'core'].includes(String(query.scope)) ? String(query.scope) : 'cases';
+  const limit = Math.min(80, Math.max(1, Number(query.limit) || 60));
+  const paths =
+    scope === 'cases'
+      ? listCases(priceResolver).map((entry) => `/case/${entry.id}`)
+      : scope === 'guides'
+        ? GUIDES.map((guide) => `/guides/${guide.slug}`)
+        : Object.keys(PAGE_META);
+  const origin = publicOrigin(req);
+  const rows = [];
+  for (const path of paths.slice(0, limit)) {
+    const resolved = resolvePageMeta(path);
+    const html = renderShell(req, { ...resolved.meta, path });
+    if (!html) return reply.status(503).send({ error: 'Сборка не найдена: выполните npm run build', code: 'no_build' });
+    const audit = auditSeo(parseSeoHead(html), { origin, path });
+    rows.push({
+      path,
+      kind: resolved.kind,
+      matched: resolved.matched,
+      score: audit.score,
+      failed: audit.failed,
+      title: resolved.meta.title,
+      image: resolved.meta.image ?? null,
+    });
+  }
+  rows.sort((a, b) => a.score - b.score || a.path.localeCompare(b.path));
+  const average = rows.length ? Math.round(rows.reduce((sum, row) => sum + row.score, 0) / rows.length) : 0;
+  return {
+    scope,
+    origin,
+    checked: rows.length,
+    average,
+    below90: rows.filter((row) => row.score < 90).length,
+    failed: rows.filter((row) => row.failed.length > 0).length,
+    worst: rows[0] ?? null,
+    rows,
   };
 });
 

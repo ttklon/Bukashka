@@ -1,3 +1,4 @@
+import type { CaseRevision } from './case-versions.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { CaseDetails, CaseItem, CaseSummary, Item, Rarity, Skin, Wear } from './types.ts';
@@ -136,6 +137,7 @@ export interface CustomCaseSpec {
   published: boolean;
   createdAt: string;
   updatedAt: string;
+  revisions?: CaseRevision[];
 }
 
 export const CUSTOM_CASE_LIMIT = 24;
@@ -294,6 +296,7 @@ export function customCaseSnapshot(): {
   image: string;
   createdAt: string;
   updatedAt: string;
+  revisionCount: number;
   contents: { id: string; name: string; image: string; price: number; tier: Rarity }[];
 }[] {
   const rows = [];
@@ -314,6 +317,7 @@ export function customCaseSnapshot(): {
       image: record.image,
       createdAt: spec.createdAt,
       updatedAt: spec.updatedAt,
+      revisionCount: spec.revisions?.length ?? 0,
       contents: record.contents.map((entry) => ({
         id: entry.skin.id,
         name: entry.skin.name,

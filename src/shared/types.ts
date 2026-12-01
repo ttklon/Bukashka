@@ -220,6 +220,8 @@ export interface User {
   freeCaseWagerBase?: number;
   /** Журнал выдач кейса дня: переживает продажу предмета и обрезку истории. */
   freeCaseLog?: { at: string; value: number }[];
+  /** Когда получена награда за семидневную серию; окно не даёт платить повторно. */
+  streakRewardAt?: string | null;
   promos: string[];
   blocked: boolean;
   withdrawals: WithdrawalRequest[];

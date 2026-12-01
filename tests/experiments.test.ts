@@ -35,6 +35,8 @@ test('эксперимент: мало данных — не раскатыва�
   rows.push(...Array.from({ length: 20 }, (_, index) => row(`b-${index}`, 'clear', 1000)));
   const report = buildExperimentReport(rows);
   assert.equal(report.decision, 'insufficient');
+  assert.equal(report.sampleReady, false);
+  assert.equal(report.remaining, 80);
   assert.match(report.reason, /100/);
 });
 
@@ -51,6 +53,8 @@ test('эксперимент: рост конверсии без гардрей�
   assert.equal(clear.averageFirstDeposit, 1500);
   assert.equal(clear.bonusCost, 12000);
   assert.equal(report.upliftPp, 10);
+  assert.equal(report.sampleReady, true);
+  assert.equal(report.remaining, 0);
   assert.equal(report.decision, 'ship');
   assert.equal(FTD_EXPERIMENT.variants.length, 2);
 });

@@ -92,6 +92,9 @@ export interface ExperimentReport {
   experiment: ExperimentDefinition;
   groups: ExperimentGroup[];
   exposureWindowDays: number;
+  minPerGroup: number;
+  sampleReady: boolean;
+  remaining: number;
   upliftPp: number;
   decision: 'insufficient' | 'ship' | 'iterate' | 'stop';
   decisionLabel: string;
@@ -161,6 +164,9 @@ export function buildExperimentReport(
     experiment,
     groups,
     exposureWindowDays: options.exposureWindowDays ?? 30,
+    minPerGroup,
+    sampleReady: enough,
+    remaining: Math.max(0, ...groups.map((group) => minPerGroup - group.exposed)),
     upliftPp,
     decision,
     decisionLabel,

@@ -83,6 +83,22 @@ export function AdminLedger({ token }: { token: string }) {
     }
   };
 
+  const previewBackfill = async () => {
+    setBusy(true);
+    try {
+      const result = await api.post<{ report?: string; created?: number; scanned?: number; zeroBalance?: number }>(
+        '/api/admin/ledger/backfill?dryRun=1',
+        {},
+        { 'x-admin-token': token },
+      );
+      toast(`Предпросмотр: ${result.report ?? `создастся ${result.created ?? 0}`}`, 'info');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Предпросмотр не прошёл', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const backfill = async () => {
     if (!window.confirm('Записать вступительные остатки профилям без строк леджера? Повторный запуск безопасен.')) return;
     setBusy(true);
@@ -130,9 +146,14 @@ export function AdminLedger({ token }: { token: string }) {
             <RefreshCw size={14} /> Сверить сейчас
           </button>
           {uncovered > 0 && (
-            <button className="btn btnSm" onClick={() => void backfill()} disabled={busy}>
-              <Wrench size={14} /> Вступительные остатки
-            </button>
+            <>
+              <button className="btn btnSm" onClick={() => void previewBackfill()} disabled={busy}>
+                Предпросмотр
+              </button>
+              <button className="btn btnSm" onClick={() => void backfill()} disabled={busy}>
+                <Wrench size={14} /> Вступительные остатки
+              </button>
+            </>
           )}
           <button className="btn btnSm" onClick={() => void download()} disabled={!summary?.total}>
             <Download size={14} /> CSV

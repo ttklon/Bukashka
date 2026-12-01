@@ -11,6 +11,27 @@ interface Check {
   weight: number;
 }
 
+interface OgBatchRow {
+  path: string;
+  kind: string;
+  matched: boolean;
+  score: number;
+  failed: string[];
+  title: string;
+  image: string | null;
+}
+
+interface OgBatch {
+  scope: 'cases' | 'guides' | 'core';
+  origin: string;
+  checked: number;
+  average: number;
+  below90: number;
+  failed: number;
+  worst: OgBatchRow | null;
+  rows: OgBatchRow[];
+}
+
 interface OgResult {
   path: string;
   origin: string;
@@ -45,6 +66,8 @@ export function AdminOg({ token }: { token: string }) {
   const [path, setPath] = useState('/');
   const [result, setResult] = useState<OgResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [batch, setBatch] = useState<OgBatch | null>(null);
+  const [batchBusy, setBatchBusy] = useState<string | null>(null);
 
   const run = useCallback(
     async (next = path) => {
@@ -65,6 +88,18 @@ export function AdminOg({ token }: { token: string }) {
     },
     [path, token, toast],
   );
+
+  const runBatch = async (scope: 'cases' | 'guides' | 'core') => {
+    if (!token) return;
+    setBatchBusy(scope);
+    try {
+      setBatch(await api.get<OgBatch>(`/api/admin/og/batch?scope=${scope}`, { 'x-admin-token': token }));
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Пакетная проверка не ответила', 'error');
+    } finally {
+      setBatchBusy(null);
+    }
+  };
 
   useEffect(() => {
     void run('/');
@@ -110,6 +145,76 @@ export function AdminOg({ token }: { token: string }) {
             {entry.label}
           </button>
         ))}
+      </div>
+
+      <div className="ogBatch">
+        <div className="ogBatchHead">
+          <div>
+            <b>Пакетная проверка</b>
+            <span>все опубликованные кейсы, гайды или статические страницы · локальный HTML, без внешних запросов</span>
+          </div>
+          <div className="ogBatchActions">
+            {(
+              [
+                ['cases', 'Все кейсы'],
+                ['guides', 'Гайды'],
+                ['core', 'Основные'],
+              ] as const
+            ).map(([scope, label]) => (
+              <button
+                className="btn btnSm"
+                key={scope}
+                onClick={() => void runBatch(scope)}
+                disabled={Boolean(batchBusy)}
+              >
+                {batchBusy === scope ? 'Проверяем…' : label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {batch && (
+          <>
+            <div className="ogBatchStats">
+              <span>
+                <b>{batch.checked}</b> страниц
+              </span>
+              <span>
+                средний <b>{batch.average}</b>
+              </span>
+              <span className={batch.failed ? 'isBad' : 'isOk'}>
+                <b>{batch.failed}</b> с замечаниями
+              </span>
+              <span className={batch.below90 ? 'isWarn' : 'isOk'}>
+                <b>{batch.below90}</b> ниже 90
+              </span>
+            </div>
+            <div className="ogBatchRows">
+              {batch.rows.map((row) => (
+                <button
+                  className={`ogBatchRow ${row.score >= 90 ? 'isOk' : row.score >= 70 ? 'isWarn' : 'isBad'}`}
+                  key={row.path}
+                  onClick={() => void run(row.path)}
+                  title={row.failed.length ? `Замечания: ${row.failed.join(', ')}` : 'Без замечаний'}
+                >
+                  <span className="ogBatchScore">{row.score}</span>
+                  <span className="ogBatchPath">
+                    <b>{row.path}</b>
+                    <em>{row.title}</em>
+                  </span>
+                  {row.failed.length ? (
+                    <span className="ogBatchFail">
+                      <XCircle size={12} /> {row.failed.slice(0, 2).join(', ')}
+                    </span>
+                  ) : (
+                    <span className="ogBatchPass">
+                      <CheckCircle2 size={12} /> ок
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
 
       {!result ? (

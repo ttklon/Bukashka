@@ -1004,14 +1004,36 @@ export async function reconcileLedger(): Promise<{
  * Вступительные остатки: у профилей, созданных до включения леджера, операций нет.
  * Пишем одну строку на текущий баланс — идемпотентно, повторный вызов ничего не добавляет.
  */
-export async function backfillLedger(): Promise<{ created: number; coveredUsers: number }> {
+export async function backfillLedger(options: { dryRun?: boolean } = {}): Promise<{
+  created: number;
+  coveredUsers: number;
+  scanned: number;
+  alreadyCovered: number;
+  zeroBalance: number;
+  dryRun: boolean;
+}> {
   await flushNow();
   const totals = await backend.ledgerTotals();
+  const dryRun = options.dryRun === true;
   let created = 0;
+  let scanned = 0;
+  let alreadyCovered = 0;
+  let zeroBalance = 0;
   for (const user of users.values()) {
-    if (user.id in totals) continue;
+    scanned += 1;
+    if (user.id in totals) {
+      alreadyCovered += 1;
+      continue;
+    }
     const amount = Math.round(user.balance);
-    if (amount === 0) continue;
+    if (amount === 0) {
+      zeroBalance += 1;
+      continue;
+    }
+    if (dryRun) {
+      created += 1;
+      continue;
+    }
     const at = new Date().toISOString();
     const entry: LedgerEntry = {
       id: randomUUID(),
@@ -1038,7 +1060,16 @@ export async function backfillLedger(): Promise<{ created: number; coveredUsers:
     });
     created += 1;
   }
-  flush();
-  await flushNow();
-  return { created, coveredUsers: Object.keys(totals).length + created };
+  if (!dryRun) {
+    flush();
+    await flushNow();
+  }
+  return {
+    created,
+    coveredUsers: Object.keys(totals).length + (dryRun ? 0 : created),
+    scanned,
+    alreadyCovered,
+    zeroBalance,
+    dryRun,
+  };
 }

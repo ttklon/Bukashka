@@ -2,12 +2,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
+  Copy,
+  History,
   Eye,
   EyeOff,
   Hammer,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
   Sparkles,
@@ -80,7 +83,20 @@ interface CustomCaseRow {
   image: string;
   createdAt: string;
   updatedAt: string;
+  revisionCount: number;
   contents: CustomItem[];
+}
+
+interface CaseRevisionRow {
+  id: string;
+  at: string;
+  name: string;
+  itemIds: string[];
+  price: number;
+  published: boolean;
+  rtp: number;
+  items: number;
+  available: boolean;
 }
 
 interface CustomPayload {
@@ -137,6 +153,9 @@ export function AdminCases({ token }: { token: string }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [historyId, setHistoryId] = useState<string | null>(null);
+  const [historyRows, setHistoryRows] = useState<CaseRevisionRow[]>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -342,6 +361,63 @@ export function AdminCases({ token }: { token: string }) {
     }
   };
 
+  const showHistory = async (row: CustomCaseRow) => {
+    if (historyId === row.id) {
+      setHistoryId(null);
+      setHistoryRows([]);
+      return;
+    }
+    setHistoryId(row.id);
+    setHistoryRows([]);
+    setHistoryBusy(true);
+    try {
+      const payload = await api.get<{ revisions: CaseRevisionRow[] }>(
+        `/api/admin/cases/custom/${row.id}/revisions`,
+        { 'x-admin-token': token },
+      );
+      setHistoryRows(payload.revisions);
+    } catch (error) {
+      setHistoryId(null);
+      toast(error instanceof ApiError ? error.message : 'История не загрузилась', 'error');
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  const rollback = async (row: CustomCaseRow, revision: CaseRevisionRow) => {
+    if (!window.confirm(`Вернуть версию от ${new Date(revision.at).toLocaleString('ru-RU')}? Кейс станет черновиком — опубликуете после проверки RTP.`)) return;
+    setBusy(row.id);
+    try {
+      await api.post(`/api/admin/cases/custom/${row.id}/rollback`, { revisionId: revision.id }, { 'x-admin-token': token });
+      await load();
+      setHistoryId(null);
+      setHistoryRows([]);
+      toast(`«${row.name}» возвращён к версии ${new Date(revision.at).toLocaleDateString('ru-RU')} · проверьте и опубликуйте`, 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Версия не восстановилась', 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const duplicate = async (row: CustomCaseRow) => {
+    setBusy(row.id);
+    try {
+      const payload = await api.post<{ case?: { name: string } }>(
+        `/api/admin/cases/custom/${row.id}/duplicate`,
+        {},
+        { 'x-admin-token': token },
+      );
+      await load();
+      setHistoryId(null);
+      toast(`Копия «${payload.case?.name ?? row.name}» создана как черновик`, 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Копия не создалась', 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const remove = async (row: CustomCaseRow) => {
     if (!window.confirm(`Удалить «${row.name}»? Открыть его будет нельзя, старые дропы останутся в инвентаре.`)) return;
     setBusy(row.id);
@@ -524,6 +600,7 @@ export function AdminCases({ token }: { token: string }) {
                         </b>
                         <span>
                           {row.items} предметов · EV {money(row.ev)} · цена {money(row.price)} · RTP {row.rtp}%
+                          {row.revisionCount > 0 ? ` · версий: ${row.revisionCount}` : ''}
                         </span>
                       </div>
                       <div className="caseBuilderActions">
@@ -536,6 +613,25 @@ export function AdminCases({ token }: { token: string }) {
                         </button>
                         <button
                           className="iconBtn"
+                          aria-label={`История версий ${row.name}`}
+                          aria-expanded={historyId === row.id}
+                          onClick={() => void showHistory(row)}
+                          disabled={busy === row.id || historyBusy}
+                          title={`История версий${row.revisionCount ? `: ${row.revisionCount}` : ''}`}
+                        >
+                          <History size={13} />
+                        </button>
+                        <button
+                          className="iconBtn"
+                          aria-label={`Дублировать ${row.name}`}
+                          onClick={() => void duplicate(row)}
+                          disabled={busy === row.id || custom.cases.length >= custom.limits.max}
+                          title="Дублировать в черновик"
+                        >
+                          <Copy size={13} />
+                        </button>
+                        <button
+                          className="iconBtn"
                           aria-label={`Удалить ${row.name}`}
                           onClick={() => void remove(row)}
                           disabled={busy === row.id}
@@ -543,6 +639,35 @@ export function AdminCases({ token }: { token: string }) {
                           <Trash2 size={13} />
                         </button>
                       </div>
+                      {historyId === row.id && (
+                        <div className="caseRevisions">
+                          {historyBusy ? (
+                            <span className="adminHint">Загружаем историю…</span>
+                          ) : historyRows.length === 0 ? (
+                            <span className="adminHint">Пока нет сохранённых версий: измените название, цену или состав.</span>
+                          ) : (
+                            historyRows.map((revision) => (
+                              <div className="caseRevisionRow" key={revision.id}>
+                                <div>
+                                  <b>{new Date(revision.at).toLocaleString('ru-RU')}</b>
+                                  <span>
+                                    {revision.items} предметов · цена {money(revision.price)} · RTP {revision.rtp}%
+                                    {revision.published ? ' · был на витрине' : ''}
+                                    {revision.available ? '' : ' · предметы недоступны'}
+                                  </span>
+                                </div>
+                                <button
+                                  className="btn btnSm"
+                                  onClick={() => void rollback(row, revision)}
+                                  disabled={busy === row.id || !revision.available}
+                                >
+                                  <RotateCcw size={12} /> Вернуть
+                                </button>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

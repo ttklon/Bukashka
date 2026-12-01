@@ -123,6 +123,7 @@ export function Inventory() {
   const [selectMode, setSelectMode] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [sellFromWithdrawBusy, setSellFromWithdrawBusy] = useState(false);
 
   const totals = useMemo(() => {
     const items = user?.inventory ?? [];
@@ -138,6 +139,14 @@ export function Inventory() {
     [user, picked],
   );
   const pickedAmount = pickedEntries.reduce((sum, entry) => sum + Math.floor(entry.item.price * economy.sellbackRate), 0);
+  const belowMinEntries = useMemo(
+    () => (user?.inventory ?? []).filter((entry) => entry.item.price < rules.minValue),
+    [user, rules.minValue],
+  );
+  const belowMinAmount = belowMinEntries.reduce(
+    (sum, entry) => sum + Math.floor(entry.item.price * economy.sellbackRate),
+    0,
+  );
 
   const togglePick = (uid: string) => {
     setPicked((current) => {
@@ -436,6 +445,32 @@ export function Inventory() {
     }
   };
 
+  const sellFromWithdraw = async () => {
+    if (!withdrawItem || !user) return;
+    setSellFromWithdrawBusy(true);
+    try {
+      const payload = await api.post<{ balance: number }>(`/api/inventory/${withdrawItem.uid}/sell`);
+      setUser({
+        ...user,
+        balance: payload.balance,
+        inventory: user.inventory.filter((entry) => entry.uid !== withdrawItem.uid),
+      });
+      toast(`+${money(Math.floor(withdrawItem.item.price * economy.sellbackRate))} капель на баланс`, 'ok');
+      setWithdrawItem(null);
+      void refresh();
+    } catch (error) {
+      toast(
+        error instanceof ApiError && error.code === 'unauthorized'
+          ? 'Сессия истекла — войдите заново'
+          : 'Не удалось продать предмет',
+        'error',
+      );
+      void refresh();
+    } finally {
+      setSellFromWithdrawBusy(false);
+    }
+  };
+
   const cancelWithdraw = async (id: string) => {
     try {
       await api.post<{ request: WithdrawalRequest }>(`/api/withdrawals/${id}/cancel`);
@@ -710,6 +745,15 @@ export function Inventory() {
               : `Отметьте предметы — продадим за ${Math.round(economy.sellbackRate * 100)}% цены рынка`}
           </span>
           <div className="invBulkActions">
+            {belowMinEntries.length > 0 && (
+              <button
+                className="btn btnSm"
+                title={`Предметы дешевле минимума вывода · продажа даст +${money(belowMinAmount)} капель`}
+                onClick={() => setPicked(new Set(belowMinEntries.map((entry) => entry.uid)))}
+              >
+                Ниже минимума ({belowMinEntries.length})
+              </button>
+            )}
             <button
               className="btn btnSm"
               onClick={() => setPicked(new Set((user.inventory ?? []).map((entry) => entry.uid)))}
@@ -1088,7 +1132,25 @@ export function Inventory() {
               )}
             </ul>
 
-            {noTradeUrl ? (
+            {withdrawItem.item.price < rules.minValue ? (
+              <div className="withdrawAlternative">
+                <p>
+                  До минимума вывода не хватает {money(Math.max(0, rules.minValue - withdrawItem.item.price))} капель.
+                  Этот предмет нельзя вывести, но можно продать за{' '}
+                  <b>{money(Math.floor(withdrawItem.item.price * economy.sellbackRate))}</b> капель: они останутся на
+                  балансе и помогут добрать минимум следующим дропом.
+                </p>
+                <button
+                  className="btn btnBlock"
+                  onClick={() => void sellFromWithdraw()}
+                  disabled={sellFromWithdrawBusy}
+                >
+                  {sellFromWithdrawBusy
+                    ? 'Продаём…'
+                    : `Продать за ${money(Math.floor(withdrawItem.item.price * economy.sellbackRate))} капель`}
+                </button>
+              </div>
+            ) : noTradeUrl ? (
               <div className="withdrawTradeForm">
                 <label className="field">
                   <span>Вставьте Trade-ссылку</span>

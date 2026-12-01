@@ -12,6 +12,7 @@
     "start": "NODE_ENV=production node --experimental-strip-types src/server/index.ts",
     "ingest": "node --experimental-strip-types tools/video-ingest/server.ts",
     "typecheck": "tsc --noEmit",
+    "ui:audit": "node --experimental-strip-types tools/ui-audit.ts",
     "verify": "npm run typecheck && npm test && npm run build",
     "backup": "bash deploy/backup.sh",
     "test": "node --experimental-strip-types --test tests/*.test.ts",

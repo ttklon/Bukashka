@@ -45,6 +45,14 @@ interface AchievementFacts {
   bonusReceived: number;
   dailyClaims: number;
   lastDailyAt: string | null;
+  streakReward?: {
+    streak: number;
+    daysToReward: number;
+    reward: number;
+    ready: boolean;
+    claimed: boolean;
+    reason: string | null;
+  };
 }
 
 interface AchievementPayload {
@@ -111,6 +119,7 @@ export function Profile() {
   const [busy, setBusy] = useState(false);
   const [publicOn, setPublicOn] = useState(Boolean(user?.publicProfile));
   const [publicBusy, setPublicBusy] = useState(false);
+  const [streakBusy, setStreakBusy] = useState(false);
 
   useEffect(() => {
     if (!user) {
@@ -169,6 +178,21 @@ export function Profile() {
       toast('Не удалось закрыть сессии', 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const claimStreak = async () => {
+    setStreakBusy(true);
+    try {
+      const result = await api.post<{ reward: number }>('/api/me/streak/claim');
+      toast(`Награда +${result.reward} капель уже на балансе`, 'ok');
+      const refreshed = await api.get<AchievementPayload>('/api/me/achievements');
+      setData(refreshed);
+      await refresh();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Награда не начислилась', 'error');
+    } finally {
+      setStreakBusy(false);
     }
   };
 
@@ -299,10 +323,23 @@ export function Profile() {
               <span key={index} className={index < Math.min(7, facts.dailyStreak) ? 'isOn' : ''} />
             ))}
           </div>
-          <p>
-            Семь дней — это ориентир привычки, а не множитель ставки. Награда за серию не повышает
-            риск: кейс дня выдаётся по тем же правилам, а при паузе или лимите серия просто ждёт.
-          </p>
+          <div className="profileStreakFoot">
+            <p>
+              {facts.streakReward?.reason ??
+                'Семь дней — ориентир привычки, а не множитель ставки. Кейс дня выдаётся по тем же правилам.'}
+            </p>
+            {facts.streakReward?.ready ? (
+              <button className="btn btnSm btnGreen" onClick={() => void claimStreak()} disabled={streakBusy}>
+                <Gift size={13} /> Забрать {money(facts.streakReward.reward)}
+              </button>
+            ) : (
+              <em>
+                {facts.streakReward?.claimed
+                  ? 'награда получена'
+                  : `награда ${money(facts.streakReward?.reward ?? 50)}`}
+              </em>
+            )}
+          </div>
         </section>
       )}
 

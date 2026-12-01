@@ -721,6 +721,15 @@ async function main() {
       og.status === 200 && og.data.matched === true && (og.data.score ?? 0) >= 90,
       `${og.data.score ?? '?'}/100 · замечаний ${og.data.failed?.length ?? '?'}`,
     );
+    const ogBatch = await new Client().get<{ checked?: number; average?: number; failed?: number }>(
+      '/api/admin/og/batch?scope=guides',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'OG: пакетная проверка гайдов',
+      ogBatch.status === 200 && (ogBatch.data.checked ?? 0) > 0 && (ogBatch.data.average ?? 0) >= 90,
+      `${ogBatch.data.checked ?? '?'} страниц · средний ${ogBatch.data.average ?? '?'} · замечаний ${ogBatch.data.failed ?? '?'}`,
+    );
     const ledgerHistory = await new Client().get<{ summary?: { total?: number }; runs?: unknown[] }>(
       '/api/admin/ledger/history',
       { 'x-admin-token': ADMIN_TOKEN },

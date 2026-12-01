@@ -28,7 +28,23 @@ interface Report {
   decisionLabel: string;
   reason: string;
   exposureWindowDays: number;
+  minPerGroup: number;
+  sampleReady: boolean;
+  remaining: number;
   assignmentsStable: boolean;
+  history?: DecisionRecord[];
+  latestDecision?: DecisionRecord | null;
+}
+
+interface DecisionRecord {
+  id: string;
+  at: string;
+  actor: string;
+  decision: 'insufficient' | 'ship' | 'iterate' | 'stop';
+  label: string;
+  note: string;
+  totalExposed: number;
+  perGroup: number[];
 }
 
 const DECISION_ICON = {
@@ -42,6 +58,7 @@ export function AdminExperiments({ token }: { token: string }) {
   const { toast } = useApp();
   const [report, setReport] = useState<Report | null>(null);
   const [busy, setBusy] = useState(false);
+  const [deciding, setDeciding] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -62,6 +79,29 @@ export function AdminExperiments({ token }: { token: string }) {
     setBusy(false);
   };
 
+  const recordDecision = async () => {
+    if (!report) return;
+    const note = window.prompt(
+      `Зафиксировать решение «${report.decisionLabel}» в аудите? Комментарий (необязательно):`,
+      report.reason,
+    );
+    if (note === null) return;
+    setDeciding(true);
+    try {
+      await api.post(
+        '/api/admin/experiments/ftd/decision',
+        { decision: report.decision, note },
+        { 'x-admin-token': token },
+      );
+      await load();
+      toast(`Решение «${report.decisionLabel}» записано в аудит`, 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Решение не записалось', 'error');
+    } finally {
+      setDeciding(false);
+    }
+  };
+
   const Icon = report ? DECISION_ICON[report.decision] : FlaskConical;
 
   return (
@@ -74,9 +114,16 @@ export function AdminExperiments({ token }: { token: string }) {
             {report?.exposureWindowDays ?? 30} дней
           </span>
         </div>
-        <button className="btn btnSm" onClick={() => void refresh()} disabled={busy}>
-          <RefreshCw size={14} /> Обновить
-        </button>
+        <div className="experimentHeadActions">
+          {report && (
+            <button className="btn btnSm" onClick={() => void recordDecision()} disabled={busy || deciding}>
+              Зафиксировать решение
+            </button>
+          )}
+          <button className="btn btnSm" onClick={() => void refresh()} disabled={busy}>
+            <RefreshCw size={14} /> Обновить
+          </button>
+        </div>
       </div>
 
       {!report ? (
@@ -88,6 +135,11 @@ export function AdminExperiments({ token }: { token: string }) {
             <div>
               <b>{report.decisionLabel}</b>
               <span>{report.reason}</span>
+              {!report.sampleReady && (
+                <span className="experimentProgress">
+                  до решения: {report.remaining} показов · по {report.minPerGroup} на группу
+                </span>
+              )}
             </div>
             <em>Δ {report.upliftPp > 0 ? '+' : ''}{report.upliftPp} п.п.</em>
           </div>
@@ -136,6 +188,21 @@ export function AdminExperiments({ token }: { token: string }) {
               {report.assignmentsStable ? 'назначения стабильны' : 'назначения разошлись — проверить'}
             </span>
           </div>
+
+          {(report.history?.length ?? 0) > 0 && (
+            <div className="experimentHistory">
+              <h3>История решений</h3>
+              {report.history?.map((entry) => (
+                <div className="experimentHistoryRow" key={entry.id}>
+                  <b>{new Date(entry.at).toLocaleString('ru-RU')}</b>
+                  <span>
+                    {entry.label} · {entry.perGroup.join(' / ')} показов · {entry.actor}
+                    {entry.note ? ` · ${entry.note}` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </>
       )}
     </section>
