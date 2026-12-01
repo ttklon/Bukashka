@@ -1,5 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, RefreshCw, ShieldAlert, Sparkles, TriangleAlert } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  Hammer,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { useApp } from '../state.tsx';
@@ -20,6 +35,8 @@ interface CaseHealthRow {
   items: number;
   topPrice: number;
   source: 'manual' | 'target' | 'catalog';
+  custom: boolean;
+  published: boolean;
 }
 
 interface CaseHealthPayload {
@@ -41,6 +58,51 @@ interface CaseHealthPayload {
   cases: CaseHealthRow[];
 }
 
+interface CustomItem {
+  id: string;
+  name: string;
+  image: string;
+  price: number;
+  tier: string;
+}
+
+interface CustomCaseRow {
+  id: string;
+  name: string;
+  itemIds: string[];
+  price: number;
+  published: boolean;
+  ev: number;
+  rtp: number;
+  marginPercent: number;
+  items: number;
+  topPrice: number;
+  image: string;
+  createdAt: string;
+  updatedAt: string;
+  contents: CustomItem[];
+}
+
+interface CustomPayload {
+  cases: CustomCaseRow[];
+  limits: { max: number; itemsMin: number; itemsMax: number; nameMax: number };
+  targetRtp: number;
+}
+
+interface Preview {
+  items: number;
+  ev: number;
+  price: number;
+  suggestedPrice: number;
+  effectivePrice: number;
+  rtp: number;
+  marginPercent: number;
+  deltaPp: number;
+  topPrice: number;
+  tiers: { tier: string; count: number; chance: number }[];
+  warnings: string[];
+}
+
 const STATUS_LABEL: Record<CaseHealthRow['status'], string> = {
   ok: 'в норме',
   low: 'ниже цели',
@@ -54,19 +116,37 @@ const SOURCE_LABEL: Record<CaseHealthRow['source'], string> = {
   catalog: 'каталог',
 };
 
+const EMPTY_FORM = { name: '', price: '', selected: [] as CustomItem[] };
+
 export function AdminCases({ token }: { token: string }) {
   const { toast } = useApp();
   const [data, setData] = useState<CaseHealthPayload | null>(null);
+  const [custom, setCustom] = useState<CustomPayload | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editPublished, setEditPublished] = useState(false);
+  const [name, setName] = useState('');
+  const [price, setPrice] = useState('');
+  const [selected, setSelected] = useState<CustomItem[]>([]);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<CustomItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      const payload = await api.get<CaseHealthPayload>('/api/admin/cases/health', {
-        'x-admin-token': token,
-      });
-      setData(payload);
+      const [health, customData] = await Promise.all([
+        api.get<CaseHealthPayload>('/api/admin/cases/health', { 'x-admin-token': token }),
+        api.get<CustomPayload>('/api/admin/cases/custom', { 'x-admin-token': token }),
+      ]);
+      setData(health);
+      setCustom(customData);
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'RTP-контроль не загрузился', 'error');
     }
@@ -75,6 +155,66 @@ export function AdminCases({ token }: { token: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!builderOpen || !token) return;
+    const needle = query.trim();
+    if (needle.length < 2) {
+      setResults([]);
+      return;
+    }
+    let alive = true;
+    setSearching(true);
+    const timer = setTimeout(() => {
+      void api
+        .get<{ items: CustomItem[] }>(`/api/admin/cases/targets?q=${encodeURIComponent(needle)}&limit=18`, {
+          'x-admin-token': token,
+        })
+        .then((payload) => {
+          if (alive) setResults(payload.items);
+        })
+        .catch(() => {
+          if (alive) setResults([]);
+        })
+        .finally(() => {
+          if (alive) setSearching(false);
+        });
+    }, 260);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [builderOpen, query, token]);
+
+  useEffect(() => {
+    if (!builderOpen || !token || selected.length < (custom?.limits.itemsMin ?? 3)) {
+      setPreview(null);
+      return;
+    }
+    let alive = true;
+    setPreviewBusy(true);
+    const timer = setTimeout(() => {
+      void api
+        .post<Preview>(
+          '/api/admin/cases/custom/preview',
+          { itemIds: selected.map((item) => item.id), price: Number(price) || 0 },
+          { 'x-admin-token': token },
+        )
+        .then((payload) => {
+          if (alive) setPreview(payload);
+        })
+        .catch(() => {
+          if (alive) setPreview(null);
+        })
+        .finally(() => {
+          if (alive) setPreviewBusy(false);
+        });
+    }, 320);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [builderOpen, selected, price, token, custom?.limits.itemsMin]);
 
   const fit = async (row: CaseHealthRow) => {
     setBusy(row.id);
@@ -105,8 +245,120 @@ export function AdminCases({ token }: { token: string }) {
     }
   };
 
-  const rows = data ? (showAll ? data.cases : data.cases.filter((row) => row.status !== 'ok' || row.override)) : [];
+  const startCreate = () => {
+    setEditId(null);
+    setEditPublished(false);
+    setName('');
+    setPrice('');
+    setSelected([]);
+    setQuery('');
+    setResults([]);
+    setPreview(null);
+    setBuilderOpen(true);
+  };
+
+  const startEdit = (row: CustomCaseRow) => {
+    setEditId(row.id);
+    setEditPublished(row.published);
+    setName(row.name);
+    setPrice(String(row.price));
+    setSelected(row.contents.map((item) => ({ ...item })));
+    setQuery('');
+    setResults([]);
+    setPreview(null);
+    setBuilderOpen(true);
+  };
+
+  const closeBuilder = () => {
+    setBuilderOpen(false);
+    setEditId(null);
+    setResults([]);
+  };
+
+  const addItem = (item: CustomItem) => {
+    setSelected((current) => {
+      if (current.some((entry) => entry.id === item.id)) return current;
+      if (current.length >= (custom?.limits.itemsMax ?? 40)) {
+        toast(`Не больше ${custom?.limits.itemsMax ?? 40} предметов`, 'info');
+        return current;
+      }
+      return [...current, item];
+    });
+  };
+
+  const removeItem = (id: string) => setSelected((current) => current.filter((item) => item.id !== id));
+
+  const save = async (publishNow: boolean) => {
+    if (!name.trim()) {
+      toast('Название кейса обязательно', 'info');
+      return;
+    }
+    setSaving(true);
+    try {
+      const body = {
+        name: name.trim(),
+        itemIds: selected.map((item) => item.id),
+        price: Number(price) || 0,
+        published: publishNow || (Boolean(editId) && editPublished),
+      };
+      const result = editId
+        ? await api.put<{ warnings?: string[] }>(`/api/admin/cases/custom/${editId}`, body, { 'x-admin-token': token })
+        : await api.post<{ warnings?: string[] }>('/api/admin/cases/custom', body, { 'x-admin-token': token });
+      await load();
+      const staysPublished = publishNow || (Boolean(editId) && editPublished);
+      toast(
+        staysPublished
+          ? `Кейс «${name.trim()}» сохранён на витрине${result.warnings?.length ? ' — есть предупреждения' : ''}`
+          : `Черновик «${name.trim()}» сохранён`,
+        'ok',
+      );
+      closeBuilder();
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Кейс не сохранился', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const togglePublish = async (row: CustomCaseRow) => {
+    setBusy(row.id);
+    try {
+      const result = await api.post<{ warnings?: string[] }>(
+        `/api/admin/cases/custom/${row.id}/publish`,
+        { published: !row.published },
+        { 'x-admin-token': token },
+      );
+      await load();
+      toast(
+        row.published
+          ? `«${row.name}» снят с витрины`
+          : `«${row.name}» опубликован${result.warnings?.length ? ' с предупреждениями' : ''}`,
+        'ok',
+      );
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Статус не изменился', 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const remove = async (row: CustomCaseRow) => {
+    if (!window.confirm(`Удалить «${row.name}»? Открыть его будет нельзя, старые дропы останутся в инвентаре.`)) return;
+    setBusy(row.id);
+    try {
+      await api.post(`/api/admin/cases/custom/${row.id}/delete`, {}, { 'x-admin-token': token });
+      await load();
+      toast('Кейс удалён', 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Кейс не удалён', 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const rows = data ? (showAll ? data.cases : data.cases.filter((row) => row.status !== 'ok' || row.override || row.custom)) : [];
   const attention = data ? data.summary.high + data.summary.low + data.summary.invalid : 0;
+  const selectedIds = useMemo(() => new Set(selected.map((item) => item.id)), [selected]);
 
   return (
     <section className="panel adminCases" id="admin-cases" aria-label="RTP-контроль кейсов">
@@ -119,6 +371,9 @@ export function AdminCases({ token }: { token: string }) {
           </span>
         </div>
         <div className="adminHeadActions">
+          <button className="btn btnSm" onClick={startCreate}>
+            <Hammer size={14} /> Собрать кейс
+          </button>
           <button className="btn btnSm" onClick={() => void load()} disabled={busy !== null}>
             <RefreshCw size={14} /> Пересчитать
           </button>
@@ -159,8 +414,8 @@ export function AdminCases({ token }: { token: string }) {
               <b>{data.summary.averageMargin}%</b>
             </div>
             <div className="statTile">
-              <span>Ручных цен</span>
-              <b>{data.overrides}</b>
+              <span>Своих кейсов</span>
+              <b>{custom?.cases.length ?? 0}</b>
             </div>
           </div>
 
@@ -202,7 +457,10 @@ export function AdminCases({ token }: { token: string }) {
               {rows.map((row) => (
                 <div className={`adminCaseRow caseHealth-${row.status}`} role="row" key={row.id}>
                   <span className="adminCaseName">
-                    <b>{row.name}</b>
+                    <b>
+                      {row.name}
+                      {row.custom && <em className={`adminCaseBadge ${row.published ? 'isLive' : ''}`}>{row.published ? 'свой' : 'черновик'}</em>}
+                    </b>
                     <small>
                       {row.items} предметов · топ {money(row.topPrice)}
                       {row.override ? ` · ручная ${money(row.override)}` : ''}
@@ -233,7 +491,230 @@ export function AdminCases({ token }: { token: string }) {
           <button className="adminCaseToggle" onClick={() => setShowAll((value) => !value)}>
             {showAll ? 'Скрыть кейсы в норме' : `Показать все ${data.summary.total} кейсов`}
           </button>
+
+          {custom && (
+            <div className="caseBuilderList">
+              <div className="caseBuilderHead">
+                <div>
+                  <h3>Свои кейсы</h3>
+                  <span>
+                    {custom.cases.length} из {custom.limits.max} · черновик не виден игрокам
+                  </span>
+                </div>
+                <button className="btn btnSm" onClick={startCreate}>
+                  <Plus size={13} /> Новый
+                </button>
+              </div>
+              {custom.cases.length === 0 ? (
+                <p className="adminHint">
+                  Соберите кейс из предметов каталога: минимум {custom.limits.itemsMin} предмета, RTP проверяется
+                  до публикации.
+                </p>
+              ) : (
+                <div className="caseBuilderRows">
+                  {custom.cases.map((row) => (
+                    <div className={`caseBuilderRow ${row.published ? 'isLive' : ''}`} key={row.id}>
+                      <span className="caseBuilderCover">
+                        {row.image ? <img src={row.image} alt="" loading="lazy" /> : <Hammer size={16} />}
+                      </span>
+                      <div className="caseBuilderInfo">
+                        <b>
+                          {row.name}
+                          <em>{row.published ? 'на витрине' : 'черновик'}</em>
+                        </b>
+                        <span>
+                          {row.items} предметов · EV {money(row.ev)} · цена {money(row.price)} · RTP {row.rtp}%
+                        </span>
+                      </div>
+                      <div className="caseBuilderActions">
+                        <button className="btn btnSm" onClick={() => startEdit(row)} disabled={busy === row.id}>
+                          <Pencil size={12} /> Изменить
+                        </button>
+                        <button className="btn btnSm" onClick={() => void togglePublish(row)} disabled={busy === row.id}>
+                          {row.published ? <EyeOff size={12} /> : <Eye size={12} />}
+                          {row.published ? 'Скрыть' : 'Опубликовать'}
+                        </button>
+                        <button
+                          className="iconBtn"
+                          aria-label={`Удалить ${row.name}`}
+                          onClick={() => void remove(row)}
+                          disabled={busy === row.id}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </>
+      )}
+
+      {builderOpen && (
+        <div className="caseBuilder" aria-label="Конструктор кейса">
+          <div className="caseBuilderHead">
+            <div>
+              <h3>{editId ? 'Изменить кейс' : 'Собрать кейс'}</h3>
+              <span>шансы задаёт редкость Valve · RTP проверяется до публикации</span>
+            </div>
+            <button className="iconBtn" onClick={closeBuilder} aria-label="Закрыть конструктор">
+              <X size={16} />
+            </button>
+          </div>
+
+          <div className="caseBuilderForm">
+            <label className="field">
+              <span>Название</span>
+              <input
+                value={name}
+                maxLength={custom?.limits.nameMax ?? 48}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Например, «Ночная смена»"
+              />
+            </label>
+            <label className="field">
+              <span>Цена, капли (пусто — от EV)</span>
+              <input
+                type="number"
+                min={0}
+                max={1_000_000}
+                step={1}
+                value={price}
+                onChange={(event) => setPrice(event.target.value)}
+                placeholder={preview ? String(preview.suggestedPrice) : 'авто'}
+              />
+            </label>
+          </div>
+
+          <div className="caseBuilderSelected">
+            <div className="caseBuilderSubhead">
+              <span>Предметы</span>
+              <b>
+                {selected.length} / {custom?.limits.itemsMax ?? 40}
+              </b>
+            </div>
+            {selected.length === 0 ? (
+              <p className="adminHint">Найдите предметы по названию и добавьте их в кейс.</p>
+            ) : (
+              <div className="caseBuilderChips">
+                {selected.map((item) => (
+                  <span className="caseBuilderChip" key={item.id}>
+                    <img src={item.image} alt="" loading="lazy" />
+                    <span>
+                      <b>{item.name}</b>
+                      <small>
+                        {item.tier} · {money(item.price)}
+                      </small>
+                    </span>
+                    <button type="button" onClick={() => removeItem(item.id)} aria-label={`Убрать ${item.name}`}>
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="caseBuilderSearch">
+            <Search size={14} aria-hidden="true" />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Поиск: AWP | Dragon Lore, AK-47…"
+              aria-label="Поиск предметов для кейса"
+            />
+            {searching && <span>ищем…</span>}
+          </div>
+          {results.length > 0 && (
+            <div className="caseBuilderResults">
+              {results.map((item) => {
+                const picked = selectedIds.has(item.id);
+                return (
+                  <button
+                    type="button"
+                    className={`caseBuilderResult ${picked ? 'isPicked' : ''}`}
+                    key={item.id}
+                    onClick={() => (picked ? removeItem(item.id) : addItem(item))}
+                  >
+                    <img src={item.image} alt="" loading="lazy" />
+                    <span>
+                      <b>{item.name}</b>
+                      <small>
+                        {item.tier} · {money(item.price)}
+                      </small>
+                    </span>
+                    {picked ? <CheckCircle2 size={14} /> : <Plus size={14} />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className={`caseBuilderPreview ${preview ? `status-${Math.abs(preview.deltaPp) <= (data?.tolerancePp ?? 2) ? 'ok' : 'bad'}` : ''}`}>
+            {preview ? (
+              <>
+                <div>
+                  <span>EV</span>
+                  <b>{money(preview.ev)}</b>
+                </div>
+                <div>
+                  <span>Цена</span>
+                  <b>{money(preview.price)}</b>
+                </div>
+                <div>
+                  <span>RTP</span>
+                  <b>{preview.rtp}%</b>
+                </div>
+                <div>
+                  <span>Маржа</span>
+                  <b>{preview.marginPercent}%</b>
+                </div>
+                <div>
+                  <span>Δ к цели</span>
+                  <b>{preview.deltaPp > 0 ? '+' : ''}{preview.deltaPp} п.п.</b>
+                </div>
+                <div className="caseBuilderTiers">
+                  {preview.tiers.map((tier) => (
+                    <span key={tier.tier} title={`${tier.count} предмет(ов)`}>
+                      {tier.tier.replace(' Grade', '')} {tier.chance}%
+                    </span>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <span className="adminHint">
+                {selected.length < (custom?.limits.itemsMin ?? 3)
+                  ? `Добавьте минимум ${custom?.limits.itemsMin ?? 3} предмета${previewBusy ? ' · считаем…' : ''}`
+                  : previewBusy
+                    ? 'Считаем RTP…'
+                    : 'Предпросмотр появится здесь'}
+              </span>
+            )}
+          </div>
+
+          {preview?.warnings.map((warning) => (
+            <p className="adminHint adminCaseWarn" key={warning}>
+              <TriangleAlert size={14} aria-hidden="true" /> {warning}
+            </p>
+          ))}
+
+          <div className="caseBuilderFoot">
+            <p className="adminHint">
+              Дешёвые Consumer/Industrial предметы попадают в полосу «армейское»: в движке пять полос Valve.
+              Опубликовать можно только кейс в допуске ±{data?.tolerancePp ?? 2} п.п.
+            </p>
+            <div className="adminHeadActions">
+              <button className="btn btnSm" onClick={() => void save(false)} disabled={saving}>
+                {editId ? (editPublished ? 'Сохранить изменения' : 'Сохранить черновик') : 'Сохранить черновик'}
+              </button>
+              <button className="btn btnSm btnGreen" onClick={() => void save(true)} disabled={saving || !preview}>
+                <ChevronDown size={13} /> Опубликовать
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );

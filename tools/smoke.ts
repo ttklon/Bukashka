@@ -685,6 +685,61 @@ async function main() {
     const healthAnon = await new Client().get('/api/admin/cases/health');
     check('RTP-контроль: только с токеном', healthAnon.status === 401, `код ${healthAnon.status}`);
 
+    const customCases = await new Client().get<{
+      cases?: unknown[];
+      limits?: { max?: number; itemsMin?: number };
+    }>('/api/admin/cases/custom', { 'x-admin-token': ADMIN_TOKEN });
+    check(
+      'конструктор: список и лимиты',
+      customCases.status === 200 && (customCases.data.limits?.max ?? 0) >= 10 && (customCases.data.limits?.itemsMin ?? 0) >= 3,
+      `${customCases.data.cases?.length ?? '?'} своих · лимит ${customCases.data.limits?.max ?? '?'}`,
+    );
+    const targets = await new Client().get<{ items?: { id?: string; price?: number }[] }>(
+      '/api/admin/cases/targets?q=AK-47&min=25&limit=5',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    const targetIds = (targets.data.items ?? []).map((item) => item.id).filter((id): id is string => Boolean(id)).slice(0, 3);
+    const preview = targetIds.length >= 3
+      ? await new Client().post<{ items?: number; rtp?: number; price?: number }>(
+          '/api/admin/cases/custom/preview',
+          { itemIds: targetIds, price: 0 },
+          { 'x-admin-token': ADMIN_TOKEN },
+        )
+      : { status: 0, data: {} };
+    check(
+      'конструктор: поиск и предпросмотр RTP',
+      targets.status === 200 && (targets.data.items?.length ?? 0) > 0 && preview.status === 200 && typeof preview.data.rtp === 'number',
+      `найдено ${targets.data.items?.length ?? '?'} · предпросмотр ${preview.data.items ?? '?'} предметов · RTP ${preview.data.rtp ?? '?'}%`,
+    );
+
+    const og = await new Client().get<{ score?: number; matched?: boolean; failed?: string[] }>(
+      '/api/admin/og/debug?path=%2Fgames',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'OG-отладчик: разметка страницы',
+      og.status === 200 && og.data.matched === true && (og.data.score ?? 0) >= 90,
+      `${og.data.score ?? '?'}/100 · замечаний ${og.data.failed?.length ?? '?'}`,
+    );
+    const ledgerHistory = await new Client().get<{ summary?: { total?: number }; runs?: unknown[] }>(
+      '/api/admin/ledger/history',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'леджер: история сверок',
+      ledgerHistory.status === 200 && typeof ledgerHistory.data.summary?.total === 'number',
+      `запусков ${ledgerHistory.data.summary?.total ?? 0}`,
+    );
+    const experiment = await new Client().get<{ groups?: unknown[]; decision?: string }>(
+      '/api/admin/experiments/ftd',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'A/B: отчёт первого пополнения',
+      experiment.status === 200 && (experiment.data.groups?.length ?? 0) === 2 && Boolean(experiment.data.decision),
+      `групп ${experiment.data.groups?.length ?? '?'} · решение ${experiment.data.decision ?? '?'}`,
+    );
+
     const macros = await new Client().get<{ macros?: { label?: string; text?: string }[] }>(
       '/api/admin/support/macros',
       { 'x-admin-token': ADMIN_TOKEN },

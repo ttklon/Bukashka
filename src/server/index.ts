@@ -31,6 +31,11 @@ import {
   canonicalItem,
   caseCount,
   caseEconomy,
+  CUSTOM_CASE_ITEMS_MAX,
+  CUSTOM_CASE_ITEMS_MIN,
+  CUSTOM_CASE_LIMIT,
+  CUSTOM_CASE_NAME_MAX,
+  customCaseSnapshot,
   drawItem,
   findTarget,
   getCase,
@@ -39,8 +44,11 @@ import {
   nearestTarget,
   priceFor,
   priceSource,
+  previewCustomCase,
   randomItemOf,
   rawCase,
+  syncCustomCases,
+  type CustomCaseSpec,
   RARITY_COLOR,
   searchTargets,
   skinByMarketHashName,
@@ -61,6 +69,19 @@ import {
   fitCasePrice,
   summariseCases,
 } from '../shared/case-health.ts';
+import {
+  appendLedgerRun,
+  ledgerRunsCsv,
+  summariseLedgerRuns,
+  type LedgerRun,
+} from '../shared/ledger-history.ts';
+import {
+  assignExperiment,
+  buildExperimentReport,
+  FTD_EXPERIMENT,
+  type ExperimentUserRow,
+} from '../shared/experiments.ts';
+import { auditSeo, parseSeoHead } from '../shared/seo.ts';
 import {
   DEFAULT_ECONOMY,
   caseMargin,
@@ -531,6 +552,25 @@ app.addHook('onResponse', async (req, reply) => {
   if (reply.statusCode >= 500) counters.errors5xx += 1;
   counters.responseMs += reply.elapsedTime ?? 0;
 });
+
+/* ─────────────────── пользовательские кейсы из настройки ─────────────────── */
+
+const CUSTOM_CASES_KEY = 'custom_cases';
+const LEDGER_RUNS_KEY = 'ledger_runs';
+const EXPERIMENT_EXPOSURES_KEY = 'experiment_exposures';
+
+function customCasesSetting(): CustomCaseSpec[] {
+  const value = getSetting<CustomCaseSpec[]>(CUSTOM_CASES_KEY);
+  return Array.isArray(value) ? value : [];
+}
+
+function reloadCustomCases(): CustomCaseSpec[] {
+  const specs = customCasesSetting();
+  syncCustomCases(specs);
+  return specs;
+}
+
+reloadCustomCases();
 
 /* ─────────────────────────── безопасность ─────────────────────────── */
 
@@ -5750,7 +5790,7 @@ app.get('/api/admin/risk', async (req, reply) => {
 /** Сводка для панели: настройки + фактический RTP каждого кейса после применения. */
 function economyAdminPayload() {
   const cfg = economy();
-  const cases = caseEconomy().map((entry) => {
+  const cases = caseEconomy({ includeDrafts: true }).map((entry) => {
     const price = priceResolver(entry.id, entry.basePrice, entry.ev);
     return {
       id: entry.id,
@@ -5901,7 +5941,7 @@ app.post('/api/admin/economy/reset', async (req, reply) => {
 /** Фактический RTP каждого кейса при текущей цене, а не только в конфиге. */
 function caseHealthPayload() {
   const targetRtp = economy().targetRtp;
-  const rows = caseEconomy()
+  const rows = caseEconomy({ includeDrafts: true })
     .map((entry) => {
       const override = economy().casePriceOverrides[entry.id] ?? null;
       const price = priceResolver(entry.id, entry.basePrice, entry.ev);
@@ -5920,6 +5960,8 @@ function caseHealthPayload() {
         ...health,
         items: entry.items,
         topPrice: entry.topPrice,
+        custom: entry.custom,
+        published: entry.published,
         source: override ? 'manual' : economy().casePriceMode === 'target-rtp' ? 'target' : 'catalog',
       };
     })
@@ -5951,11 +5993,29 @@ app.get('/api/admin/cases/health', async (req, reply) => {
 app.post('/api/admin/cases/:id/fit-price', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const { id } = req.params as { id: string };
-  const found = caseEconomy().find((entry) => entry.id === id);
+  const found = caseEconomy({ includeDrafts: true }).find((entry) => entry.id === id);
   if (!found) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
   const targetRtp = economy().targetRtp;
   const fitted = fitCasePrice(found.ev, targetRtp);
   if (!(fitted > 0)) return reply.status(409).send({ error: 'У кейса нет EV — цену не рассчитать', code: 'no_ev' });
+
+  if (found.custom) {
+    const specs = customCasesSetting();
+    saveSetting(
+      CUSTOM_CASES_KEY,
+      specs.map((entry) => (entry.id === id ? { ...entry, price: fitted, updatedAt: new Date().toISOString() } : entry)),
+    );
+    reloadCustomCases();
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: 'admin',
+      action: 'custom_case_price_fit',
+      target: found.name,
+      detail: `цена ${fitted} капель при EV ${Math.round(found.ev)} и цели ${Math.round(targetRtp * 100)}%`,
+    });
+    return { ok: true, case: caseHealthPayload().cases.find((entry) => entry.id === id) ?? null };
+  }
 
   const overrides = { ...economy().casePriceOverrides };
   let action = 'manual';
@@ -6001,6 +6061,275 @@ app.post('/api/admin/cases/reset-prices', async (req, reply) => {
     detail: `убрано ручных цен: ${removed}`,
   });
   return { ok: true, removed, ...caseHealthPayload() };
+});
+
+/* ─────────────────────────── конструктор кейсов ─────────────────────────── */
+
+function normalizeCustomName(value: unknown): string {
+  return String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, CUSTOM_CASE_NAME_MAX);
+}
+
+function normalizeCustomItems(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const raw of value) {
+    const id = String(raw ?? '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids.slice(0, CUSTOM_CASE_ITEMS_MAX);
+}
+
+function customCaseRtp(spec: Pick<CustomCaseSpec, 'id' | 'itemIds' | 'price'>): {
+  preview: ReturnType<typeof previewCustomCase>;
+  effectivePrice: number;
+  rtp: number;
+  deltaPp: number;
+  target: number;
+  warnings: string[];
+} {
+  const preview = previewCustomCase(spec.itemIds, spec.price);
+  const effectivePrice = priceResolver(spec.id, preview.price, preview.ev);
+  const rtp = effectivePrice > 0 ? preview.ev / effectivePrice : 0;
+  const target = economy().targetRtp;
+  const deltaPp = Math.round((rtp - target) * 1000) / 10;
+  const warnings: string[] = [];
+  if (Math.abs(rtp - target) > CASE_RTP_TOLERANCE) {
+    warnings.push(`RTP ${Math.round(rtp * 1000) / 10}% отличается от цели ${Math.round(target * 1000) / 10}% больше чем на ${Math.round(CASE_RTP_TOLERANCE * 100)} п.п.`);
+  }
+  if (preview.items < CUSTOM_CASE_ITEMS_MIN) warnings.push(`Нужно минимум ${CUSTOM_CASE_ITEMS_MIN} предмета`);
+  if (preview.price <= 25 && rtp < target - CASE_RTP_TOLERANCE) {
+    warnings.push('Набор слишком дешёвый: минимальная цена 25 капель не даёт добрать RTP. Добавьте предметы дороже.');
+  }
+  return { preview, effectivePrice, rtp, deltaPp, target, warnings };
+}
+
+app.get('/api/admin/cases/custom', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return {
+    cases: customCaseSnapshot(),
+    limits: {
+      max: CUSTOM_CASE_LIMIT,
+      itemsMin: CUSTOM_CASE_ITEMS_MIN,
+      itemsMax: CUSTOM_CASE_ITEMS_MAX,
+      nameMax: CUSTOM_CASE_NAME_MAX,
+    },
+    targetRtp: Math.round(economy().targetRtp * 1000) / 10,
+  };
+});
+
+app.get('/api/admin/cases/targets', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const query = (req.query ?? {}) as { q?: string; limit?: string; min?: string; max?: string };
+  return searchTargets({
+    q: query.q,
+    min: Math.max(0, Number(query.min) || 0),
+    max: Number(query.max) > 0 ? Number(query.max) : undefined,
+    limit: Math.min(40, Math.max(1, Number(query.limit) || 24)),
+  });
+});
+
+app.post('/api/admin/cases/custom/preview', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { itemIds?: unknown; price?: unknown };
+  const itemIds = normalizeCustomItems(body.itemIds);
+  const price = Math.max(0, Math.min(1_000_000, Math.round(Number(body.price) || 0)));
+  if (itemIds.length < CUSTOM_CASE_ITEMS_MIN) {
+    return reply.status(400).send({
+      error: `Выберите минимум ${CUSTOM_CASE_ITEMS_MIN} предмета`,
+      code: 'items_required',
+    });
+  }
+  const preview = previewCustomCase(itemIds, price);
+  if (preview.missing.length) {
+    return reply.status(400).send({
+      error: `Предметы не найдены: ${preview.missing.slice(0, 3).join(', ')}`,
+      code: 'unknown_items',
+    });
+  }
+  const suggested = fitCasePrice(preview.ev, economy().targetRtp);
+  const check = customCaseRtp({ id: 'custom-preview', itemIds, price: price || suggested });
+  return {
+    ...check.preview,
+    price: price || suggested,
+    suggestedPrice: suggested,
+    effectivePrice: check.effectivePrice,
+    rtp: Math.round(check.rtp * 1000) / 10,
+    deltaPp: check.deltaPp,
+    warnings: check.warnings,
+  };
+});
+
+app.post('/api/admin/cases/custom', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { name?: unknown; itemIds?: unknown; price?: unknown; published?: unknown };
+  const specs = customCasesSetting();
+  if (specs.length >= CUSTOM_CASE_LIMIT) {
+    return reply.status(409).send({ error: `Достигнут лимит ${CUSTOM_CASE_LIMIT} пользовательских кейсов`, code: 'limit' });
+  }
+  const name = normalizeCustomName(body.name);
+  if (name.length < 3) return reply.status(400).send({ error: 'Название: минимум 3 символа', code: 'bad_name' });
+  if (caseEconomy({ includeDrafts: true }).some((entry) => entry.name.toLowerCase() === name.toLowerCase())) {
+    return reply.status(409).send({ error: 'Кейс с таким названием уже есть', code: 'duplicate_name' });
+  }
+  const itemIds = normalizeCustomItems(body.itemIds);
+  if (itemIds.length < CUSTOM_CASE_ITEMS_MIN) {
+    return reply.status(400).send({ error: `Нужно минимум ${CUSTOM_CASE_ITEMS_MIN} предмета`, code: 'items_required' });
+  }
+  if (itemIds.length > CUSTOM_CASE_ITEMS_MAX) {
+    return reply.status(400).send({ error: `Не больше ${CUSTOM_CASE_ITEMS_MAX} предметов`, code: 'too_many_items' });
+  }
+  const preview = previewCustomCase(itemIds, Math.min(1_000_000, Math.max(0, Math.round(Number(body.price) || 0))));
+  if (preview.missing.length) {
+    return reply.status(400).send({ error: `Предметы не найдены: ${preview.missing.slice(0, 3).join(', ')}`, code: 'unknown_items' });
+  }
+  const price =
+    Math.min(1_000_000, Math.max(0, Math.round(Number(body.price) || 0))) || fitCasePrice(preview.ev, economy().targetRtp);
+  const id = `custom-${Date.now().toString(36)}-${randomUUID().slice(0, 4)}`;
+  const now = new Date().toISOString();
+  const spec: CustomCaseSpec = {
+    id,
+    name,
+    itemIds,
+    price,
+    published: body.published === true,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const check = customCaseRtp(spec);
+  if (spec.published && Math.abs(check.rtp - check.target) > CASE_RTP_TOLERANCE) {
+    return reply.status(409).send({
+      error: `RTP ${Math.round(check.rtp * 1000) / 10}% вне цели ${Math.round(check.target * 1000) / 10}% ±${Math.round(CASE_RTP_TOLERANCE * 100)} п.п. Для этих предметов рекомендуемая цена ${fitCasePrice(preview.ev, check.target)}`,
+      code: 'rtp_out_of_tolerance',
+    });
+  }
+  saveSetting(CUSTOM_CASES_KEY, [...specs, spec]);
+  reloadCustomCases();
+  addAudit({
+    id: randomUUID(),
+    at: now,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'custom_case_created',
+    target: `${name} (${id})`,
+    detail: `${itemIds.length} предметов · EV ${Math.round(preview.ev)} · цена ${price} · ${spec.published ? 'опубликован' : 'черновик'}`,
+  });
+  return { ok: true, case: customCaseSnapshot().find((entry) => entry.id === id), warnings: check.warnings, ...caseHealthPayload() };
+});
+
+app.put('/api/admin/cases/custom/:id', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const specs = customCasesSetting();
+  const current = specs.find((entry) => entry.id === id);
+  if (!current) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  const body = (req.body ?? {}) as { name?: unknown; itemIds?: unknown; price?: unknown; published?: unknown };
+  const name = body.name === undefined ? current.name : normalizeCustomName(body.name);
+  if (name.length < 3) return reply.status(400).send({ error: 'Название: минимум 3 символа', code: 'bad_name' });
+  if (
+    name.toLowerCase() !== current.name.toLowerCase() &&
+    caseEconomy({ includeDrafts: true }).some((entry) => entry.id !== id && entry.name.toLowerCase() === name.toLowerCase())
+  ) {
+    return reply.status(409).send({ error: 'Кейс с таким названием уже есть', code: 'duplicate_name' });
+  }
+  const itemIds = body.itemIds === undefined ? current.itemIds : normalizeCustomItems(body.itemIds);
+  if (itemIds.length < CUSTOM_CASE_ITEMS_MIN) {
+    return reply.status(400).send({ error: `Нужно минимум ${CUSTOM_CASE_ITEMS_MIN} предмета`, code: 'items_required' });
+  }
+  if (itemIds.length > CUSTOM_CASE_ITEMS_MAX) {
+    return reply.status(400).send({ error: `Не больше ${CUSTOM_CASE_ITEMS_MAX} предметов`, code: 'too_many_items' });
+  }
+  const preview = previewCustomCase(itemIds, Math.min(1_000_000, Math.max(0, Math.round(Number(body.price) || 0))));
+  if (preview.missing.length) {
+    return reply.status(400).send({ error: `Предметы не найдены: ${preview.missing.slice(0, 3).join(', ')}`, code: 'unknown_items' });
+  }
+  const next: CustomCaseSpec = {
+    ...current,
+    name,
+    itemIds,
+    price:
+      body.price === undefined
+        ? current.price
+        : Math.min(1_000_000, Math.max(0, Math.round(Number(body.price) || 0))),
+    published: body.published === undefined ? current.published : body.published === true,
+    updatedAt: new Date().toISOString(),
+  };
+  if (!next.price) next.price = fitCasePrice(preview.ev, economy().targetRtp);
+  const check = customCaseRtp(next);
+  if (next.published && Math.abs(check.rtp - check.target) > CASE_RTP_TOLERANCE) {
+    return reply.status(409).send({
+      error: `RTP ${Math.round(check.rtp * 1000) / 10}% вне цели ${Math.round(check.target * 1000) / 10}% ±${Math.round(CASE_RTP_TOLERANCE * 100)} п.п. Для этих предметов рекомендуемая цена ${fitCasePrice(preview.ev, check.target)}`,
+      code: 'rtp_out_of_tolerance',
+    });
+  }
+  saveSetting(CUSTOM_CASES_KEY, specs.map((entry) => (entry.id === id ? next : entry)));
+  reloadCustomCases();
+  addAudit({
+    id: randomUUID(),
+    at: next.updatedAt,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'custom_case_updated',
+    target: `${next.name} (${id})`,
+    detail: `${next.itemIds.length} предметов · цена ${next.price} · ${next.published ? 'опубликован' : 'черновик'}`,
+  });
+  return { ok: true, case: customCaseSnapshot().find((entry) => entry.id === id), warnings: check.warnings, ...caseHealthPayload() };
+});
+
+app.post('/api/admin/cases/custom/:id/publish', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const { published } = (req.body ?? {}) as { published?: unknown };
+  const specs = customCasesSetting();
+  const current = specs.find((entry) => entry.id === id);
+  if (!current) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  const next = { ...current, published: published === true, updatedAt: new Date().toISOString() };
+  const check = customCaseRtp(next);
+  if (next.published && Math.abs(check.rtp - check.target) > CASE_RTP_TOLERANCE) {
+    return reply.status(409).send({
+      error: `RTP ${Math.round(check.rtp * 1000) / 10}% вне цели ${Math.round(check.target * 1000) / 10}% ±${Math.round(CASE_RTP_TOLERANCE * 100)} п.п. Для этих предметов рекомендуемая цена ${fitCasePrice(previewCustomCase(next.itemIds, 0).ev, check.target)}`,
+      code: 'rtp_out_of_tolerance',
+    });
+  }
+  saveSetting(CUSTOM_CASES_KEY, specs.map((entry) => (entry.id === id ? next : entry)));
+  reloadCustomCases();
+  addAudit({
+    id: randomUUID(),
+    at: next.updatedAt,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: next.published ? 'custom_case_published' : 'custom_case_unpublished',
+    target: `${next.name} (${id})`,
+    detail: `RTP ${Math.round(check.rtp * 1000) / 10}% · цена ${next.price}`,
+  });
+  return { ok: true, case: customCaseSnapshot().find((entry) => entry.id === id), warnings: check.warnings, ...caseHealthPayload() };
+});
+
+app.post('/api/admin/cases/custom/:id/delete', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const specs = customCasesSetting();
+  const current = specs.find((entry) => entry.id === id);
+  if (!current) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  saveSetting(CUSTOM_CASES_KEY, specs.filter((entry) => entry.id !== id));
+  if (Number.isFinite(economy().casePriceOverrides[id])) {
+    const overrides = { ...economy().casePriceOverrides };
+    delete overrides[id];
+    economyConfig = { ...economy(), casePriceOverrides: overrides, updatedAt: new Date().toISOString(), updatedBy: 'admin' };
+    saveSetting('economy', economyConfig);
+  }
+  reloadCustomCases();
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'custom_case_deleted',
+    target: `${current.name} (${id})`,
+    detail: `предметов: ${current.itemIds.length}`,
+  });
+  return { ok: true, ...caseHealthPayload() };
 });
 
 /** Партнёрская сводка: воронка, стоимость депозита и концентрация каналов. */
@@ -6847,11 +7176,98 @@ app.post('/api/admin/promos/:id/active', async (req, reply) => {
   return { promo };
 });
 
+/* ─────────────────────── эксперимент первого депозита ─────────────────────── */
+
+type ExposureMap = Record<string, { variant: string; at: string }>;
+
+function exposureMap(): ExposureMap {
+  const raw = getSetting<ExposureMap>(EXPERIMENT_EXPOSURES_KEY);
+  return raw && typeof raw === 'object' ? raw : {};
+}
+
+app.get('/api/me/experiments', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const variant = assignExperiment(user.id, FTD_EXPERIMENT);
+  const exposures = exposureMap();
+  if (!exposures[user.id]) {
+    exposures[user.id] = { variant, at: new Date().toISOString() };
+    const entries = Object.entries(exposures);
+    if (entries.length > 20000) {
+      entries.sort((a, b) => b[1].at.localeCompare(a[1].at));
+      saveSetting(EXPERIMENT_EXPOSURES_KEY, Object.fromEntries(entries.slice(0, 20000)));
+    } else {
+      saveSetting(EXPERIMENT_EXPOSURES_KEY, exposures);
+    }
+  }
+  return {
+    assignments: { [FTD_EXPERIMENT.id]: variant },
+    ftd: {
+      variant,
+      bonusPercent: economy().depositBonusPercent,
+      bonusMax: economy().depositBonusMax,
+      seenAt: exposures[user.id]?.at ?? null,
+    },
+  };
+});
+
+app.get('/api/admin/experiments/ftd', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const exposures = exposureMap();
+  const tickets = allTickets();
+  const usersRows: ExperimentUserRow[] = [];
+  for (const [userId, exposure] of Object.entries(exposures)) {
+    const user = userById(userId);
+    if (!user) continue;
+    const first = firstDepositOf(user);
+    const bonus = user.ledger
+      .filter((entry) => entry.kind === 'bonus' && /перв/i.test(entry.note ?? '') && entry.amount > 0)
+      .reduce((sum, entry) => sum + entry.amount, 0);
+    usersRows.push({
+      userId,
+      variant: exposure.variant,
+      exposedAt: exposure.at,
+      firstDeposit: first?.amount ?? 0,
+      bonus,
+      tickets: tickets.filter((ticket) => ticket.userId === userId).length,
+      blocked: user.blocked,
+    });
+  }
+  const report = buildExperimentReport(usersRows, FTD_EXPERIMENT, { minPerGroup: 100, exposureWindowDays: 30 });
+  return {
+    ...report,
+    totalExposed: usersRows.length,
+    converted: usersRows.filter((row) => row.firstDeposit > 0).length,
+    assignmentsStable: usersRows.every((row) => row.variant === assignExperiment(row.userId)),
+  };
+});
+
 /* ─────────────────────────── сверка леджера ─────────────────────────── */
 
 app.get('/api/admin/ledger/reconcile', async (req, reply) => {
   if (adminDenied(req, reply)) return;
-  return reconcileLedger();
+  const startedAt = Date.now();
+  const result = await reconcileLedger();
+  const summary = recordLedgerRun(result, 'manual', startedAt);
+  return { ...result, runs: ledgerHistory().slice(-12).reverse(), summary };
+});
+
+app.get('/api/admin/ledger/history', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const history = ledgerHistory();
+  return {
+    runs: history.slice(-24).reverse(),
+    summary: summariseLedgerRuns(history),
+    job: jobStates.get('ledger') ?? null,
+  };
+});
+
+app.get('/api/admin/ledger/history.csv', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  reply
+    .header('content-type', 'text/csv; charset=utf-8')
+    .header('content-disposition', `attachment; filename="bubs-ledger-runs-${new Date().toISOString().slice(0, 10)}.csv"`)
+    .send(ledgerRunsCsv(ledgerHistory()));
 });
 
 /**
@@ -7007,54 +7423,96 @@ function renderShell(
 
 /* ─────────────────────────── SPA ─────────────────────────── */
 
-app.setNotFoundHandler(async (req, reply) => {
-  if (req.method === 'GET' && !req.url.startsWith('/api/')) {
-    const path = req.url.split('?')[0].replace(/\/+$/, '') || '/';
-    if (path.startsWith('/drop/')) {
-      const found = inventoryItemByUid(path.slice('/drop/'.length));
-      if (found) {
-        const html = renderShell(req, {
+interface ShellMeta {
+  title: string;
+  description: string;
+  image?: string;
+  path: string;
+  jsonLd?: unknown;
+  noindex?: boolean;
+  type?: 'website' | 'article' | 'profile' | 'product';
+}
+
+interface ResolvedPage {
+  meta: ShellMeta;
+  matched: boolean;
+  kind: string;
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * Один источник SEO-меты и для ответа краулеру, и для отладчика OG.
+ * Если сущность не найдена — отдаётся общая оболочка, но matched=false:
+ * именно это ловит debugger, вместо слепой веры в 200.
+ */
+function resolvePageMeta(path: string): ResolvedPage {
+  if (path.startsWith('/drop/')) {
+    const found = inventoryItemByUid(safeDecode(path.slice('/drop/'.length)));
+    if (found) {
+      return {
+        matched: true,
+        kind: 'drop',
+        meta: {
           title: `${found.item.item.name} — дроп с ${found.item.caseName} | BUBS DROP`,
           description: `${found.user.name} выбил ${found.item.item.name} (${found.item.item.wear}) из кейса «${found.item.caseName}» на BUBS DROP.`,
           image: found.item.item.image,
           path,
-        });
-        if (html) return reply.type('text/html; charset=utf-8').send(html);
-      }
+        },
+      };
     }
-    if (path.startsWith('/battle/')) {
-      const battle = battleById(path.slice('/battle/'.length));
-      if (battle && (battle.visibility !== 'private' || battle.status === 'finished')) {
-        const finished = battle.status === 'finished';
-        const title = finished
-          ? `Баттл «${battle.caseName}»: победил ${battle.winnerName ?? '—'} | BUBS DROP`
-          : `Баттл «${battle.caseName}» — BUBS DROP`;
-        const description = finished
-          ? `${battle.players.length} игрока, банк ${battle.totalValue} капель. Проверяемый сид, победитель забирает все скины.`
-          : `Лобби на ${battle.seats} игрока, ставка ${battle.price} капель. Присоединяйтесь к баттлу на BUBS DROP.`;
-        const html = renderShell(req, { title, description, image: battle.caseImage, path });
-        if (html) return reply.type('text/html; charset=utf-8').send(html);
-      }
+  }
+  if (path.startsWith('/battle/')) {
+    const battle = battleById(path.slice('/battle/'.length));
+    if (battle && (battle.visibility !== 'private' || battle.status === 'finished')) {
+      const finished = battle.status === 'finished';
+      return {
+        matched: true,
+        kind: 'battle',
+        meta: {
+          title: finished
+            ? `Баттл «${battle.caseName}»: победил ${battle.winnerName ?? '—'} | BUBS DROP`
+            : `Баттл «${battle.caseName}» — BUBS DROP`,
+          description: finished
+            ? `${battle.players.length} игрока, банк ${battle.totalValue} капель. Проверяемый сид, победитель забирает все скины.`
+            : `Лобби на ${battle.seats} игрока, ставка ${battle.price} капель. Присоединяйтесь к баттлу на BUBS DROP.`,
+          image: battle.caseImage,
+          path,
+        },
+      };
     }
-    if (path.startsWith('/u/')) {
-      const user = userById(decodeURIComponent(path.slice('/u/'.length)));
-      if (user && user.publicProfile && user.ageConfirmedAt && !user.blocked) {
-        const best = [...user.inventory].sort((a, b) => b.item.price - a.item.price)[0];
-        const html = renderShell(req, {
+  }
+  if (path.startsWith('/u/')) {
+    const user = userById(safeDecode(path.slice('/u/'.length)));
+    if (user && user.publicProfile && user.ageConfirmedAt && !user.blocked) {
+      const best = [...user.inventory].sort((a, b) => b.item.price - a.item.price)[0];
+      return {
+        matched: true,
+        kind: 'profile',
+        meta: {
           title: `${user.name} — витрина BUBS DROP`,
           description: `Уровень ${levelProgress(user.xp).level}, ${user.stats.opened} открытий, лучший дроп ${user.stats.best} капель. Публичная витрина игрока.`,
           image: user.avatar || best?.item.image || undefined,
           path,
           noindex: true,
           type: 'profile',
-        });
-        if (html) return reply.type('text/html; charset=utf-8').send(html);
-      }
+        },
+      };
     }
-    if (path.startsWith('/guides/')) {
-      const guide = guideBySlug(decodeURIComponent(path.slice('/guides/'.length)));
-      if (guide) {
-        const html = renderShell(req, {
+  }
+  if (path.startsWith('/guides/')) {
+    const guide = guideBySlug(safeDecode(path.slice('/guides/'.length)));
+    if (guide) {
+      return {
+        matched: true,
+        kind: 'guide',
+        meta: {
           title: `${guide.title} — гайд BUBS DROP`,
           description: guide.description,
           path,
@@ -7067,14 +7525,17 @@ app.setNotFoundHandler(async (req, reply) => {
             dateModified: guide.updated,
             author: { '@type': 'Organization', name: 'BUBS DROP' },
           },
-        });
-        if (html) return reply.type('text/html; charset=utf-8').send(html);
-      }
+        },
+      };
     }
-    if (path.startsWith('/case/')) {
-      const details = getCase(path.slice('/case/'.length));
-      if (details) {
-        const html = renderShell(req, {
+  }
+  if (path.startsWith('/case/')) {
+    const details = getCase(path.slice('/case/'.length), priceResolver);
+    if (details) {
+      return {
+        matched: true,
+        kind: 'case',
+        meta: {
           title: `${details.name} — открыть кейс CS2 | BUBS DROP`,
           description: `${details.name}: ${details.items} предметов, цена ${details.price} капель, шансы Valve и проверяемый ролл.`,
           image: details.image,
@@ -7086,19 +7547,35 @@ app.setNotFoundHandler(async (req, reply) => {
             name: details.name,
             image: details.image,
             description: `Кейс Counter-Strike 2 «${details.name}»`,
-            offers: { '@type': 'Offer', price: details.price, priceCurrency: 'RUB', availability: 'https://schema.org/InStock' },
+            offers: {
+              '@type': 'Offer',
+              price: details.price,
+              priceCurrency: 'RUB',
+              availability: 'https://schema.org/InStock',
+            },
           },
-        });
-        if (html) return reply.type('text/html; charset=utf-8').send(html);
-      }
+        },
+      };
     }
-    const meta = PAGE_META[path];
-    const html = renderShell(req, {
+  }
+  const meta = PAGE_META[path];
+  return {
+    matched: Boolean(meta),
+    kind: meta ? 'static' : 'fallback',
+    meta: {
       title: meta?.title ?? 'BUBS DROP — кейсы CS2',
       description: meta?.description ?? 'Кейсы Counter-Strike 2: проверяемая честность, апгрейд, раскладки и вывод скинов.',
       path,
       noindex: path === '/overlay',
-    });
+    },
+  };
+}
+
+app.setNotFoundHandler(async (req, reply) => {
+  if (req.method === 'GET' && !req.url.startsWith('/api/')) {
+    const path = req.url.split('?')[0].replace(/\/+$/, '') || '/';
+    const resolved = resolvePageMeta(path);
+    const html = renderShell(req, resolved.meta);
     if (html) return reply.type('text/html; charset=utf-8').send(html);
     return reply
       .status(503)
@@ -7106,6 +7583,78 @@ app.setNotFoundHandler(async (req, reply) => {
       .send('<h1>Сборка не найдена</h1><p>Выполните <code>npm run build</code> и перезапустите сервер.</p>');
   }
   return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
+});
+
+/**
+ * Отладчик OG: отдаёт ровно то, что увидит Telegram/VK, плюс проверки.
+ * Не ходит в интернет: рендерит локальную оболочку тем же кодом, что и краулер.
+ */
+app.get('/api/admin/og/debug', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const query = (req.query ?? {}) as { path?: string };
+  const raw = String(query.path ?? '/').trim();
+  const path = (raw.startsWith('/') ? raw : `/${raw}`).split('?')[0].replace(/\/+$/, '') || '/';
+  const resolved = resolvePageMeta(path);
+  const html = renderShell(req, { ...resolved.meta, path });
+  if (!html) return reply.status(503).send({ error: 'Сборка не найдена: выполните npm run build', code: 'no_build' });
+  const origin = publicOrigin(req);
+  const snapshot = parseSeoHead(html);
+  const audit = auditSeo(snapshot, { origin, path });
+  const image = snapshot.ogImage ?? '';
+  let localImage: string | null = null;
+  if (image.startsWith(origin)) {
+    const relative = image.slice(origin.length).split('?')[0];
+    localImage = `${DIST}${relative}`;
+  }
+  const imageFile = localImage ? existsSync(localImage) : null;
+  const checks = [
+    ...audit.checks,
+    {
+      id: 'matched',
+      label: 'Сущность найдена',
+      ok: resolved.matched,
+      detail: resolved.matched ? `тип: ${resolved.kind}` : 'отдана общая оболочка — проверьте id',
+      weight: 0,
+    },
+    ...(imageFile === null
+      ? [
+          {
+            id: 'local-image',
+            label: 'Локальная картинка',
+            ok: true,
+            detail: 'внешний URL — проверяется на стороне источника',
+            weight: 0,
+          },
+        ]
+      : [
+          {
+            id: 'local-image',
+            label: 'Файл картинки',
+            ok: imageFile,
+            detail: imageFile ? image.slice(origin.length) : `нет файла ${localImage}`,
+            weight: 0,
+          },
+        ]),
+  ];
+  return {
+    path,
+    origin,
+    matched: resolved.matched,
+    kind: resolved.kind,
+    score: audit.score,
+    failed: audit.failed,
+    audit,
+    checks,
+    tags: snapshot,
+    preview: {
+      title: snapshot.ogTitle ?? snapshot.title,
+      description: snapshot.ogDescription ?? snapshot.description,
+      image: snapshot.ogImage,
+      url: snapshot.ogUrl,
+      type: snapshot.ogType,
+    },
+    htmlBytes: Buffer.byteLength(html),
+  };
 });
 
 app.get('/', async (req, reply) => {
@@ -7416,13 +7965,39 @@ async function runDigestJob(): Promise<{ ok: boolean; detail: string }> {
   return sent;
 }
 
+function ledgerHistory(): LedgerRun[] {
+  const raw = getSetting<LedgerRun[]>(LEDGER_RUNS_KEY);
+  return Array.isArray(raw) ? raw : [];
+}
+
+function recordLedgerRun(
+  result: Awaited<ReturnType<typeof reconcileLedger>>,
+  source: LedgerRun['source'],
+  startedAt: number,
+): ReturnType<typeof summariseLedgerRuns> {
+  const history = appendLedgerRun(ledgerHistory(), {
+    at: result.checkedAt,
+    ok: result.ok,
+    users: result.users,
+    ledgerUsers: result.ledgerUsers,
+    mismatchCount: result.mismatchCount,
+    uncovered: Math.max(0, result.users - result.ledgerUsers),
+    source,
+    durationMs: Date.now() - startedAt,
+  });
+  saveSetting(LEDGER_RUNS_KEY, history);
+  return summariseLedgerRuns(history);
+}
+
 async function runLedgerJob(): Promise<{ ok: boolean; detail: string }> {
+  const startedAt = Date.now();
   const result = await reconcileLedger();
+  const summary = recordLedgerRun(result, 'auto', startedAt);
   return {
     ok: result.ok,
     detail: result.ok
-      ? `сходится · профилей ${result.users}`
-      : `расхождений ${result.mismatchCount} из ${result.users}`,
+      ? `сходится · профилей ${result.users} · серия ${summary.stableSince}`
+      : `расхождений ${result.mismatchCount} из ${result.users} · новых ${summary.newMismatches}`,
   };
 }
 

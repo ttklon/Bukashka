@@ -78,3 +78,10 @@ test('публичная часть не отдаёт служебные пол�
   assert.equal('casePriceOverrides' in view, false);
   assert.equal(view.referralL2Percent, DEFAULT_ECONOMY.referralL2Percent);
 });
+
+test('цена своего кейса не подменяется глобальным целевым RTP', () => {
+  const config = { ...DEFAULT_ECONOMY, casePriceMode: 'target-rtp' as const, targetRtp: 0.94 };
+  assert.equal(casePriceOf('custom-abc', 120, 80, config), 120);
+  assert.equal(casePriceOf('crate-4880', 120, 80, config), Math.max(25, Math.round(80 / 0.94)));
+  assert.equal(casePriceOf('custom-abc', 120, 80, { ...config, casePriceOverrides: { 'custom-abc': 135 } }), 135);
+});

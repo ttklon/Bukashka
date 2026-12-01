@@ -6,6 +6,9 @@ import { money } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { AdminCases } from './AdminCases.tsx';
+import { AdminLedger } from './AdminLedger.tsx';
+import { AdminExperiments } from './AdminExperiments.tsx';
+import { AdminOg } from './AdminOg.tsx';
 import { SupportMacros } from './SupportMacros.tsx';
 import { insertSupportMacro } from '../../shared/support.ts';
 import { HOLD_REASONS, holdReasonView, withdrawalStatusRu } from '../../shared/withdrawals.ts';
@@ -1880,6 +1883,12 @@ export function Admin() {
           )}
 
           <AdminCases token={token} />
+
+          <AdminLedger token={token} />
+
+          <AdminExperiments token={token} />
+
+          <AdminOg token={token} />
 
           {gifts && (
             <section className="panel adminGifts" id="admin-gifts" aria-label="Отчёт по подаркам">

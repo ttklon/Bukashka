@@ -7,6 +7,7 @@ import { rubToCrypto } from '../../shared/crypto.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { Coins } from '../components/Coins.tsx';
+import { FTD_COPY } from '../../shared/experiments.ts';
 
 const METHODS = [
   { id: 'sbp', name: 'СБП', note: 'по QR или номеру телефона', fee: '0%', icon: <Landmark size={17} /> },
@@ -48,6 +49,7 @@ export function Deposit() {
   const [depositBonus, setDepositBonus] = useState<{ percent: number; max: number } | null>(null);
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [provider, setProvider] = useState<PaymentProvider>('yookassa');
+  const [ftdVariant, setFtdVariant] = useState<string>('control');
 
   const [assets, setAssets] = useState<PricedAsset[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -101,6 +103,14 @@ export function Deposit() {
     void loadInvoices();
     void loadDeposits();
   }, [loadInvoices, loadDeposits]);
+
+  useEffect(() => {
+    if (!user) return;
+    void api
+      .get<{ ftd?: { variant?: string } }>('/api/me/experiments')
+      .then((data) => setFtdVariant(data.ftd?.variant ?? 'control'))
+      .catch(() => setFtdVariant('control'));
+  }, [user]);
 
   /* Возврат с оплаты: ?invoice=<id> — опрашиваем статус, пока провайдер не подтвердит. */
   useEffect(() => {
@@ -294,9 +304,16 @@ export function Deposit() {
               </div>
 
               {depositBonus && depositBonus.percent > 0 && (!user || user.depositedTotal === 0) && (
-                <div className="depositBonus">
-                  <b>+{depositBonus.percent}% к первому пополнению</b>
-                  <span>до {money(Math.min(depositBonus.max, Math.round((amount * depositBonus.percent) / 100)))} капель бонусом</span>
+                <div className={`depositBonus ftd-${ftdVariant}`}>
+                  <b>
+                    +{depositBonus.percent}% {FTD_COPY[ftdVariant]?.title ?? FTD_COPY.control.title}
+                  </b>
+                  <span>
+                    {(FTD_COPY[ftdVariant] ?? FTD_COPY.control).note(
+                      money(Math.min(depositBonus.max, Math.round((amount * depositBonus.percent) / 100))),
+                    )}
+                  </span>
+                  {ftdVariant === 'clear' && <em>бонус на баланс, не в кейс · отыгрыша нет</em>}
                 </div>
               )}
 

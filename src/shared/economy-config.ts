@@ -175,6 +175,9 @@ export function casePriceOf(
 ): number {
   const manual = config.casePriceOverrides[caseId];
   if (Number.isFinite(manual) && manual > 0) return Math.max(5, Math.round(manual));
+  // Свой кейс: цену задаёт владелец, а не глобальный целевой RTP. Иначе поле
+  // «цена» в конструкторе молча игнорировалось бы в режиме target-rtp.
+  if (caseId.startsWith('custom-') && catalogPrice > 0) return Math.max(25, Math.round(catalogPrice));
   if (config.casePriceMode === 'target-rtp' && ev > 0) {
     return Math.max(25, Math.round(ev / Math.max(0.8, config.targetRtp)));
   }

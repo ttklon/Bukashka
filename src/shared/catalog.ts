@@ -123,13 +123,37 @@ interface CaseRecord {
   ev: number;
   price: number;
   topItem: { name: string; image: string; price: number };
+  custom?: boolean;
 }
 
-function buildCase([id, name, image, itemIds, , , released]: RawCase, index: number): CaseRecord {
-  const skins = itemIds.map((sid) => skinsById.get(sid)).filter((s): s is Skin => Boolean(s));
+/** Черновик/опубликованный кейс, собранный владельцем из предметов каталога. */
+export interface CustomCaseSpec {
+  id: string;
+  name: string;
+  itemIds: string[];
+  /** Цена кейса. 0 — посчитать от EV и целевого RTP 94 %. */
+  price: number;
+  published: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const CUSTOM_CASE_LIMIT = 24;
+export const CUSTOM_CASE_ITEMS_MIN = 3;
+export const CUSTOM_CASE_ITEMS_MAX = 40;
+export const CUSTOM_CASE_NAME_MAX = 48;
+
+function assembleCase(
+  meta: { id: string; name: string; image: string; released: string; accent: string; custom?: boolean },
+  skins: Skin[],
+  requestedPrice: number,
+  defaultRtp = 0.9,
+  tierFor: (skin: Skin) => Rarity = economyTier,
+  priceStep = 5,
+): CaseRecord {
   const byTier = new Map<Rarity, Skin[]>();
   for (const skin of skins) {
-    const tier = economyTier(skin);
+    const tier = tierFor(skin);
     const list = byTier.get(tier) ?? [];
     list.push(skin);
     byTier.set(tier, list);
@@ -139,11 +163,16 @@ function buildCase([id, name, image, itemIds, , , released]: RawCase, index: num
   let ev = 0;
   const odds: { tier: Rarity; chance: number; color: string }[] = [];
 
-  for (const { tier, weight } of TIER_WEIGHTS) {
-    const list = byTier.get(tier);
-    if (!list?.length) continue;
-    odds.push({ tier, chance: weight, color: RARITY_COLOR[tier] });
-    const perItem = weight / list.length;
+  // Если в кейсе нет части полос, их вес нельзя терять: иначе RNG выше суммы
+  // весов не находил бы редкость и открытие возвращало null. Нормируем на 1.
+  const present = TIER_WEIGHTS.filter(({ tier }) => (byTier.get(tier)?.length ?? 0) > 0);
+  const totalWeight = present.reduce((sum, entry) => sum + entry.weight, 0) || 1;
+
+  for (const { tier, weight } of present) {
+    const list = byTier.get(tier)!;
+    const normalized = weight / totalWeight;
+    odds.push({ tier, chance: normalized, color: RARITY_COLOR[tier] });
+    const perItem = normalized / list.length;
     for (const skin of list) {
       const wear = wearFromFloat(stableUnit(`${skin.id}:float`));
       const price = priceFor(skin, wear);
@@ -153,15 +182,16 @@ function buildCase([id, name, image, itemIds, , , released]: RawCase, index: num
   }
 
   contents.sort((a, b) => b.price - a.price);
-  const price = Math.max(25, Math.round((ev * 0.9) / 5) * 5);
+  const price =
+    requestedPrice > 0
+      ? Math.max(25, Math.round(requestedPrice))
+      : defaultRtp < 0.95
+        ? Math.max(25, Math.round(ev / defaultRtp / priceStep) * priceStep)
+        : Math.max(25, Math.round(ev / defaultRtp));
   const top = contents.reduce((best, item) => (item.price > best.price ? item : best), contents[0]);
 
   return {
-    id,
-    name,
-    image,
-    released,
-    accent: accents[index % accents.length],
+    ...meta,
     contents,
     odds,
     ev,
@@ -170,12 +200,191 @@ function buildCase([id, name, image, itemIds, , , released]: RawCase, index: num
   };
 }
 
+function buildCase([id, name, image, itemIds, , , released]: RawCase, index: number): CaseRecord {
+  const skins = itemIds.map((sid) => skinsById.get(sid)).filter((s): s is Skin => Boolean(s));
+  return assembleCase(
+    {
+      id,
+      name,
+      image,
+      released,
+      accent: accents[index % accents.length],
+    },
+    skins,
+    0,
+  );
+}
+
 const cases: CaseRecord[] = raw.cases
   .map((rawCase, index) => buildCase(rawCase, index))
   .filter((c) => c.contents.length > 0)
   .sort((a, b) => b.price - a.price);
 
 const caseMap = new Map(cases.map((c) => [c.id, c]));
+
+/* ─────────────────── кейсы, собранные владельцем ─────────────────── */
+
+const customSpecs = new Map<string, CustomCaseSpec>();
+const customRecords = new Map<string, CaseRecord>();
+const CUSTOM_ACCENTS = ['#ff3d6e', '#86df5a', '#f2c14e', '#ff8a3d', '#65c7ff'];
+const SUPPORTED_TIERS = new Set(TIER_WEIGHTS.map((entry) => entry.tier));
+/**
+ * В движке пять полос Valve (Mil-Spec и выше). Дешёвые Consumer/Industrial
+ * предметы в пользовательском кейсе поднимаем в «армейское» — иначе у них нет
+ * веса и они молча выпали бы из кейса. Цена при этом остаётся настоящей.
+ */
+function customTier(skin: Skin): Rarity {
+  const tier = economyTier(skin);
+  return SUPPORTED_TIERS.has(tier) ? tier : 'Mil-Spec Grade';
+}
+
+function buildCustomRecord(spec: CustomCaseSpec, index: number): CaseRecord | null {
+  const skins: Skin[] = [];
+  const seen = new Set<string>();
+  for (const itemId of spec.itemIds) {
+    const skin = skinsById.get(itemId);
+    if (!skin || seen.has(skin.id)) continue;
+    seen.add(skin.id);
+    skins.push(skin);
+  }
+  if (skins.length < CUSTOM_CASE_ITEMS_MIN) return null;
+  const base = assembleCase(
+    {
+      id: spec.id,
+      name: spec.name,
+      image: '',
+      released: spec.createdAt.slice(0, 10),
+      accent: CUSTOM_ACCENTS[index % CUSTOM_ACCENTS.length],
+      custom: true,
+    },
+    skins,
+    spec.price,
+    0.94,
+    customTier,
+    1,
+  );
+  base.image = base.topItem.image;
+  return base;
+}
+
+/** Заменяет реестр пользовательских кейсов; невалидные записи молча пропускает. */
+export function syncCustomCases(specs: CustomCaseSpec[]): void {
+  customSpecs.clear();
+  customRecords.clear();
+  specs.slice(0, CUSTOM_CASE_LIMIT).forEach((spec, index) => {
+    if (!spec || typeof spec.id !== 'string' || !spec.id.startsWith('custom-')) return;
+    const record = buildCustomRecord(spec, index);
+    if (!record) return;
+    customSpecs.set(spec.id, { ...spec, itemIds: record.contents.map((entry) => entry.skin.id) });
+    customRecords.set(spec.id, record);
+  });
+}
+
+export function customCaseSnapshot(): {
+  id: string;
+  name: string;
+  itemIds: string[];
+  price: number;
+  published: boolean;
+  ev: number;
+  rtp: number;
+  marginPercent: number;
+  items: number;
+  topPrice: number;
+  image: string;
+  createdAt: string;
+  updatedAt: string;
+  contents: { id: string; name: string; image: string; price: number; tier: Rarity }[];
+}[] {
+  const rows = [];
+  for (const spec of customSpecs.values()) {
+    const record = customRecords.get(spec.id);
+    if (!record) continue;
+    rows.push({
+      id: spec.id,
+      name: spec.name,
+      itemIds: [...spec.itemIds],
+      price: record.price,
+      published: spec.published,
+      ev: Math.round(record.ev * 100) / 100,
+      rtp: record.price > 0 ? Math.round((record.ev / record.price) * 1000) / 10 : 0,
+      marginPercent: record.price > 0 ? Math.round((1 - record.ev / record.price) * 1000) / 10 : 0,
+      items: record.contents.length,
+      topPrice: record.topItem.price,
+      image: record.image,
+      createdAt: spec.createdAt,
+      updatedAt: spec.updatedAt,
+      contents: record.contents.map((entry) => ({
+        id: entry.skin.id,
+        name: entry.skin.name,
+        image: entry.skin.image,
+        price: entry.price,
+        tier: entry.tier,
+      })),
+    });
+  }
+  return rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Предпросмотр до сохранения: EV, цена по умолчанию и веса по редкостям. */
+export function previewCustomCase(itemIds: string[], price = 0): {
+  items: number;
+  ev: number;
+  price: number;
+  rtp: number;
+  marginPercent: number;
+  topPrice: number;
+  tiers: { tier: Rarity; count: number; chance: number }[];
+  missing: string[];
+} {
+  const skins: Skin[] = [];
+  const seen = new Set<string>();
+  const missing: string[] = [];
+  for (const itemId of itemIds) {
+    const skin = skinsById.get(itemId);
+    if (!skin) {
+      missing.push(itemId);
+      continue;
+    }
+    if (seen.has(skin.id)) continue;
+    seen.add(skin.id);
+    skins.push(skin);
+  }
+  if (!skins.length) {
+    return { items: 0, ev: 0, price: 0, rtp: 0, marginPercent: 0, topPrice: 0, tiers: [], missing };
+  }
+  const record = assembleCase(
+    { id: 'preview', name: 'preview', image: '', released: '', accent: CUSTOM_ACCENTS[0], custom: true },
+    skins,
+    price,
+    0.94,
+    customTier,
+    1,
+  );
+  const tiers = record.odds.map((entry) => ({
+    tier: entry.tier,
+    count: record.contents.filter((item) => item.tier === entry.tier).length,
+    chance: Math.round(entry.chance * 1000) / 10,
+  }));
+  return {
+    items: record.contents.length,
+    ev: Math.round(record.ev * 100) / 100,
+    price: record.price,
+    rtp: record.price > 0 ? Math.round((record.ev / record.price) * 1000) / 10 : 0,
+    marginPercent: record.price > 0 ? Math.round((1 - record.ev / record.price) * 1000) / 10 : 0,
+    topPrice: record.topItem.price,
+    tiers,
+    missing,
+  };
+}
+
+export function findCustomCase(id: string): CaseRecord | null {
+  return customRecords.get(id) ?? null;
+}
+
+function publishedCustom(): CaseRecord[] {
+  return [...customRecords.values()].filter((record) => customSpecs.get(record.id)?.published);
+}
 
 /**
  * Цену кейса можно переопределить на лету: экономика настраивается из админки,
@@ -202,12 +411,13 @@ export function toSummary(c: CaseRecord, resolver?: CasePriceResolver): CaseSumm
   };
 }
 
-export function listCases(resolver?: CasePriceResolver): CaseSummary[] {
-  return cases.map((c) => toSummary(c, resolver));
+export function listCases(resolver?: CasePriceResolver, options: { includeDrafts?: boolean } = {}): CaseSummary[] {
+  const all = [...cases, ...(options.includeDrafts ? [...customRecords.values()] : publishedCustom())];
+  return all.sort((a, b) => b.price - a.price).map((c) => toSummary(c, resolver));
 }
 
-export function getCase(id: string, resolver?: CasePriceResolver): CaseDetails | null {
-  const found = caseMap.get(id);
+export function getCase(id: string, resolver?: CasePriceResolver, options: { includeDrafts?: boolean } = {}): CaseDetails | null {
+  const found = caseMap.get(id) ?? (options.includeDrafts ? customRecords.get(id) : publishedCustom().find((c) => c.id === id));
   if (!found) return null;
   const price = priceWith(resolver, found);
   return {
@@ -220,26 +430,36 @@ export function getCase(id: string, resolver?: CasePriceResolver): CaseDetails |
 }
 
 /** Экономика всех кейсов для админки: базовая цена, EV и содержимое. */
-export function caseEconomy(): {
+export function caseEconomy(options: { includeDrafts?: boolean } = {}): {
   id: string;
   name: string;
   basePrice: number;
   ev: number;
   items: number;
   topPrice: number;
+  custom: boolean;
+  published: boolean;
 }[] {
-  return cases.map((c) => ({
+  const all = [...cases, ...(options.includeDrafts ? [...customRecords.values()] : publishedCustom())];
+  return all.map((c) => ({
     id: c.id,
     name: c.name,
     basePrice: c.price,
     ev: Math.round(c.ev * 100) / 100,
     items: c.contents.length,
     topPrice: c.topItem.price,
+    custom: Boolean(c.custom),
+    published: c.custom ? Boolean(customSpecs.get(c.id)?.published) : true,
   }));
 }
 
 export function rawCase(id: string) {
-  return caseMap.get(id) ?? null;
+  return caseMap.get(id) ?? publishedCustom().find((c) => c.id === id) ?? null;
+}
+
+/** Админский доступ к черновику: открывать его игрок не может. */
+export function rawCaseAny(id: string) {
+  return caseMap.get(id) ?? customRecords.get(id) ?? null;
 }
 
 /** Розыгрыш по провably-fair хешу: сначала полоса редкости, затем предмет внутри неё. */
@@ -374,9 +594,9 @@ export function nearestTarget(price: number): Item | null {
 }
 
 export function caseCount() {
-  return cases.length;
+  return cases.length + publishedCustom().length;
 }
 
 export function itemCount() {
-  return cases.reduce((n, c) => n + c.contents.length, 0);
+  return [...cases, ...publishedCustom()].reduce((n, c) => n + c.contents.length, 0);
 }
