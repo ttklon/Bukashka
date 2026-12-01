@@ -120,6 +120,8 @@ export interface Invoice {
   createdAt: string;
   paidAt?: string;
   cancelledAt?: string;
+  /** Канал, с которого начали пополнение; нужен воронке после оплаты. */
+  source?: string;
 }
 
 /** Промокод создаётся в админке; начисления идут через леджер, как любая другая операция. */
@@ -478,6 +480,39 @@ export interface ContractResult {
 
 export type DepositStatus = 'pending' | 'accepted' | 'rejected';
 
+/** Шаги воронки пополнения. Клиентские — только верх воронки, денежные пишет сервер. */
+export type DepositStage =
+  | 'page_view'
+  | 'amount_selected'
+  | 'method_selected'
+  | 'inventory_loaded'
+  | 'items_selected'
+  | 'invoice_created'
+  | 'invoice_paid'
+  | 'deposit_submitted'
+  | 'deposit_accepted';
+
+export interface DepositIntent {
+  id: string;
+  userId: string;
+  stage: DepositStage;
+  /** Сумма в каплях для денежной ветки, 0 для остальных. */
+  amount: number;
+  /** Сколько предметов выбрано/принято. */
+  items: number;
+  /** Канал: utm_source, refSource или direct. */
+  source: string;
+  /** id счёта или заявки: по нему дедуплицируются повторные события. */
+  ref: string | null;
+  at: string;
+}
+
+export interface DepositRiskView {
+  score: number;
+  level: 'low' | 'medium' | 'high' | 'critical';
+  reasons: string[];
+}
+
 export interface SteamAsset {
   assetId: string;
   name: string;
@@ -506,6 +541,8 @@ export interface SkinDeposit {
   createdAt: string;
   updatedAt: string;
   note?: string;
+  /** Только для админки: игроку не показываем внутренний скор и причины. */
+  risk?: DepositRiskView;
 }
 
 export interface BonusState {

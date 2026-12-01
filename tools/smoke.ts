@@ -350,6 +350,51 @@ async function main() {
     `id ${ticket.data.ticket?.id?.slice(0, 8) ?? '—'}`,
   );
 
+  // Воронка пополнения: верх пишет клиент, деньги — только сервер.
+  const pageIntent = await alice.post<{ ok: boolean; recorded: boolean }>('/api/me/deposit-intent', {
+    stage: 'page_view',
+    source: 'smoke',
+  });
+  const fakePaid = await alice.post<{ code?: string }>('/api/me/deposit-intent', {
+    stage: 'invoice_paid',
+    amount: 50_000,
+    source: 'smoke',
+  });
+  check(
+    'депозит: клиентский шаг воронки и запрет подделки оплаты',
+    pageIntent.status === 200 && fakePaid.status === 400 && fakePaid.data.code === 'bad_stage',
+    `page=${pageIntent.data.recorded} · paid=${fakePaid.status}`,
+  );
+  const depositViews = await alice.get<{ deposits: { timeline?: { steps?: unknown[] } }[] }>('/api/deposits');
+  check(
+    'депозит: история заявок с этапами',
+    depositViews.status === 200 && Array.isArray(depositViews.data.deposits),
+    `${depositViews.data.deposits?.length ?? 0} заявок`,
+  );
+  if (ADMIN_TOKEN) {
+    const funnel = await new Client().get<{
+      report?: { totals?: { entryUsers?: number }; stages?: { key: string; users: number }[]; noAutoReminders?: boolean };
+      queue?: { pending?: number; stale?: number };
+    }>('/api/admin/deposit-funnel?days=30', { 'x-admin-token': ADMIN_TOKEN });
+    const entry = funnel.data.report?.stages?.find((stage) => stage.key === 'page_view')?.users ?? 0;
+    const emptyBulk = await new Client().post(
+      '/api/admin/deposits/bulk',
+      { ids: [], action: 'accept' },
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'депозит: воронка и защита пакетной очереди',
+      funnel.status === 200 &&
+        entry >= 1 &&
+        funnel.data.report?.noAutoReminders === true &&
+        typeof funnel.data.queue?.pending === 'number' &&
+        emptyBulk.status === 400,
+      `открыли ${entry} · ждёт ${funnel.data.queue?.pending ?? '?'} · пустой пакет ${emptyBulk.status}`,
+    );
+  } else {
+    skip('депозит: воронка и защита пакетной очереди', 'нет SMOKE_ADMIN_TOKEN');
+  }
+
   // Баттл на двоих
   const battleCreated = await alice.post<{ battle: BattleView }>('/api/battles', { caseId: cheapest.id, seats: 2 });
   if (battleCreated.status !== 200) throw new Error(`создание баттла ${battleCreated.status}`);

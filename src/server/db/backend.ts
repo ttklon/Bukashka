@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { AuditEntry, Battle, DropEvent, Invoice, PromoCode, SkinDeposit, Ticket, User } from '../../shared/types.ts';
+import type { AuditEntry, Battle, DepositIntent, DropEvent, Invoice, PromoCode, SkinDeposit, Ticket, User } from '../../shared/types.ts';
 
 /**
  * Два бэкенда хранилища с одинаковым контрактом:
@@ -31,6 +31,8 @@ export interface Persisted {
   seeds: Record<string, string>;
   invoices: Invoice[];
   deposits: SkinDeposit[];
+  /** События воронки пополнения: верх — клиент, деньги и приём — только сервер. */
+  depositIntents: DepositIntent[];
   tickets: Ticket[];
   battles: Battle[];
   promos: PromoCode[];
@@ -45,6 +47,7 @@ export interface DirtyState {
   seeds: Set<string>;
   invoices: Set<string>;
   deposits: Set<string>;
+  depositIntents: Set<string>;
   tickets: Set<string>;
   battles: Set<string>;
   promos: Set<string>;
@@ -61,6 +64,7 @@ export function emptyDirty(): DirtyState {
     seeds: new Set(),
     invoices: new Set(),
     deposits: new Set(),
+    depositIntents: new Set(),
     tickets: new Set(),
     battles: new Set(),
     promos: new Set(),
@@ -78,6 +82,7 @@ export function dirtyCount(dirty: DirtyState): number {
     dirty.seeds.size +
     dirty.invoices.size +
     dirty.deposits.size +
+    dirty.depositIntents.size +
     dirty.tickets.size +
     dirty.battles.size +
     dirty.promos.size +
@@ -122,6 +127,15 @@ export interface StoreBackend {
   loadSession?(token: string): Promise<{ session: SessionRecord; user: User } | null>;
   /** Профиль по id: админка находит пользователя, созданного на другой реплике. */
   loadUser?(id: string): Promise<User | null>;
+  /**
+   * Атомарная заявка на скины: документ и уникальные asset_id одной транзакцией.
+   * Возвращает конфликт, если предмет уже в другой заявке на любой реплике.
+   */
+  claimDeposit?(deposit: SkinDeposit): Promise<{ ok: true } | { ok: false; assetId: string }>;
+  /** Решение по заявке: сохранить статус и (при отказе) снять замки с предметов. */
+  saveDepositDecision?(deposit: SkinDeposit, releaseClaims: boolean): Promise<void>;
+  /** Идемпотентный бэкфилл замков из старых jsonb-заявок при старте. */
+  backfillDepositClaims?(deposits: SkinDeposit[]): Promise<number>;
   /** Удаляет все сессии профиля и возвращает их токены (админский сброс на любой реплике). */
   dropSessionsForUser?(userId: string): Promise<string[]>;
   /** Проверка доступности хранилища для healthcheck (select 1 / чтение файла). */
@@ -294,12 +308,13 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
     kind: 'postgres',
 
     async load() {
-      const [users, sessions, seeds, invoices, deposits, tickets, battles, promos, feed, audit, settings] = await Promise.all([
+      const [users, sessions, seeds, invoices, deposits, depositIntents, tickets, battles, promos, feed, audit, settings] = await Promise.all([
         pool.query('select doc from users'),
         pool.query('select token, user_id, created_at, expires_at, ip, user_agent from sessions'),
         pool.query('select user_id, seed from server_seeds'),
         pool.query('select doc from invoices'),
         pool.query('select doc from skin_deposits'),
+        pool.query('select doc from deposit_intents order by created_at desc limit $1', [20_000]),
         pool.query('select doc from tickets'),
         pool.query('select doc from battles'),
         pool.query('select doc from promo_codes'),
@@ -327,6 +342,7 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
         seeds: Object.fromEntries(seeds.rows.map((row) => [String(row.user_id), String(row.seed)])),
         invoices: invoices.rows.map((row) => row.doc as Invoice),
         deposits: deposits.rows.map((row) => row.doc as SkinDeposit),
+        depositIntents: depositIntents.rows.map((row) => row.doc as DepositIntent),
         tickets: tickets.rows.map((row) => row.doc as Ticket),
         battles: battles.rows.map((row) => row.doc as Battle),
         promos: promos.rows.map((row) => row.doc as PromoCode),
@@ -362,6 +378,16 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
         for (const id of dirty.deposits) {
           const deposit = snapshot.deposits.find((entry) => entry.id === id);
           if (deposit) await upsertDeposit(client, deposit);
+        }
+        for (const id of dirty.depositIntents) {
+          const intent = snapshot.depositIntents.find((entry) => entry.id === id);
+          if (intent) {
+            await client.query(
+              `insert into deposit_intents (id, user_id, doc, created_at) values ($1, $2, $3::jsonb, $4::timestamptz)
+               on conflict (id) do nothing`,
+              [intent.id, intent.userId, JSON.stringify(intent), intent.at],
+            );
+          }
         }
         for (const id of dirty.tickets) {
           const ticket = snapshot.tickets.find((entry) => entry.id === id);
@@ -403,6 +429,107 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
         }
         await prune(client, 'feed_events', FEED_LIMIT);
         await prune(client, 'audit_log', AUDIT_LIMIT);
+        await prune(client, 'deposit_intents', 20_000);
+        await client.query('commit');
+      } catch (error) {
+        try {
+          await client.query('rollback');
+        } catch {
+          /* соединение уже могло умереть */
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    /**
+     * Замок на предметы Steam. Уникальный asset_id в deposit_claims не даёт двум
+     * репликам принять один скин. Документ и замки пишутся одной транзакцией:
+     * если предмет занят, не остаётся «висящей» заявки без предметов.
+     */
+    async claimDeposit(deposit: SkinDeposit) {
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await upsertDeposit(client, deposit);
+        for (const item of deposit.items) {
+          await client.query(
+            `insert into deposit_claims (asset_id, deposit_id, user_id)
+             values ($1, $2, $3)
+             on conflict (asset_id) do nothing`,
+            [item.assetId, deposit.id, deposit.userId],
+          );
+          // `returning` при conflict ведёт себя по-разному в pg и pg-mem,
+          // поэтому владельца замка читаем отдельно: так поведение одинаковое.
+          const owner = await client.query(
+            'select deposit_id from deposit_claims where asset_id = $1',
+            [item.assetId],
+          );
+          if (String(owner.rows[0]?.deposit_id ?? '') !== deposit.id) {
+            await client.query('rollback');
+            return { ok: false as const, assetId: item.assetId };
+          }
+        }
+        await client.query('commit');
+        return { ok: true as const };
+      } catch (error) {
+        try {
+          await client.query('rollback');
+        } catch {
+          /* соединение уже могло умереть */
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    async backfillDepositClaims(deposits: SkinDeposit[]) {
+      const client = await pool.connect();
+      let inserted = 0;
+      try {
+        await client.query('begin');
+        for (const deposit of deposits) {
+          if (deposit.status === 'rejected') continue;
+          for (const item of deposit.items) {
+            if (!item.assetId) continue;
+            const exists = await client.query(
+              'select 1 from deposit_claims where asset_id = $1',
+              [item.assetId],
+            );
+            if (exists.rows.length > 0) continue;
+            await client.query(
+              `insert into deposit_claims (asset_id, deposit_id, user_id, created_at)
+               values ($1, $2, $3, $4::timestamptz)
+               on conflict (asset_id) do nothing`,
+              [item.assetId, deposit.id, deposit.userId, deposit.createdAt],
+            );
+            inserted += 1;
+          }
+        }
+        await client.query('commit');
+        return inserted;
+      } catch (error) {
+        try {
+          await client.query('rollback');
+        } catch {
+          /* соединение уже могло умереть */
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    async saveDepositDecision(deposit: SkinDeposit, releaseClaims: boolean) {
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await upsertDeposit(client, deposit);
+        if (releaseClaims) {
+          await client.query('delete from deposit_claims where deposit_id = $1', [deposit.id]);
+        }
         await client.query('commit');
       } catch (error) {
         try {

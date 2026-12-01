@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type {
   AuditEntry,
   Battle,
+  DepositIntent,
+  DepositStage,
   DropEvent,
   HistoryEntry,
   InventoryItem,
@@ -43,6 +45,7 @@ const emptyState: Persisted = {
   seeds: {},
   invoices: [],
   deposits: [],
+  depositIntents: [],
   tickets: [],
   battles: [],
   promos: [],
@@ -205,6 +208,11 @@ function normalizeState(parsed: Partial<Persisted> | null): Persisted {
       expiresAt: promo.expiresAt ?? null,
     })),
     settings: parsed.settings ?? {},
+    depositIntents: Array.isArray(parsed.depositIntents)
+      ? parsed.depositIntents
+          .filter((intent) => intent && typeof intent.userId === 'string' && typeof intent.stage === 'string')
+          .slice(-20_000)
+      : [],
     deposits: (parsed.deposits ?? []).map((deposit) => ({
       ...deposit,
       items: deposit.items ?? [],
@@ -227,6 +235,14 @@ const audit: AuditEntry[] = state.audit.slice(0, 300);
 const secrets = new Map<string, string>(Object.entries(state.seeds));
 const invoices = new Map<string, Invoice>(state.invoices.slice(-500).map((invoice) => [invoice.id, invoice]));
 const deposits = new Map<string, SkinDeposit>(state.deposits.slice(-1000).map((deposit) => [deposit.id, deposit]));
+/** Воронка пополнения: до 20 000 последних событий, старые уходят в БД-прунинг. */
+const depositIntents: DepositIntent[] = state.depositIntents.slice(-20_000);
+try {
+  const backfilled = await backend.backfillDepositClaims?.([...deposits.values()]);
+  if (backfilled) console.info(`[store] замки депозитов: добавлено ${backfilled}`);
+} catch (error) {
+  console.warn('[store] бэкфилл замков депозитов не удался — примените миграцию 008', error);
+}
 const tickets = new Map<string, Ticket>((state.tickets ?? []).slice(-2000).map((ticket) => [ticket.id, ticket]));
 const promos = new Map<string, PromoCode>((state.promos ?? []).map((promo) => [promo.id, promo]));
 const battles = new Map<string, Battle>((state.battles ?? []).slice(-500).map((battle) => [battle.id, battle]));
@@ -247,6 +263,7 @@ function snapshot(): Persisted {
     audit: audit.slice(0, 300),
     seeds: Object.fromEntries(secrets),
     invoices: [...invoices.values()].slice(-500),
+    depositIntents: depositIntents.slice(-20_000),
     promos: [...promos.values()],
     deposits: [...deposits.values()].slice(-1000),
     tickets: [...tickets.values()].slice(-2000),
@@ -689,7 +706,7 @@ export function addHistory(user: User, entry: HistoryEntry) {
   historyHook?.(user, entry);
 }
 
-export function createInvoice(userId: string, amount: number, provider: string): Invoice {
+export function createInvoice(userId: string, amount: number, provider: string, source?: string): Invoice {
   const invoice: Invoice = {
     id: randomUUID(),
     userId,
@@ -697,6 +714,7 @@ export function createInvoice(userId: string, amount: number, provider: string):
     status: 'pending',
     provider,
     createdAt: new Date().toISOString(),
+    ...(source ? { source: source.slice(0, 32) } : {}),
   };
   invoices.set(invoice.id, invoice);
   dirty.invoices.add(invoice.id);
@@ -734,7 +752,23 @@ export function userById(id: string): User | null {
   return users.get(id) ?? null;
 }
 
-export function createDeposit(input: { userId: string; items: SkinDeposit['items']; totalValue: number }): SkinDeposit {
+export type DepositCreateResult =
+  | { ok: true; deposit: SkinDeposit }
+  | { ok: false; assetId: string };
+
+/**
+ * Создаёт заявку и пытается поставить замок на каждый asset_id.
+ *
+ * JSON-бэкенд однопроцессный: хватает проверки по памяти. Postgres пишет документ
+ * и замки одной транзакцией, поэтому гонка двух реплик заканчивается конфликтом,
+ * а не двумя заявками на один скин.
+ */
+export async function createDeposit(input: {
+  userId: string;
+  items: SkinDeposit['items'];
+  totalValue: number;
+  risk?: SkinDeposit['risk'];
+}): Promise<DepositCreateResult> {
   const at = new Date().toISOString();
   const deposit: SkinDeposit = {
     id: randomUUID(),
@@ -744,11 +778,29 @@ export function createDeposit(input: { userId: string; items: SkinDeposit['items
     status: 'pending',
     createdAt: at,
     updatedAt: at,
+    ...(input.risk ? { risk: input.risk } : {}),
   };
+
+  if (backend.claimDeposit) {
+    const claimed = await backend.claimDeposit(deposit);
+    if (!claimed.ok) return claimed;
+    deposits.set(deposit.id, deposit);
+    // Документ уже записан транзакцией; повторно помечать его dirty не нужно.
+    return { ok: true, deposit };
+  }
+
+  const claimedNow = new Set(
+    [...deposits.values()]
+      .filter((entry) => entry.status !== 'rejected')
+      .flatMap((entry) => entry.items.map((item) => item.assetId)),
+  );
+  const busy = deposit.items.find((item) => claimedNow.has(item.assetId));
+  if (busy) return { ok: false, assetId: busy.assetId };
+
   deposits.set(deposit.id, deposit);
   dirty.deposits.add(deposit.id);
   flush();
-  return deposit;
+  return { ok: true, deposit };
 }
 
 export function depositById(id: string): SkinDeposit | null {
@@ -759,6 +811,70 @@ export function saveDeposit(deposit: SkinDeposit) {
   deposits.set(deposit.id, deposit);
   dirty.deposits.add(deposit.id);
   flush();
+}
+
+/**
+ * Фиксирует решение по заявке. При отказе замки снимаются в той же транзакции:
+ * игрок сможет отправить предметы снова, и предмет не останется «занятым» навсегда.
+ */
+export async function saveDepositDecision(deposit: SkinDeposit, releaseClaims: boolean): Promise<void> {
+  if (backend.saveDepositDecision) {
+    await backend.saveDepositDecision(deposit, releaseClaims);
+    deposits.set(deposit.id, deposit);
+    dirty.deposits.delete(deposit.id);
+    return;
+  }
+  deposits.set(deposit.id, deposit);
+  dirty.deposits.add(deposit.id);
+  flush();
+}
+
+/** Запись шага воронки. Повторный page_view в течение 30 минут не плодит события. */
+export function recordDepositIntent(input: {
+  userId: string;
+  stage: DepositStage;
+  amount?: number;
+  items?: number;
+  source?: string | null;
+  ref?: string | null;
+  at?: string;
+}): DepositIntent | null {
+  const at = input.at ?? new Date().toISOString();
+  if (input.stage === 'page_view') {
+    const since = Date.now() - 30 * 60_000;
+    const recent = depositIntents.some(
+      (intent) =>
+        intent.userId === input.userId &&
+        intent.stage === 'page_view' &&
+        new Date(intent.at).getTime() >= since,
+    );
+    if (recent) return null;
+  }
+  const cleanSource = String(input.source ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32) || 'direct';
+  const intent: DepositIntent = {
+    id: randomUUID(),
+    userId: input.userId,
+    stage: input.stage,
+    amount: Math.max(0, Math.min(50_000, Math.round(Number(input.amount) || 0))),
+    items: Math.max(0, Math.min(20, Math.round(Number(input.items) || 0))),
+    source: cleanSource,
+    ref: input.ref ? String(input.ref).slice(0, 80) : null,
+    at,
+  };
+  depositIntents.push(intent);
+  if (depositIntents.length > 20_000) depositIntents.splice(0, depositIntents.length - 20_000);
+  dirty.depositIntents.add(intent.id);
+  flush();
+  return intent;
+}
+
+export function allDepositIntents(): DepositIntent[] {
+  return [...depositIntents];
 }
 
 export function depositsFor(userId: string): SkinDeposit[] {

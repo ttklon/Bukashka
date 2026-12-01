@@ -1,6 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Ban, CheckCircle2, KeyRound, LogOut, RefreshCw, Search, Send, ShieldAlert, ShieldCheck, Trophy, Wallet } from 'lucide-react';
 import type { AuditEntry, SkinDeposit, Ticket, WithdrawalRequest } from '../../shared/types.ts';
+import type { DepositFunnelReport } from '../../shared/deposit-funnel.ts';
+import type { DepositTimeline } from '../../shared/deposit-status.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
@@ -174,7 +176,23 @@ type AdminWithdrawal = WithdrawalRequest & {
   vipName?: string;
   vipColor?: string;
 };
-type AdminDeposit = SkinDeposit & { userName: string; steamId: string | null; tradeUrl: string };
+const DEPOSIT_BULK_MAX = 20;
+
+type AdminDeposit = SkinDeposit & {
+  userName: string;
+  steamId: string | null;
+  tradeUrl: string;
+  ageHours: number;
+  stale: boolean;
+  queueAhead: number;
+  timeline: DepositTimeline;
+};
+
+interface AdminDepositFunnel {
+  generatedAt: string;
+  report: DepositFunnelReport;
+  queue: { pending: number; stale: number; highRisk: number; oldestHours: number };
+}
 
 interface Overview {
   totals: {
@@ -417,6 +435,9 @@ export function Admin() {
   const [offerUrl, setOfferUrl] = useState('');
   const [wdBusy, setWdBusy] = useState<string | null>(null);
   const [deposits, setDeposits] = useState<AdminDeposit[]>([]);
+  const [depositFunnel, setDepositFunnel] = useState<AdminDepositFunnel | null>(null);
+  const [depositSelected, setDepositSelected] = useState<string[]>([]);
+  const [depBulk, setDepBulk] = useState(false);
   const [depBusy, setDepBusy] = useState<string | null>(null);
   const [tickets, setTickets] = useState<AdminTicket[]>([]);
   const [activeTicket, setActiveTicket] = useState<string | null>(null);
@@ -576,11 +597,12 @@ export function Admin() {
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list, queue, skinQueue, ticketQueue, chart, promoList, economyData, auto, digestData, raceData, partnerData, giftData, riskData] = await Promise.all([
+        const [head, list, queue, skinQueue, depositFunnelData, ticketQueue, chart, promoList, economyData, auto, digestData, raceData, partnerData, giftData, riskData] = await Promise.all([
           api.get<Overview>('/api/admin/overview', adminHeaders(key)),
           api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, adminHeaders(key)),
           api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', adminHeaders(key)),
           api.get<{ deposits: AdminDeposit[] }>('/api/admin/deposits', adminHeaders(key)),
+          api.get<AdminDepositFunnel>('/api/admin/deposit-funnel?days=30', adminHeaders(key)).catch(() => null),
           api.get<{ tickets: AdminTicket[] }>('/api/admin/tickets', adminHeaders(key)),
           api.get<SeriesPayload>('/api/admin/series?days=14', adminHeaders(key)),
           api.get<{ promos: AdminPromo[] }>('/api/admin/promos', adminHeaders(key)),
@@ -596,6 +618,8 @@ export function Admin() {
         setUsers(list.users);
         setWithdrawals(queue.requests);
         setDeposits(skinQueue.deposits);
+        setDepositFunnel(depositFunnelData);
+        setDepositSelected((current) => current.filter((id) => skinQueue.deposits.some((deposit) => deposit.id === id && deposit.status === 'pending')));
         setTickets(ticketQueue.tickets);
         setSeries(chart);
         setPromos(promoList.promos);
@@ -924,11 +948,53 @@ export function Admin() {
         'ok',
       );
       setAdminNote('');
+      setDepositSelected((current) => current.filter((entry) => entry !== id));
       void load(token, query);
     } catch (error) {
       fail(error);
     } finally {
       setDepBusy(null);
+    }
+  };
+
+  const toggleDeposit = (id: string) => {
+    setDepositSelected((current) => {
+      if (current.includes(id)) return current.filter((entry) => entry !== id);
+      if (current.length >= DEPOSIT_BULK_MAX) return current;
+      return [...current, id];
+    });
+  };
+
+  const bulkReviewDeposits = async (action: 'accept' | 'reject') => {
+    if (!token || depositSelected.length === 0) return;
+    setDepBulk(true);
+    try {
+      const data = await api.post<{ results: { id: string; ok: boolean; code?: string }[]; accepted: number; rejected: number }>(
+        '/api/admin/deposits/bulk',
+        {
+          ids: depositSelected,
+          action,
+          note: action === 'reject' ? adminNote || 'обмен не получен' : undefined,
+        },
+        adminHeaders(token),
+      );
+      const done = action === 'accept' ? data.accepted : data.rejected;
+      const failed = data.results.filter((entry) => !entry.ok).length;
+      toast(
+        failed === 0
+          ? action === 'accept'
+            ? `Принято заявок: ${done}`
+            : `Отклонено заявок: ${done}`
+          : `Готово ${done}, ошибок ${failed}`,
+        failed === 0 ? 'ok' : 'error',
+      );
+      setDepositSelected([]);
+      setAdminNote('');
+      void load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setDepBulk(false);
     }
   };
 
@@ -2908,6 +2974,116 @@ export function Admin() {
                   в ожидании: {deposits.filter((deposit) => deposit.status === 'pending').length}
                 </span>
               </div>
+
+              {depositFunnel && (
+                <div className="depositFunnelPanel">
+                  <div className="depositFunnelHead">
+                    <div>
+                      <b>Воронка пополнения · {depositFunnel.report.days} дней</b>
+                      <span>
+                        открыли {depositFunnel.report.totals.entryUsers} · дошли до денег{' '}
+                        {depositFunnel.report.totals.fundedUsers}
+                        {depositFunnel.report.totals.fundingRate !== null
+                          ? ` · ${depositFunnel.report.totals.fundingRate}%`
+                          : ' · мало данных'}
+                        {depositFunnel.report.totals.medianFundMinutes !== null
+                          ? ` · медиана ${Math.round(depositFunnel.report.totals.medianFundMinutes)} мин`
+                          :''}
+                      </span>
+                    </div>
+                    <div className="depositFunnelQueue" aria-label="Очередь депозитов">
+                      <span>ждёт {depositFunnel.queue.pending}</span>
+                      <span className={depositFunnel.queue.stale > 0 ? 'isWarn' : ''}>
+                        старше 24 ч {depositFunnel.queue.stale}
+                      </span>
+                      <span className={depositFunnel.queue.highRisk > 0 ? 'isWarn' : ''}>
+                        риск 40+ {depositFunnel.queue.highRisk}
+                      </span>
+                      <span>старейшая {depositFunnel.queue.oldestHours} ч</span>
+                    </div>
+                  </div>
+                  <ol className="depositFunnelStages">
+                    {depositFunnel.report.stages.map((stage) => (
+                      <li key={stage.key} className={`branch-${stage.branch}`}>
+                        <span>{stage.label}</span>
+                        <b>{stage.users}</b>
+                        <em>{stage.fromEntry === null ? '—' : `${stage.fromEntry}%`}</em>
+                        <progress max={100} value={stage.fromEntry ?? 0} aria-label={`${stage.label}: ${stage.fromEntry ?? 0}%`} />
+                        <small>{stage.events} событий</small>
+                      </li>
+                    ))}
+                  </ol>
+                  {depositFunnel.report.sources.length > 0 && (
+                    <div className="depositFunnelSources">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>канал</th>
+                            <th>открыли</th>
+                            <th>оплатили</th>
+                            <th>скины</th>
+                            <th>сумма</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {depositFunnel.report.sources.map((source) => (
+                            <tr key={source.source}>
+                              <td>{source.source}</td>
+                              <td>{source.pageViews}</td>
+                              <td>{source.paid}</td>
+                              <td>{source.accepted}</td>
+                              <td>{money(source.amount)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  <p className="historyHint">
+                    Воронка только измеряет: авто-напоминаний и писем «вернитесь оплатить» нет. Канал берётся из
+                    utm_source или refSource, деньги и приём скинов подтверждает сервер.
+                  </p>
+                </div>
+              )}
+
+              {deposits.some((deposit) => deposit.status === 'pending') && (
+                <div className="depositAdminBulk">
+                  <button
+                    className="btn btnSm"
+                    onClick={() => {
+                      const ids = deposits
+                        .filter((deposit) => deposit.status === 'pending')
+                        .slice(0, DEPOSIT_BULK_MAX)
+                        .map((deposit) => deposit.id);
+                      setDepositSelected(ids.length === depositSelected.length ? [] : ids);
+                    }}
+                  >
+                    {depositSelected.length > 0 ? 'Снять выбор' : 'Выбрать ожидающие'}
+                  </button>
+                  <span>выбрано {depositSelected.length} из {DEPOSIT_BULK_MAX}</span>
+                  <button
+                    className="btn btnSm btnGreen"
+                    disabled={depBulk || depositSelected.length === 0}
+                    onClick={() => void bulkReviewDeposits('accept')}
+                  >
+                    <CheckCircle2 size={13} /> Принять выбранные
+                  </button>
+                  <button
+                    className="btn btnSm btnDanger"
+                    disabled={depBulk || depositSelected.length === 0}
+                    onClick={() => void bulkReviewDeposits('reject')}
+                  >
+                    <Ban size={13} /> Отклонить выбранные
+                  </button>
+                  <input
+                    className="adminNoteInput"
+                    placeholder="Причина отказа для выбранных"
+                    value={adminNote}
+                    onChange={(event) => setAdminNote(event.target.value)}
+                  />
+                </div>
+              )}
+
               {deposits.length === 0 ? (
                 <p className="adminEmpty">Заявок нет: пользователи смогут прислать скины после входа через Steam.</p>
               ) : (
@@ -2915,6 +3091,17 @@ export function Admin() {
                   {deposits.map((deposit) => (
                     <li className={`depositAdminRow status-${deposit.status}`} key={deposit.id}>
                       <div className="depositAdminHead">
+                        {deposit.status === 'pending' ? (
+                          <input
+                            type="checkbox"
+                            aria-label={`Выбрать заявку ${deposit.id.slice(0, 8)}`}
+                            checked={depositSelected.includes(deposit.id)}
+                            disabled={depositSelected.length >= DEPOSIT_BULK_MAX && !depositSelected.includes(deposit.id)}
+                            onChange={() => toggleDeposit(deposit.id)}
+                          />
+                        ) : (
+                          <span className="depositCheckPlaceholder" aria-hidden="true" />
+                        )}
                         <b>
                           {deposit.userName} · {deposit.items.length} шт. · {money(deposit.totalValue)}
                         </b>
@@ -2923,6 +3110,23 @@ export function Admin() {
                         </span>
                         <span className={`statusChip status-${deposit.status}`}>{deposit.status}</span>
                       </div>
+                      <div className="depositAdminMeta">
+                        <span className={deposit.stale ? 'isWarn' : ''}>
+                          возраст {deposit.ageHours} ч{deposit.stale ? ' · дольше суток' : ''}
+                        </span>
+                        {deposit.status === 'pending' && <span>перед ним {deposit.queueAhead}</span>}
+                        {deposit.risk && deposit.risk.level !== 'low' && (
+                          <span
+                            className={`depositRisk risk-${deposit.risk.level}`}
+                            title={deposit.risk.reasons.join('; ')}
+                          >
+                            риск {deposit.risk.score} · {deposit.risk.level}
+                          </span>
+                        )}
+                      </div>
+                      {deposit.risk && deposit.risk.reasons.length > 0 && (
+                        <p className="depositRiskReasons">{deposit.risk.reasons.join(' · ')}</p>
+                      )}
                       <div className="depositAdminItems">
                         {deposit.items.map((item) => (
                           <span className="depositAdminItem" key={item.assetId} title={item.marketHashName}>
@@ -2931,19 +3135,22 @@ export function Admin() {
                           </span>
                         ))}
                       </div>
+                      <p className={`depositEta${deposit.timeline.stale ? ' isWarn' : ''}`}>
+                        {deposit.timeline.etaLabel} · {deposit.timeline.etaDetail}
+                      </p>
                       {deposit.status === 'pending' && (
                         <div className="depositAdminActions">
                           <button
                             className="btn btnSm btnGreen"
                             onClick={() => void reviewDeposit(deposit.id, 'accept')}
-                            disabled={depBusy === deposit.id}
+                            disabled={depBusy === deposit.id || depBulk}
                           >
                             <CheckCircle2 size={13} /> Обмен получен — зачислить
                           </button>
                           <button
                             className="btn btnSm btnDanger"
                             onClick={() => void reviewDeposit(deposit.id, 'reject')}
-                            disabled={depBusy === deposit.id}
+                            disabled={depBusy === deposit.id || depBulk}
                           >
                             <Ban size={13} /> Отклонить
                           </button>

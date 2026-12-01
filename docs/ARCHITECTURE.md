@@ -230,11 +230,16 @@ create table payments (
 | Контракт | `src/server/db/backend.ts` | `StoreBackend` (`kind`, `load`, `save`, `close`), `DirtyState`, `createBackend()` |
 | JSON | там же | атомарная запись (tmp + rename), по умолчанию для разработки |
 | Postgres | там же | одна транзакция на `save`, upsert только изменённых строк, prune ленты и аудита |
-| Схема | `migrations/001_init.sql`, `002_ledger_indexes.sql`, `003_ledger.sql` | `users`, `sessions`, `server_seeds`, `invoices`, `skin_deposits`, `tickets`, `battles`, `feed_events`, `audit_log`, `ledger_entries`, `promo_codes` |
+| Схема | `migrations/001_init.sql` … `008_deposit_trust.sql` | `users`, `sessions`, `server_seeds`, `invoices`, `skin_deposits`, `deposit_claims`, `deposit_intents`, `tickets`, `battles`, `feed_events`, `audit_log`, `ledger_entries`, `promo_codes` |
 | Мигратор | `tools/db-migrate.ts` | `npm run db:migrate`: `schema_migrations`, advisory lock `727272`, транзакция на файл, `--dry` |
 | Состояние | `src/server/store.ts` | память + очередь грязных ключей, `flushNow()`, `pendingChanges()` |
 | Леджер | `store.applyBalance` → `backend.appendLedger` | append-only события баланса: Postgres `ledger_entries`, для JSON — `var/state-ledger.jsonl` |
 | Здоровье | `GET /api/health` | `{ ok, uptime, cases, store, pendingWrites }` |
+
+`deposit_claims` — единственная нормализованная таблица депозита: `asset_id` первичный ключ,
+`deposit_id`, `user_id`. Она не хранит предмет целиком и нужна только как межрепликовый замок;
+при отклонении строки удаляются. `deposit_intents` хранит событие воронки в `doc jsonb` и
+обрезается до 20 000 последних строк.
 
 Таблицы пока хранят доменный документ целиком (`doc jsonb`) и несколько вынесенных колонок для индексов:
 `id`, `created_at`, `status`, `user_id`. Это даёт главное сразу — данные переживают рестарт и попадают в

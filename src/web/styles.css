@@ -6871,6 +6871,376 @@ html[data-motion='reduced'] .batchSpinner {
   gap: 0.35rem;
 }
 
+/* ── Заявка на скины: этапы, срок и честная причина паузы ── */
+.depositUserList {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.depositUserRow {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid color-mix(in oklab, var(--gold) 30%, var(--line));
+  border-radius: 7px;
+  background: #14161b;
+}
+
+.depositUserRow.status-accepted {
+  border-color: color-mix(in oklab, var(--mint) 32%, var(--line));
+}
+
+.depositUserRow.status-rejected {
+  border-color: color-mix(in oklab, var(--danger) 34%, var(--line));
+}
+
+.depositUserHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.55rem;
+  font-size: 0.73rem;
+  color: var(--muted);
+}
+
+.depositUserHead code {
+  font-size: 0.66rem;
+  color: var(--ink-dim);
+}
+
+.depositUserHead b {
+  margin-inline-start: auto;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.depositSteps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.depositStep {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr);
+  align-items: start;
+  gap: 0.4rem;
+  padding-block-start: 0.35rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.depositStepDot {
+  width: 7px;
+  height: 7px;
+  margin-block-start: 0.22rem;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: #101216;
+}
+
+.depositStep.is-done .depositStepDot {
+  border-color: var(--mint);
+  background: var(--mint);
+}
+
+.depositStep.is-current .depositStepDot {
+  border-color: var(--gold);
+  background: var(--gold);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--gold) 18%, transparent);
+}
+
+.depositStep.is-bad .depositStepDot {
+  border-color: var(--danger);
+  background: var(--danger);
+}
+
+.depositStep b {
+  display: block;
+  font-size: 0.68rem;
+  line-height: 1.3;
+  color: var(--ink-dim);
+}
+
+.depositStep.is-current b {
+  color: var(--ink);
+}
+
+.depositStep.is-bad b {
+  color: #ffb3a9;
+}
+
+.depositStep p {
+  margin: 0.12rem 0 0;
+  font-size: 0.62rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.depositEta {
+  margin: 0;
+  font-size: 0.66rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.depositEta.isWarn {
+  color: #f4d493;
+}
+
+.depositEta a {
+  color: var(--mint);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.depositMinHint {
+  font-style: normal;
+  color: #f4d493;
+}
+
+/* ── Воронка пополнения в админке ── */
+.depositFunnelPanel {
+  display: grid;
+  gap: 0.55rem;
+  margin-block: 0.55rem 0.7rem;
+  padding: 0.65rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #101216;
+}
+
+.depositFunnelHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.depositFunnelHead > div:first-child {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.depositFunnelHead b {
+  font-size: 0.78rem;
+}
+
+.depositFunnelHead span {
+  font-size: 0.66rem;
+  color: var(--muted);
+}
+
+.depositFunnelQueue {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.depositFunnelQueue span {
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.depositFunnelQueue span.isWarn {
+  border-color: color-mix(in oklab, var(--gold) 42%, var(--line));
+  color: #f4d493;
+}
+
+.depositFunnelStages {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.depositFunnelStages li {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+  padding: 0.35rem 0.4rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: #14161b;
+}
+
+.depositFunnelStages li.branch-money {
+  border-top-color: color-mix(in oklab, var(--mint) 45%, var(--line));
+}
+
+.depositFunnelStages li.branch-skins {
+  border-top-color: color-mix(in oklab, var(--gold) 45%, var(--line));
+}
+
+.depositFunnelStages span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.62rem;
+  color: var(--muted);
+}
+
+.depositFunnelStages b {
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.depositFunnelStages em {
+  font-style: normal;
+  font-size: 0.6rem;
+  color: var(--ink-dim);
+}
+
+.depositFunnelStages small {
+  font-size: 0.56rem;
+  color: var(--muted);
+}
+
+.depositFunnelStages progress {
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: #1d2027;
+  accent-color: var(--mint);
+}
+
+.depositFunnelStages li.branch-skins progress {
+  accent-color: var(--gold);
+}
+
+.depositFunnelSources {
+  overflow-x: auto;
+}
+
+.depositFunnelSources table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.65rem;
+}
+
+.depositFunnelSources th,
+.depositFunnelSources td {
+  padding: 0.28rem 0.35rem;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.depositFunnelSources th:first-child,
+.depositFunnelSources td:first-child {
+  text-align: left;
+}
+
+.depositFunnelSources th {
+  font-weight: 700;
+  font-size: 0.58rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ── Пакетная очередь депозитов ── */
+.depositAdminBulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-block-end: 0.55rem;
+  padding: 0.5rem 0.55rem;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: #101216;
+}
+
+.depositAdminBulk > span {
+  font-size: 0.66rem;
+  color: var(--muted);
+}
+
+.depositAdminBulk .adminNoteInput {
+  flex: 1 1 190px;
+  min-height: 32px;
+  min-width: 140px;
+}
+
+.depositAdminMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  font-size: 0.62rem;
+  color: var(--muted);
+}
+
+.depositAdminMeta > span {
+  padding: 1px 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+}
+
+.depositAdminMeta > span.isWarn {
+  border-color: color-mix(in oklab, var(--gold) 42%, var(--line));
+  color: #f4d493;
+}
+
+.depositRisk {
+  font-variant-numeric: tabular-nums;
+}
+
+.depositRisk.risk-medium {
+  border-color: color-mix(in oklab, var(--gold) 45%, var(--line)) !important;
+  color: #f4d493 !important;
+}
+
+.depositRisk.risk-high,
+.depositRisk.risk-critical {
+  border-color: color-mix(in oklab, var(--danger) 50%, var(--line)) !important;
+  color: #ffb3a9 !important;
+}
+
+.depositRiskReasons {
+  margin: 0;
+  font-size: 0.6rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.depositAdminHead input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--mint);
+}
+
+.depositCheckPlaceholder {
+  width: 16px;
+  height: 16px;
+}
+
+@media (max-width: 760px) {
+  .depositSteps,
+  .depositFunnelStages {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .depositUserHead b {
+    margin-inline-start: 0;
+  }
+
+  .depositAdminBulk .adminNoteInput {
+    flex-basis: 100%;
+  }
+}
+
 .spin {
   animation: bubsSpin 900ms linear infinite;
 }

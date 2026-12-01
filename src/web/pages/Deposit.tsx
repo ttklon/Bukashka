@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CreditCard, Landmark, Loader2, Lock, RefreshCw, Wallet } from 'lucide-react';
-import type { Invoice, SkinDeposit, SteamAsset } from '../../shared/types.ts';
+import type { DepositStage, Invoice, SkinDeposit, SteamAsset } from '../../shared/types.ts';
+import type { DepositTimeline } from '../../shared/deposit-status.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { rubToCrypto } from '../../shared/crypto.ts';
@@ -33,6 +34,7 @@ type Tab = 'balance' | 'skins';
 type PaymentProvider = 'yookassa' | 'cryptopay';
 type ProviderInfo = { id: PaymentProvider; configured: boolean; label: string; asset?: string; rubPerUnit?: number };
 type PricedAsset = SteamAsset & { price: number; matched: boolean };
+type DepositView = SkinDeposit & { timeline: DepositTimeline };
 
 function statusClass(status: string) {
   return status === 'paid' || status === 'accepted' ? 'ok' : status === 'cancelled' || status === 'rejected' ? 'bad' : 'wait';
@@ -53,10 +55,41 @@ export function Deposit() {
 
   const [assets, setAssets] = useState<PricedAsset[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
-  const [deposits, setDeposits] = useState<SkinDeposit[]>([]);
+  const [deposits, setDeposits] = useState<DepositView[]>([]);
   const [skinLoading, setSkinLoading] = useState(false);
   const [skinError, setSkinError] = useState<string | null>(null);
   const polling = useRef<number | null>(null);
+  const sourceRef = useRef('direct');
+
+  /** Канал нужен воронке, но он не влияет на баланс или шансы. */
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const fromUrl = params.get('utm_source') || params.get('ref');
+      if (fromUrl) localStorage.setItem('bubs_deposit_source', fromUrl);
+      sourceRef.current = fromUrl || localStorage.getItem('bubs_deposit_source') || 'direct';
+    } catch {
+      sourceRef.current = 'direct';
+    }
+  }, []);
+
+  const track = useCallback(
+    (stage: DepositStage, payload: { amount?: number; items?: number } = {}) => {
+      if (!user) return;
+      void api
+        .post('/api/me/deposit-intent', { stage, source: sourceRef.current, ...payload })
+        .catch(() => {
+          /* аналитика не должна мешать оплате */
+        });
+    },
+    [user],
+  );
+
+  useEffect(() => {
+    if (user) track('page_view');
+    // Один просмотр на вход: повторный mount не должен раздувать воронку.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   const loadInvoices = useCallback(async () => {
     if (!user) return;
@@ -71,7 +104,7 @@ export function Deposit() {
   const loadDeposits = useCallback(async () => {
     if (!user) return;
     try {
-      const data = await api.get<{ deposits: SkinDeposit[] }>('/api/deposits');
+      const data = await api.get<{ deposits: DepositView[] }>('/api/deposits');
       setDeposits(data.deposits);
     } catch {
       /* гость */
@@ -188,6 +221,7 @@ export function Deposit() {
       const data = await api.get<{ assets: PricedAsset[] }>('/api/steam/inventory');
       setAssets(data.assets);
       setSelected([]);
+      track('inventory_loaded', { items: data.assets.length });
     } catch (error) {
       setSkinError(error instanceof ApiError ? error.message : 'Steam не ответил');
     } finally {
@@ -206,7 +240,10 @@ export function Deposit() {
     }
     setBusy(true);
     try {
-      const data = await api.post<{ deposit: SkinDeposit }>('/api/deposits', { assetIds: selected });
+      const data = await api.post<{ deposit: SkinDeposit }>('/api/deposits', {
+        assetIds: selected,
+        source: sourceRef.current,
+      });
       toast(`Заявка на ${data.deposit.items.length} предметов создана`, 'ok');
       setSelected([]);
       void loadDeposits();
@@ -238,10 +275,26 @@ export function Deposit() {
       </div>
 
       <div className="depositTabs" role="tablist" aria-label="Способ пополнения">
-        <button role="tab" aria-selected={tab === 'balance'} className={tab === 'balance' ? 'isOn' : ''} onClick={() => setTab('balance')}>
+        <button
+          role="tab"
+          aria-selected={tab === 'balance'}
+          className={tab === 'balance' ? 'isOn' : ''}
+          onClick={() => {
+            setTab('balance');
+            track('method_selected', { amount });
+          }}
+        >
           Деньги
         </button>
-        <button role="tab" aria-selected={tab === 'skins'} className={tab === 'skins' ? 'isOn' : ''} onClick={() => setTab('skins')}>
+        <button
+          role="tab"
+          aria-selected={tab === 'skins'}
+          className={tab === 'skins' ? 'isOn' : ''}
+          onClick={() => {
+            setTab('skins');
+            track('method_selected');
+          }}
+        >
           Скины из Steam
         </button>
       </div>
@@ -291,7 +344,14 @@ export function Deposit() {
 
               <div className="amountRow">
                 {PRESETS.map((value) => (
-                  <button key={value} aria-pressed={amount === value} onClick={() => setAmount(value)}>
+                  <button
+                    key={value}
+                    aria-pressed={amount === value}
+                    onClick={() => {
+                      setAmount(value);
+                      track('amount_selected', { amount: value });
+                    }}
+                  >
                     {money(value)}
                   </button>
                 ))}
@@ -515,13 +575,16 @@ export function Deposit() {
                       <button
                         key={asset.assetId}
                         className={`skinCard${active ? ' isOn' : ''}${disabled ? ' isDisabled' : ''}`}
-                        onClick={() =>
+                        onClick={() => {
+                          if (!active && selected.length === 0) {
+                            track('items_selected', { amount: asset.price, items: 1 });
+                          }
                           setSelected((current) =>
                             current.includes(asset.assetId)
                               ? current.filter((id) => id !== asset.assetId)
                               : [...current, asset.assetId],
-                          )
-                        }
+                          );
+                        }}
                         disabled={disabled}
                         aria-pressed={active}
                         title={disabled ? 'Нет в каталоге — не принимаем' : asset.marketHashName}
@@ -536,6 +599,7 @@ export function Deposit() {
                 <div className="skinFoot">
                   <span>
                     выбрано <b>{selected.length}</b> · <Coins value={selectedValue} size={11} />
+                    {selectedValue > 0 && selectedValue < 10 && <em className="depositMinHint"> минимум 10 капель</em>}
                   </span>
                   <button className="btn btnGreen" onClick={() => void createDeposit()} disabled={busy || selected.length === 0}>
                     Отправить заявку
@@ -556,21 +620,44 @@ export function Deposit() {
                   <RefreshCw size={13} /> Обновить
                 </button>
               </div>
-              <ul className="invoiceList">
+              <ul className="depositUserList">
                 {deposits.map((deposit) => (
-                  <li className="invoiceRow" key={deposit.id}>
-                    <code>{deposit.id.slice(0, 8)}</code>
-                    <span>{new Date(deposit.createdAt).toLocaleString('ru-RU')}</span>
-                    <span>{deposit.items.length} шт.</span>
-                    <span className={`statusPill ${statusClass(deposit.status)}`}>{DEPOSIT_STATUS[deposit.status]}</span>
-                    <b>
-                      <Coins value={deposit.totalValue} size={11} />
-                    </b>
+                  <li className={`depositUserRow status-${deposit.status}`} key={deposit.id}>
+                    <div className="depositUserHead">
+                      <code>{deposit.id.slice(0, 8)}</code>
+                      <span>{new Date(deposit.createdAt).toLocaleString('ru-RU')}</span>
+                      <span>{deposit.items.length} шт.</span>
+                      <span className={`statusPill ${statusClass(deposit.status)}`}>{DEPOSIT_STATUS[deposit.status]}</span>
+                      <b>
+                        <Coins value={deposit.totalValue} size={11} />
+                      </b>
+                    </div>
+                    <ol className="depositSteps" aria-label="Этапы заявки">
+                      {deposit.timeline.steps.map((step) => (
+                        <li key={step.key} className={`depositStep is-${step.state}`}>
+                          <span className="depositStepDot" aria-hidden="true" />
+                          <div>
+                            <b>{step.label}</b>
+                            <p>{step.detail}</p>
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
+                    <p className={`depositEta${deposit.timeline.stale ? ' isWarn' : ''}`}>
+                      {deposit.timeline.etaLabel} · {deposit.timeline.etaDetail}
+                      {deposit.timeline.stale && (
+                        <>
+                          {' '}
+                          <Link to="/support">Написать в поддержку</Link>
+                        </>
+                      )}
+                    </p>
                   </li>
                 ))}
               </ul>
               <p className="historyHint">
                 Предметы попадают в инвентарь только после подтверждения обмена. До этого они остаются в Steam.
+                Мы не просим пароль Steam и не просим переводить предметы «на доверии» вне обмена.
               </p>
             </section>
           )}

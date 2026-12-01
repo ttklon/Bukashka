@@ -29,6 +29,9 @@ import type {
   WithdrawalStatus,
   CaseStat,
   FairReceipt,
+  DepositIntent,
+  DepositStage,
+  SkinDeposit,
 } from '../shared/types.ts';
 import {
   canonicalItem,
@@ -76,6 +79,9 @@ import {
   withdrawalValue,
 } from '../shared/withdraw-bundle.ts';
 import { caseMastery } from '../shared/case-mastery.ts';
+import { buildDepositFunnel } from '../shared/deposit-funnel.ts';
+import { depositTimeline, depositReviewHours } from '../shared/deposit-status.ts';
+import { depositRiskScore } from '../shared/deposit-risk.ts';
 import { maskIp } from '../shared/sessions.ts';
 import { buildWithdrawFunnel, withdrawFunnelAlert } from '../shared/withdraw-funnel.ts';
 import {
@@ -179,6 +185,9 @@ import {
   inventoryItemByUid,
   saveBattle,
   saveDeposit,
+  saveDepositDecision,
+  recordDepositIntent,
+  allDepositIntents,
   savePromo,
   saveInvoice,
   createUser,
@@ -2557,6 +2566,14 @@ function settleInvoice(invoiceId: string) {
   invoice.status = 'paid';
   invoice.paidAt = new Date().toISOString();
   counters.invoicesPaid += 1;
+  recordDepositIntent({
+    userId: user.id,
+    stage: 'invoice_paid',
+    amount: invoice.amount,
+    source: invoice.source ?? user.refSource ?? 'direct',
+    ref: invoice.id,
+    at: invoice.paidAt,
+  });
   applyBalance(user, invoice.amount, 'deposit', `пополнение · ${invoice.provider}`, invoice.id);
   user.depositedTotal += invoice.amount;
   addHistory(user, {
@@ -2672,7 +2689,11 @@ app.post('/api/wallet/invoices', async (req, reply) => {
   if (selfExcluded(user)) {
     return reply.status(403).send({ error: 'Пополнения выключены на время паузы', code: 'self_excluded' });
   }
-  const { amount, provider: rawProvider } = (req.body ?? {}) as { amount?: number; provider?: unknown };
+  const { amount, provider: rawProvider, source: rawSource } = (req.body ?? {}) as {
+    amount?: number;
+    provider?: unknown;
+    source?: unknown;
+  };
   const requested: PaymentProvider = rawProvider === 'cryptopay' ? 'cryptopay' : rawProvider === 'yookassa' ? 'yookassa' : preferredProvider();
   if (!providerReady(requested)) {
     return reply.status(503).send({
@@ -2681,7 +2702,8 @@ app.post('/api/wallet/invoices', async (req, reply) => {
     });
   }
   const value = Math.min(50_000, Math.max(100, Math.round(Number(amount) || 1000)));
-  const invoice = createInvoice(user.id, value, requested);
+  const source = normalizeDepositSource(rawSource, user.refSource);
+  const invoice = createInvoice(user.id, value, requested, source);
   if (requested === 'cryptopay') {
     const { invoice: crypto, error } = await createCryptoInvoice({
       invoiceId: invoice.id,
@@ -2698,6 +2720,13 @@ app.post('/api/wallet/invoices', async (req, reply) => {
     invoice.providerAmount = crypto.amount;
     invoice.providerAsset = crypto.asset;
     saveInvoice(invoice);
+    recordDepositIntent({
+      userId: user.id,
+      stage: 'invoice_created',
+      amount: value,
+      source,
+      ref: invoice.id,
+    });
     return {
       invoice,
       provider: requested,
@@ -2720,6 +2749,13 @@ app.post('/api/wallet/invoices', async (req, reply) => {
   invoice.providerId = payment.id;
   invoice.confirmationUrl = payment.confirmationUrl;
   saveInvoice(invoice);
+  recordDepositIntent({
+    userId: user.id,
+    stage: 'invoice_created',
+    amount: value,
+    source,
+    ref: invoice.id,
+  });
   return { invoice, provider: requested, payUrl: payment.confirmationUrl ?? null, configured: true };
 });
 
@@ -2874,6 +2910,107 @@ app.get('/api/admin/invoices', async (req, reply) => {
 /* ─────────────────────────── депозит скинов из Steam ─────────────────────────── */
 
 const DEPOSIT_MAX_ITEMS = 20;
+
+/** Верх воронки пишет клиент; деньги и приём скинов — только сервер. */
+const CLIENT_DEPOSIT_STAGES = new Set<DepositStage>([
+  'page_view',
+  'amount_selected',
+  'method_selected',
+  'inventory_loaded',
+  'items_selected',
+]);
+
+function normalizeDepositSource(raw: unknown, fallback?: string | null): string {
+  const text = String(raw ?? fallback ?? 'direct')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return text.slice(0, 32) || 'direct';
+}
+
+function depositQueueAhead(deposit: SkinDeposit): number {
+  const created = new Date(deposit.createdAt).getTime();
+  if (!Number.isFinite(created)) return 0;
+  return allDeposits().filter((entry) => {
+    if (entry.id === deposit.id || entry.status !== 'pending') return false;
+    const at = new Date(entry.createdAt).getTime();
+    return Number.isFinite(at) && at < created;
+  }).length;
+}
+
+/** Игроку не показываем внутренний скор и причины: только этапы и срок. */
+function publicDeposit(deposit: SkinDeposit): Omit<SkinDeposit, 'risk'> {
+  const { risk: _risk, ...visible } = deposit;
+  return visible;
+}
+
+function depositViewsFor(userId: string) {
+  const all = allDeposits();
+  const reviewHours = depositReviewHours(all);
+  return depositsFor(userId).map((deposit) => {
+    const queueAhead = deposit.status === 'pending' ? depositQueueAhead(deposit) : 0;
+    return {
+      ...publicDeposit(deposit),
+      timeline: depositTimeline({
+        status: deposit.status,
+        createdAt: deposit.createdAt,
+        updatedAt: deposit.updatedAt,
+        note: deposit.note,
+        queueAhead,
+        reviewHours,
+      }),
+    };
+  });
+}
+
+function depositQueueSummary() {
+  const pending = allDeposits().filter((deposit) => deposit.status === 'pending');
+  const now = Date.now();
+  const ages = pending
+    .map((deposit) => (now - new Date(deposit.createdAt).getTime()) / 3_600_000)
+    .filter((value) => Number.isFinite(value) && value >= 0);
+  return {
+    pending: pending.length,
+    stale: pending.filter((deposit) => now - new Date(deposit.createdAt).getTime() >= 24 * 3_600_000).length,
+    highRisk: pending.filter((deposit) => (deposit.risk?.score ?? 0) >= 40).length,
+    oldestHours: ages.length ? Math.round(Math.max(...ages) * 10) / 10 : 0,
+  };
+}
+
+function depositRiskFor(user: User, value: number) {
+  const previous = allDeposits().filter((deposit) => deposit.userId === user.id);
+  return depositRiskScore({
+    ageDays: accountAgeDays(user),
+    sameIpAccounts: sameIpCount(user, allUsers()),
+    pendingDeposits: previous.filter((deposit) => deposit.status === 'pending').length,
+    rejectedDeposits: previous.filter((deposit) => deposit.status === 'rejected').length,
+    value,
+    depositedTotal: user.depositedTotal,
+    kycStatus: user.kyc?.status ?? 'none',
+    selfExcluded: selfExcluded(user),
+  });
+}
+
+function recordDepositEvent(
+  user: User,
+  stage: DepositStage,
+  input: { amount?: number; items?: number; source?: string | null; ref?: string | null } = {},
+) {
+  try {
+    recordDepositIntent({
+      userId: user.id,
+      stage,
+      amount: input.amount,
+      items: input.items,
+      source: normalizeDepositSource(input.source, user.refSource),
+      ref: input.ref ?? null,
+    });
+  } catch (error) {
+    // Аналитика не должна ронять создание счёта или заявки.
+    console.warn('[deposit-funnel] не удалось записать шаг', error);
+  }
+}
 /** Предметы, по которым прямо сейчас идёт проверка инвентаря: два параллельных запроса не создадут дубль. */
 const depositAssetsInFlight = new Set<string>();
 
@@ -2927,7 +3064,7 @@ app.post('/api/deposits', async (req, reply) => {
     return reply.status(403).send({ error: 'На время паузы депозиты выключены', code: 'self_excluded' });
   }
   if (user.blocked) return reply.status(403).send({ error: 'Аккаунт заблокирован', code: 'blocked' });
-  const { assetIds } = (req.body ?? {}) as { assetIds?: string[] };
+  const { assetIds, source: rawSource } = (req.body ?? {}) as { assetIds?: string[]; source?: unknown };
   if (!Array.isArray(assetIds) || assetIds.length === 0 || assetIds.length > DEPOSIT_MAX_ITEMS) {
     return reply.status(400).send({ error: `От 1 до ${DEPOSIT_MAX_ITEMS} предметов`, code: 'bad_items' });
   }
@@ -3004,55 +3141,128 @@ app.post('/api/deposits', async (req, reply) => {
     if (totalValue < 10) {
       return reply.status(400).send({ error: 'Минимальная сумма депозита — 10 капель', code: 'below_minimum' });
     }
-    const deposit = createDeposit({ userId: user.id, items, totalValue });
+    const risk = depositRiskFor(user, totalValue);
+    const created = await createDeposit({
+      userId: user.id,
+      items,
+      totalValue,
+      risk,
+    });
+    if (!created.ok) {
+      return reply.status(409).send({
+        error: 'Предмет уже в другой заявке — обновите инвентарь',
+        code: 'already_deposited',
+      });
+    }
+    const deposit = created.deposit;
     counters.depositsCreated += 1;
+    recordDepositEvent(user, 'deposit_submitted', {
+      amount: totalValue,
+      items: items.length,
+      source: rawSource as string | undefined,
+      ref: deposit.id,
+    });
     addAudit({
       id: randomUUID(),
       at: new Date().toISOString(),
       actor: user.name,
       action: 'deposit_created',
       target: `${user.name} (${user.id.slice(0, 8)})`,
-      detail: `${items.length} шт. на ${totalValue}`,
+      detail: `${items.length} шт. на ${totalValue} · риск ${risk.score}`,
     });
-    return { deposit };
+    return { deposit: publicDeposit(deposit) };
   } finally {
     for (const assetId of reservedAssets) depositAssetsInFlight.delete(assetId);
   }
 });
 
+app.post('/api/me/deposit-intent', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { stage: rawStage, amount, items, source } = (req.body ?? {}) as {
+    stage?: unknown;
+    amount?: unknown;
+    items?: unknown;
+    source?: unknown;
+  };
+  const stage = String(rawStage ?? '') as DepositStage;
+  if (!CLIENT_DEPOSIT_STAGES.has(stage)) {
+    return reply.status(400).send({ error: 'Неизвестный шаг воронки', code: 'bad_stage' });
+  }
+  if (limited(`deposit-intent:${user.id}`, 30, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто', code: 'rate_limited' });
+  }
+  const intent = recordDepositIntent({
+    userId: user.id,
+    stage,
+    amount: Number(amount) || 0,
+    items: Number(items) || 0,
+    source: normalizeDepositSource(source, user.refSource),
+  });
+  return { ok: true, recorded: Boolean(intent), noAutoReminders: true };
+});
+
 app.get('/api/deposits', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
-  return { deposits: depositsFor(user.id) };
+  return { deposits: depositViewsFor(user.id) };
 });
 
 app.get('/api/admin/deposits', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const { status } = req.query as { status?: string };
+  const reviewHours = depositReviewHours(allDeposits());
   const rows = allDeposits()
     .filter((deposit) => (status ? deposit.status === status : true))
     .map((deposit) => {
       const owner = userById(deposit.userId);
+      const ageHours = Math.max(0, Math.round(((Date.now() - new Date(deposit.createdAt).getTime()) / 3_600_000) * 10) / 10);
       return {
         ...deposit,
         userName: owner?.name ?? '—',
         steamId: owner?.steamId ?? null,
         tradeUrl: owner?.tradeUrl ?? '',
+        ageHours: Number.isFinite(ageHours) ? ageHours : 0,
+        stale: deposit.status === 'pending' && ageHours >= 24,
+        queueAhead: deposit.status === 'pending' ? depositQueueAhead(deposit) : 0,
+        timeline: depositTimeline({
+          status: deposit.status,
+          createdAt: deposit.createdAt,
+          updatedAt: deposit.updatedAt,
+          note: deposit.note,
+          queueAhead: deposit.status === 'pending' ? depositQueueAhead(deposit) : 0,
+          reviewHours,
+        }),
       };
     })
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    .sort((a, b) => {
+      const pending = Number(b.status === 'pending') - Number(a.status === 'pending');
+      if (pending !== 0) return pending;
+      const risk = (b.risk?.score ?? 0) - (a.risk?.score ?? 0);
+      if (risk !== 0) return risk;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
   return { deposits: rows };
 });
 
-app.post('/api/admin/deposits/:id/accept', async (req, reply) => {
+app.get('/api/admin/deposit-funnel', async (req, reply) => {
   if (adminDenied(req, reply)) return;
-  const deposit = depositById((req.params as { id: string }).id);
-  if (!deposit) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
-  if (deposit.status !== 'pending') {
-    return reply.status(409).send({ error: 'Заявка уже обработана', code: 'bad_status' });
-  }
+  const { days } = req.query as { days?: string };
+  const report = buildDepositFunnel(allDepositIntents(), { days: Number(days) || 30 });
+  return {
+    generatedAt: new Date().toISOString(),
+    report,
+    queue: depositQueueSummary(),
+  };
+});
+
+async function acceptSkinDeposit(
+  deposit: SkinDeposit,
+  actor: string,
+): Promise<{ ok: true; credited: number } | { ok: false; code: 'bad_status' | 'no_user' }> {
+  if (deposit.status !== 'pending') return { ok: false, code: 'bad_status' };
   const user = userById(deposit.userId);
-  if (!user) return reply.status(404).send({ error: 'Пользователь не найден', code: 'no_user' });
+  if (!user) return { ok: false, code: 'no_user' };
 
   const at = new Date().toISOString();
   let credited = 0;
@@ -3089,40 +3299,121 @@ app.post('/api/admin/deposits/:id/accept', async (req, reply) => {
   updateUser(user);
   deposit.status = 'accepted';
   deposit.updatedAt = at;
+  await saveDepositDecision(deposit, false);
   counters.depositsAccepted += 1;
-  saveDeposit(deposit);
+  recordDepositEvent(user, 'deposit_accepted', {
+    amount: credited,
+    items: deposit.items.length,
+    ref: deposit.id,
+  });
   addAudit({
     id: randomUUID(),
     at,
-    actor: process.env.ADMIN_NAME ?? 'admin',
+    actor,
     action: 'deposit_accepted',
     target: `${user.name} (${user.id.slice(0, 8)})`,
     detail: `${deposit.items.length} шт. на ${credited}`,
   });
-  return { deposit, credited };
+  return { ok: true, credited };
+}
+
+async function rejectSkinDeposit(
+  deposit: SkinDeposit,
+  note: string | undefined,
+  actor: string,
+): Promise<{ ok: true } | { ok: false; code: 'bad_status' }> {
+  if (deposit.status !== 'pending') return { ok: false, code: 'bad_status' };
+  deposit.status = 'rejected';
+  deposit.updatedAt = new Date().toISOString();
+  if (note) deposit.note = note.slice(0, 200);
+  await saveDepositDecision(deposit, true);
+  addAudit({
+    id: randomUUID(),
+    at: deposit.updatedAt,
+    actor,
+    action: 'deposit_rejected',
+    target: deposit.id.slice(0, 8),
+    detail: note ?? '',
+  });
+  return { ok: true };
+}
+
+app.post('/api/admin/deposits/:id/accept', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const deposit = depositById((req.params as { id: string }).id);
+  if (!deposit) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
+  const result = await acceptSkinDeposit(deposit, process.env.ADMIN_NAME ?? 'admin');
+  if (!result.ok) {
+    return result.code === 'no_user'
+      ? reply.status(404).send({ error: 'Пользователь не найден', code: 'no_user' })
+      : reply.status(409).send({ error: 'Заявка уже обработана', code: 'bad_status' });
+  }
+  return { deposit: publicDeposit(deposit), credited: result.credited };
 });
 
 app.post('/api/admin/deposits/:id/reject', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const deposit = depositById((req.params as { id: string }).id);
   if (!deposit) return reply.status(404).send({ error: 'Заявка не найдена', code: 'not_found' });
-  if (deposit.status !== 'pending') {
-    return reply.status(409).send({ error: 'Заявка уже обработана', code: 'bad_status' });
-  }
   const { note } = (req.body ?? {}) as { note?: string };
-  deposit.status = 'rejected';
-  deposit.updatedAt = new Date().toISOString();
-  if (note) deposit.note = note.slice(0, 200);
-  saveDeposit(deposit);
+  const result = await rejectSkinDeposit(deposit, note, process.env.ADMIN_NAME ?? 'admin');
+  if (!result.ok) return reply.status(409).send({ error: 'Заявка уже обработана', code: 'bad_status' });
+  return { deposit: publicDeposit(deposit) };
+});
+
+/**
+ * Пакетная обработка очереди: владелец закрывает несколько обменов за раз.
+ * Каждая заявка обрабатывается отдельно и возвращает свой результат: одна
+ * ошибка не откатывает уже принятые. Максимум 20 — чтобы запрос не висел.
+ */
+app.post('/api/admin/deposits/bulk', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { ids, action, note } = (req.body ?? {}) as {
+    ids?: unknown;
+    action?: unknown;
+    note?: unknown;
+  };
+  if (action !== 'accept' && action !== 'reject') {
+    return reply.status(400).send({ error: 'action: accept или reject', code: 'bad_action' });
+  }
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 20) {
+    return reply.status(400).send({ error: 'От 1 до 20 заявок', code: 'bad_ids' });
+  }
+  const unique = [...new Set(ids.map(String))];
+  if (unique.length !== ids.length) {
+    return reply.status(400).send({ error: 'Заявки не должны повторяться', code: 'duplicate_ids' });
+  }
+  const actor = process.env.ADMIN_NAME ?? 'admin';
+  const results: { id: string; ok: boolean; credited?: number; code?: string }[] = [];
+  for (const id of unique) {
+    const deposit = depositById(id);
+    if (!deposit) {
+      results.push({ id, ok: false, code: 'not_found' });
+      continue;
+    }
+    try {
+      if (action === 'accept') {
+        const result = await acceptSkinDeposit(deposit, actor);
+        results.push(result.ok ? { id, ok: true, credited: result.credited } : { id, ok: false, code: result.code });
+      } else {
+        const result = await rejectSkinDeposit(deposit, typeof note === 'string' ? note : undefined, actor);
+        results.push(result.ok ? { id, ok: true } : { id, ok: false, code: result.code });
+      }
+    } catch (error) {
+      console.warn('[deposits] bulk', id, error);
+      results.push({ id, ok: false, code: 'save_failed' });
+    }
+  }
+  const done = results.filter((entry) => entry.ok).length;
   addAudit({
     id: randomUUID(),
-    at: deposit.updatedAt,
-    actor: process.env.ADMIN_NAME ?? 'admin',
-    action: 'deposit_rejected',
-    target: deposit.id.slice(0, 8),
-    detail: note ?? '',
+    at: new Date().toISOString(),
+    actor,
+    action: action === 'accept' ? 'deposits_bulk_accepted' : 'deposits_bulk_rejected',
+    target: `${done} из ${unique.length}`,
+    detail: unique.slice(0, 5).join(', '),
   });
-  return { deposit };
+  return { results, accepted: action === 'accept' ? done : 0, rejected: action === 'reject' ? done : 0 };
 });
 
 /* ─────────────────────────── открытие кейса ─────────────────────────── */
@@ -8424,6 +8715,22 @@ app.get('/metrics', async (req, reply) => {
   metric('bubs_battles_private_open', 'Открытые приватные лобби', 'gauge', [
     ['', allBattles().filter((battle) => battle.status === 'waiting' && battle.visibility === 'private').length],
   ]);
+  const depositQueue = depositQueueSummary();
+  metric('bubs_deposits_pending', 'Заявки на скины в ожидании', 'gauge', [['', depositQueue.pending]]);
+  metric('bubs_deposits_stale', 'Заявки на скины ждут больше 24 часов', 'gauge', [['', depositQueue.stale]]);
+  metric('bubs_deposits_high_risk', 'Заявки на скины с риском 40+', 'gauge', [['', depositQueue.highRisk]]);
+  const intentSince = Date.now() - 30 * 86_400_000;
+  const intentCounts = new Map<string, number>();
+  for (const intent of allDepositIntents()) {
+    if (new Date(intent.at).getTime() < intentSince) continue;
+    intentCounts.set(intent.stage, (intentCounts.get(intent.stage) ?? 0) + 1);
+  }
+  metric(
+    'bubs_deposit_intents_30d',
+    'События воронки пополнения за 30 дней',
+    'gauge',
+    [...intentCounts.entries()].map(([stage, count]) => [`{stage="${stage}"}`, count]),
+  );
   metric('bubs_kyc_pending', 'Заявки на проверку личности', 'gauge', [
     ['', users.filter((user) => user.kyc.status === 'pending').length],
   ]);
@@ -8934,7 +9241,11 @@ const PAGE_META: Record<string, { title: string; description: string }> = {
     title: 'Партнёрская программа — процент с депозита | BUBS DROP',
     description: 'Приводите игроков и получайте процент с их пополнений. UTM-метки, воронка по каналам и автоматические комиссии.',
   },
-  '/deposit': { title: 'Пополнение и приём скинов — BUBS DROP', description: 'Пополнение через ЮKassa и Crypto Pay (USDT TRC-20), а также приём скинов из Steam-инвентаря.' },
+  '/deposit': {
+    title: 'Пополнение скинами Steam и картой — BUBS DROP',
+    description:
+      'Пополнение через ЮKassa и Crypto Pay, приём скинов из Steam с ручной проверкой. Этапы, срок и статус каждой заявки; пароль Steam не нужен.',
+  },
   '/inventory': { title: 'Инвентарь и вывод — BUBS DROP', description: 'Ваши скины, история операций, вывод через Steam-обмен.' },
   '/guides': {
     title: 'Гайды по кейсам и проверке честности — BUBS DROP',
@@ -10441,7 +10752,8 @@ app.get('/api/admin/autopilot', async (req, reply) => {
     const created = new Date(entry.request.createdAt).getTime();
     return Number.isFinite(created) ? Math.max(max, (now.getTime() - created) / 3_600_000) : max;
   }, 0);
-  const pendingDeposits = allDeposits().filter((deposit) => deposit.status === 'pending').length;
+  const depositQueue = depositQueueSummary();
+  const pendingDeposits = depositQueue.pending;
   const openTickets = allTickets().filter((ticket) => ticket.status !== 'closed').length;
   const kycPending = everyone.filter((user) => user.kyc.status === 'pending').length;
   const ledger = jobStates.get('ledger')!;
@@ -10536,9 +10848,13 @@ app.get('/api/admin/autopilot', async (req, reply) => {
   if (pendingDeposits > 0) {
     alerts.push({
       id: 'deposits',
-      level: 'amber',
-      title: `Скинов на приём: ${pendingDeposits}`,
-      detail: 'Проверьте депозиты: игрок ждёт зачисления, пока предмет не подтверждён.',
+      level: depositQueue.stale > 0 ? 'red' : 'amber',
+      title:
+        depositQueue.stale > 0
+          ? `Депозиты: ${depositQueue.stale} ждут больше суток`
+          : `Скинов на приём: ${pendingDeposits}`,
+      detail: `В очереди ${pendingDeposits}, старейшая ${depositQueue.oldestHours} ч, риск 40+ у ${depositQueue.highRisk}. Пакетная проверка — в разделе «Депозиты».`,
+      to: '#admin-deposits',
     });
   }
   if (kycPending > 0) {

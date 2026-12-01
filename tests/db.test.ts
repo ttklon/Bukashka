@@ -69,6 +69,7 @@ function emptySnapshot(): Persisted {
     seeds: {},
     invoices: [],
     deposits: [],
+    depositIntents: [],
     tickets: [],
     battles: [],
   };
@@ -83,7 +84,19 @@ test('схема применяется целиком', () => {
     "select table_name from information_schema.tables where table_schema = 'public' order by table_name",
   ) as { table_name: string }[];
   const names = tables.map((row) => row.table_name);
-  for (const expected of ['users', 'sessions', 'server_seeds', 'invoices', 'skin_deposits', 'tickets', 'battles', 'feed_events', 'audit_log']) {
+  for (const expected of [
+    'users',
+    'sessions',
+    'server_seeds',
+    'invoices',
+    'skin_deposits',
+    'deposit_claims',
+    'deposit_intents',
+    'tickets',
+    'battles',
+    'feed_events',
+    'audit_log',
+  ]) {
     assert.ok(names.includes(expected), `нет таблицы ${expected}`);
   }
 });
