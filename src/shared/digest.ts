@@ -27,6 +27,8 @@ export interface OwnerDigestInput {
   pendingDeposits: number;
   kycPending: number;
   openTickets: number;
+  /** Факт по выдачам: медиана и хвост; пустая строка не печатается. */
+  withdrawEtaStatus?: string;
   /** Строки здоровья: OG, леджер, серия. Пустые не печатаются. */
   ogStatus?: string;
   ledgerStatus?: string;
@@ -82,6 +84,8 @@ export function buildOwnerDigest(input: OwnerDigestInput): string {
     '',
     `очередь: вывод ${n(input.pendingWithdrawals)} (${hours(input.oldestWithdrawalHours)} ч) · скины ${n(input.pendingDeposits)} · KYC ${n(input.kycPending)} · тикеты ${n(input.openTickets)}`,
   );
+  const payoutLine = String(input.withdrawEtaStatus ?? '').trim();
+  if (payoutLine) lines.push(payoutLine);
   const alerts = (input.alerts ?? []).map((alert) => String(alert).trim()).filter(Boolean).slice(0, 3);
   if (alerts.length) {
     lines.push('');

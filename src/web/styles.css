@@ -21532,3 +21532,257 @@ html.isStreamOverlay body {
   color: var(--muted);
   font-size: 0.62rem;
 }
+
+/* P22: активный раздел админки и сохранённые сравнения */
+.adminJump a.isOn {
+  color: var(--bg);
+  background: var(--mint);
+}
+
+.adminJumpHint {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 0.35rem;
+  color: var(--muted);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  border-inline-start: 1px solid var(--line-soft);
+}
+
+.adminLazyError .errorScreen {
+  margin-block: 0.5rem;
+}
+
+.ogHistory {
+  display: grid;
+  gap: 0.4rem;
+  margin-block: 0.65rem;
+  padding: 0.55rem 0.6rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg-lift);
+}
+
+.ogHistoryHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ogHistoryHead > div {
+  display: grid;
+  gap: 0.08rem;
+}
+
+.ogHistoryHead b {
+  font-size: 0.72rem;
+}
+
+.ogHistoryHead span {
+  color: var(--muted);
+  font-size: 0.55rem;
+}
+
+.ogHistoryAlert {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  padding: 0.32rem 0.4rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  font-size: 0.57rem;
+}
+
+.ogHistoryAlert b {
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.5rem;
+}
+
+.ogHistoryAlert.is-amber {
+  border-color: color-mix(in oklab, var(--amber) 40%, var(--line-soft));
+  background: color-mix(in oklab, var(--amber) 7%, var(--surface));
+}
+
+.ogHistoryAlert.is-ok b {
+  color: var(--mint);
+}
+
+.ogHistoryRows {
+  display: grid;
+  gap: 0.12rem;
+}
+
+.ogHistoryRow {
+  display: grid;
+  grid-template-columns: 92px 38px 58px minmax(0, 1fr) 44px;
+  gap: 0.35rem;
+  align-items: center;
+  padding: 0.18rem 0.22rem;
+  border-bottom: 1px dashed var(--line-soft);
+  font-size: 0.55rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ogHistoryRow b {
+  color: var(--ink);
+}
+
+.ogHistoryRow .isOk {
+  color: var(--mint);
+}
+
+.ogHistoryRow .isWarn {
+  color: var(--amber);
+}
+
+.ogHistoryRow em {
+  color: var(--muted);
+  font-style: normal;
+  text-align: end;
+}
+
+.ledgerCauses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-block: 0.3rem 0.1rem;
+}
+
+.ledgerCauses > span {
+  padding: 0.2rem 0.38rem;
+  border: 1px solid color-mix(in oklab, var(--amber) 30%, var(--line-soft));
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--amber) 6%, var(--bg-lift));
+  color: var(--muted);
+  font-size: 0.52rem;
+}
+
+.ledgerCauses b {
+  color: var(--ink);
+}
+
+.ledgerCauseTag {
+  display: inline-block;
+  margin-inline-start: 0.3rem;
+  padding: 0.02rem 0.25rem;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--mint) 12%, transparent);
+  color: var(--mint);
+  font-size: 0.48rem;
+  font-style: normal;
+}
+
+.casePresetBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  margin-block: 0.45rem;
+  padding: 0.35rem;
+  border: 1px dashed var(--line-soft);
+  border-radius: var(--r-xs);
+}
+
+.casePresetBar > input {
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 0.24rem 0.4rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-xs);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 0.58rem;
+}
+
+.casePresetBar > span {
+  color: var(--muted);
+  font-size: 0.52rem;
+}
+
+.casePresetChip {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.casePresetChip > button {
+  padding: 0.2rem 0.45rem;
+  color: var(--ink);
+  font-size: 0.54rem;
+}
+
+.casePresetChip > button:hover {
+  background: color-mix(in oklab, var(--mint) 10%, transparent);
+}
+
+.casePresetChip .casePresetDelete {
+  color: var(--muted);
+  border-inline-start: 1px solid var(--line-soft);
+}
+
+.caseCompareWarning {
+  color: var(--amber) !important;
+}
+
+.withdrawEtaStat {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem 0.8rem;
+  flex-wrap: wrap;
+  margin-block-end: 0.4rem;
+  padding: 0.38rem 0.5rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+}
+
+.withdrawEtaStat.is-observed {
+  border-color: color-mix(in oklab, var(--mint) 32%, var(--line-soft));
+}
+
+.withdrawEtaStat > div {
+  display: grid;
+  gap: 0.05rem;
+}
+
+.withdrawEtaStat span {
+  color: var(--muted);
+  font-size: 0.5rem;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+
+.withdrawEtaStat b {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.withdrawEtaStat p {
+  flex: 1 1 220px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.55rem;
+}
+
+@media (max-width: 560px) {
+  .ogHistoryRow {
+    grid-template-columns: 78px 32px 48px minmax(0, 1fr);
+  }
+
+  .ogHistoryRow em {
+    display: none;
+  }
+
+  .adminJumpHint {
+    display: none;
+  }
+}

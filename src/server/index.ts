@@ -59,6 +59,7 @@ import {
 import { duplicateName, findRevision, planRollback, pushRevision } from '../shared/case-versions.ts';
 import { caseExportPayload, parseCaseCsv, parseCasesJson } from '../shared/case-import.ts';
 import { compareCaseSimulations } from '../shared/case-compare.ts';
+import { planComparePreset, type ComparePreset } from '../shared/compare-preset.ts';
 import { CURRENCY } from '../shared/currency.ts';
 import { csvCell, csvText } from '../shared/csv.ts';
 import type { PublicProfileView } from '../shared/public-profile.ts';
@@ -85,6 +86,7 @@ import {
 } from '../shared/ledger-history.ts';
 import { ledgerTrend } from '../shared/ledger-trend.ts';
 import { planLedgerRepair } from '../shared/ledger-repair.ts';
+import { diagnoseLedgerGap, summariseLedgerCauses } from '../shared/ledger-diagnosis.ts';
 import { streakCostAlert } from '../shared/streak.ts';
 import {
   assignExperiment,
@@ -95,6 +97,8 @@ import {
 } from '../shared/experiments.ts';
 import { auditSeo, parseSeoHead } from '../shared/seo.ts';
 import { validateOwnPageUrl } from '../shared/og-fetch.ts';
+import { summariseOgHistory, type OgRun } from '../shared/og-history.ts';
+import { payoutEtaStats, type PayoutEtaMode } from '../shared/payout-eta.ts';
 import {
   DEFAULT_ECONOMY,
   caseMargin,
@@ -577,6 +581,10 @@ const EXPERIMENT_DECISIONS_KEY = 'experiment_decisions';
 const CUSTOM_TEMPLATES_KEY = 'custom_case_templates';
 const CUSTOM_TEMPLATE_LIMIT = 20;
 const OG_LAST_BATCH_KEY = 'og_last_batch';
+const OG_HISTORY_KEY = 'og_history';
+const OG_HISTORY_LIMIT = 14;
+const CASE_COMPARE_PRESETS_KEY = 'case_compare_presets';
+const CASE_COMPARE_PRESETS_LIMIT = 12;
 
 function customCasesSetting(): CustomCaseSpec[] {
   const value = getSetting<CustomCaseSpec[]>(CUSTOM_CASES_KEY);
@@ -3222,18 +3230,44 @@ const WITHDRAW_MAX_ACTIVE = Number(process.env.WITHDRAW_MAX_ACTIVE ?? 3);
 const WITHDRAW_HOLD_HOURS = Number(process.env.WITHDRAW_HOLD_HOURS ?? 0);
 /** Ориентир обработки после очереди; 0 — честно «срок не обещаем». */
 const WITHDRAW_ETA_HOURS = Number(process.env.WITHDRAW_ETA_HOURS ?? 48);
+/**
+ * rule — показывать только правило владельца; auto — после 10 выдач заменить
+ * медианой факта; observed — доверять факту с трёх выдач (для стенда).
+ * Срок 0 (нет обещания) не подменяется никогда.
+ */
+const WITHDRAW_ETA_MODE: PayoutEtaMode =
+  process.env.WITHDRAW_ETA_MODE === 'rule' || process.env.WITHDRAW_ETA_MODE === 'observed'
+    ? (process.env.WITHDRAW_ETA_MODE as PayoutEtaMode)
+    : 'auto';
 const WITHDRAW_MIN_DEPOSIT = Number(process.env.WITHDRAW_MIN_DEPOSIT ?? 0);
 /** Порог, с которого вывод требует проверки личности (0 — выключено). */
 const KYC_THRESHOLD = Math.max(0, Number(process.env.KYC_THRESHOLD ?? 0));
 
 type ActiveWithdrawal = WithdrawalRequest;
 
+/** Факт по всем завершённым выдачам: медиана и p90, без имён и сумм. */
+function payoutEtaNow() {
+  return payoutEtaStats(
+    allUsers().flatMap((user) => user.withdrawals),
+    { configuredHours: WITHDRAW_ETA_HOURS, mode: WITHDRAW_ETA_MODE },
+  );
+}
+
 function withdrawalRules() {
+  const eta = payoutEtaNow();
   return {
     minValue: WITHDRAW_MIN,
     maxActive: WITHDRAW_MAX_ACTIVE,
     holdHours: WITHDRAW_HOLD_HOURS,
-    etaHours: WITHDRAW_ETA_HOURS,
+    /** Эффективный срок: правило или медиана, если выборка достаточная. */
+    etaHours: eta.effectiveHours,
+    etaConfiguredHours: eta.configuredHours,
+    etaSource: eta.source,
+    etaSample: eta.sample,
+    etaMedianHours: eta.medianHours,
+    etaP90Hours: eta.p90Hours,
+    etaBreaches: eta.breaches,
+    etaBreachRate: eta.breachRate,
     minDeposit: WITHDRAW_MIN_DEPOSIT,
     kycThreshold: KYC_THRESHOLD,
   };
@@ -3392,6 +3426,7 @@ app.post('/api/withdrawals/:id/cancel', async (req, reply) => {
   }
   request.status = 'cancelled';
   request.updatedAt = new Date().toISOString();
+  request.cancelledAt = request.updatedAt;
   returnWithdrawalItem(user, request);
   addHistory(user, {
     id: randomUUID(),
@@ -6504,6 +6539,9 @@ function simulationPayload(
     ...simulation,
     rtp: Math.round(check.rtp * 1000) / 10,
     suggestedPrice: suggested,
+    /** Почему RTP ниже цели: дешёвый набор, минимум цены, мало предметов. */
+    warnings: check.warnings,
+    targetRtp: Math.round(check.target * 1000) / 10,
   };
 }
 
@@ -6553,10 +6591,71 @@ app.post('/api/admin/cases/custom/compare', async (req, reply) => {
     left,
     right,
     comparison: compareCaseSimulations(
-      { name: left.name, rtp: left.rtp, simulation: left },
-      { name: right.name, rtp: right.rtp, simulation: right },
+      { name: left.name, rtp: left.rtp, targetRtp: left.targetRtp, warnings: left.warnings, simulation: left },
+      { name: right.name, rtp: right.rtp, targetRtp: right.targetRtp, warnings: right.warnings, simulation: right },
     ),
   };
+});
+
+function comparePresets(): ComparePreset[] {
+  const raw = getSetting<ComparePreset[]>(CASE_COMPARE_PRESETS_KEY);
+  return Array.isArray(raw) ? raw.slice(0, CASE_COMPARE_PRESETS_LIMIT) : [];
+}
+
+app.get('/api/admin/cases/custom/compare/presets', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return { presets: comparePresets(), limit: CASE_COMPARE_PRESETS_LIMIT };
+});
+
+/** Сохранённое сравнение: два состава, цена, прокрутки и сид. Не влияет на RTP. */
+app.post('/api/admin/cases/custom/compare/presets', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  if (limited(`case-preset:${req.ip}`, 20, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const list = comparePresets();
+  const wantedId = String(body.id ?? '').trim();
+  const existing = wantedId ? list.find((entry) => entry.id === wantedId) : undefined;
+  if (!existing && list.length >= CASE_COMPARE_PRESETS_LIMIT) {
+    return reply.status(409).send({ error: `Лимит ${CASE_COMPARE_PRESETS_LIMIT} сохранённых сравнений`, code: 'limit' });
+  }
+  const id = existing?.id ?? `cmp-${randomUUID().slice(0, 8)}`;
+  const planned = planComparePreset(body, new Date().toISOString(), process.env.ADMIN_NAME ?? 'admin', id);
+  if (!planned.ok) return reply.status(400).send({ error: planned.error, code: planned.code });
+  const preset: ComparePreset = {
+    ...planned.preset,
+    createdAt: existing?.createdAt ?? planned.preset.createdAt,
+  };
+  const next = existing ? list.map((entry) => (entry.id === preset.id ? preset : entry)) : [...list, preset];
+  saveSetting(CASE_COMPARE_PRESETS_KEY, next);
+  addAudit({
+    id: randomUUID(),
+    at: preset.updatedAt,
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: existing ? 'case_compare_preset_updated' : 'case_compare_preset_saved',
+    target: `${preset.name} (${preset.id})`,
+    detail: `${preset.leftItemIds.length} против ${preset.rightItemIds.length} · ${preset.rolls} прокруток · цена ${preset.price}`,
+  });
+  return { ok: true, preset, presets: next };
+});
+
+app.post('/api/admin/cases/custom/compare/presets/:id/delete', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { id } = req.params as { id: string };
+  const list = comparePresets();
+  const current = list.find((entry) => entry.id === id);
+  if (!current) return reply.status(404).send({ error: 'Сравнение не найдено', code: 'not_found' });
+  saveSetting(CASE_COMPARE_PRESETS_KEY, list.filter((entry) => entry.id !== id));
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: process.env.ADMIN_NAME ?? 'admin',
+    action: 'case_compare_preset_deleted',
+    target: `${current.name} (${current.id})`,
+    detail: 'сохранённое сравнение удалено, кейсы не затронуты',
+  });
+  return { ok: true, presets: comparePresets() };
 });
 
 app.get('/api/admin/cases/custom/export', async (req, reply) => {
@@ -7313,6 +7412,7 @@ app.get('/api/admin/withdrawals/funnel', async (req, reply) => {
   return {
     ...funnel,
     alert: withdrawFunnelAlert(funnel),
+    eta: payoutEtaNow(),
     rules: withdrawalRules(),
     generatedAt: new Date().toISOString(),
   };
@@ -7352,8 +7452,13 @@ app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
   }
 
   const previous = request.status;
+  const changedAt = new Date().toISOString();
   request.status = status;
-  request.updatedAt = new Date().toISOString();
+  request.updatedAt = changedAt;
+  if (status === 'sent') request.sentAt = changedAt;
+  else if (status === 'done') request.doneAt = changedAt;
+  else if (status === 'failed') request.failedAt = changedAt;
+  else if (status === 'cancelled') request.cancelledAt = changedAt;
   if (status === 'hold') request.holdReason = normalizeHoldReason(reason) ?? undefined;
   else if (status !== 'pending') delete request.holdReason;
   if (note) request.note = note.slice(0, 200);
@@ -8185,6 +8290,8 @@ app.post('/api/admin/ledger/repair', async (req, reply) => {
       ok: before.ok,
       dryRun: true,
       repaired: [],
+      plans: [],
+      causes: [],
       rejected: [],
       reconcile: before,
       message: before.ok ? 'Всё сходится, коррекция не нужна' : 'Не выбран профиль: передайте userId или all:true',
@@ -8195,11 +8302,27 @@ app.post('/api/admin/ledger/repair', async (req, reply) => {
   const plans = targets.slice(0, 50).map((row) => planLedgerRepair(row, reason, at, randomUUID().slice(0, 8)));
   const rejected = plans.filter((entry) => !entry.ok).map((entry) => (entry.ok ? '' : entry.error)).filter(Boolean);
   const accepted = plans.flatMap((entry) => (entry.ok ? [entry.plan] : []));
+  // Причина не меняет сумму, но объясняет владельцу, что именно чинится.
+  const diagnoses = accepted.map((plan) => {
+    const user = userById(plan.userId);
+    return diagnoseLedgerGap({
+      balance: plan.balance,
+      ledger: plan.ledger,
+      entries: user?.ledger ?? [],
+      history: user?.history ?? [],
+    });
+  });
+  accepted.forEach((plan, index) => {
+    const diagnosis = diagnoses[index];
+    if (diagnosis) plan.cause = diagnosis;
+  });
+  const causes = summariseLedgerCauses(diagnoses);
   if (dryRun) {
     return {
       ok: true,
       dryRun: true,
       plans: accepted,
+      causes,
       rejected,
       reconcile: before,
       message: `Предпросмотр: ${accepted.length} коррекций, баланс не изменится`,
@@ -8222,7 +8345,7 @@ app.post('/api/admin/ledger/repair', async (req, reply) => {
       actor: process.env.ADMIN_NAME ?? 'admin',
       action: 'ledger_repaired',
       target: `ledger · ${repaired.length} профилей`,
-      detail: `сумма коррекций ${repaired.reduce((sum, row) => sum + row.amount, 0)} · причина: ${reason.slice(0, 120)} · баланс не менялся`,
+      detail: `сумма коррекций ${repaired.reduce((sum, row) => sum + row.amount, 0)} · причины: ${causes.map((cause) => `${cause.label} ×${cause.count}`).join(', ')} · заметка: ${reason.slice(0, 100)} · баланс не менялся`,
     });
   }
   const after = await reconcileLedger();
@@ -8231,6 +8354,7 @@ app.post('/api/admin/ledger/repair', async (req, reply) => {
     ok: after.ok,
     dryRun: false,
     repaired,
+    causes,
     rejected,
     reconcile: after,
     summary,
@@ -8606,26 +8730,100 @@ app.get('/api/admin/og/debug', async (req, reply) => {
 });
 
 /**
- * Пакетная проверка OG: рендерит те же оболочки, что получают краулеры,
- * и считает score по всем кейсам, гайдам или статическим страницам.
+ * Пакетная проверка OG: рендерит те же оболочки, что получают краулеры, и
+ * считает score. Один и тот же путь используют кнопка в админке и ежедневная
+ * задача: ручной прогон не должен расходиться с автоматическим.
  */
-app.get('/api/admin/og/batch', async (req, reply) => {
-  if (adminDenied(req, reply)) return;
-  const query = (req.query ?? {}) as { scope?: string; limit?: string };
-  const scope = ['cases', 'guides', 'core'].includes(String(query.scope)) ? String(query.scope) : 'cases';
-  const limit = Math.min(80, Math.max(1, Number(query.limit) || 60));
-  const paths =
-    scope === 'cases'
-      ? listCases(priceResolver).map((entry) => `/case/${entry.id}`)
-      : scope === 'guides'
-        ? GUIDES.map((guide) => `/guides/${guide.slug}`)
-        : Object.keys(PAGE_META);
+type OgScope = 'cases' | 'guides' | 'core' | 'all';
+
+interface OgBatchRow {
+  path: string;
+  kind: string;
+  matched: boolean;
+  score: number;
+  failed: string[];
+  title: string;
+  image: string | null;
+}
+
+interface OgBatchPayload {
+  scope: OgScope;
+  origin: string;
+  checked: number;
+  average: number;
+  below90: number;
+  failed: number;
+  worst: OgBatchRow | null;
+  rows: OgBatchRow[];
+}
+
+function ogHistory(): OgRun[] {
+  const raw = getSetting<OgRun[]>(OG_HISTORY_KEY);
+  if (Array.isArray(raw) && raw.length) return raw.slice(-OG_HISTORY_LIMIT);
+  // После обновления с P21 остаётся только последний прогон: показываем его,
+  // чтобы панель не говорила «нет данных» при свежем OG в дайджесте.
+  const legacy = getSetting<{
+    at?: string;
+    scope?: string;
+    checked?: number;
+    average?: number;
+    below90?: number;
+    failed?: number;
+    worstPath?: string;
+    worstScore?: number;
+  }>(OG_LAST_BATCH_KEY);
+  if (!legacy?.at) return [];
+  return [
+    {
+      id: `legacy-${legacy.at}`,
+      at: legacy.at,
+      scope: legacy.scope ?? 'core',
+      checked: Number(legacy.checked) || 0,
+      average: Number(legacy.average) || 0,
+      below90: Number(legacy.below90) || 0,
+      failed: Number(legacy.failed) || 0,
+      worstPath: legacy.worstPath ?? null,
+      worstScore: legacy.worstScore ?? null,
+      durationMs: 0,
+      source: 'manual',
+    },
+  ];
+}
+
+/** Локальный «запрос» для задачи: PUBLIC_URL уже учитывается в publicOrigin. */
+function ogJobRequest(): { protocol: string; headers: Record<string, unknown> } {
+  const host = PUBLIC_URL ? new URL(PUBLIC_URL).host : `127.0.0.1:${PORT}`;
+  return { protocol: PUBLIC_URL.startsWith('https://') ? 'https' : 'http', headers: { host } };
+}
+
+function ogPaths(scope: OgScope): string[] {
+  const cases = listCases(priceResolver).map((entry) => `/case/${entry.id}`);
+  const guides = GUIDES.map((guide) => `/guides/${guide.slug}`);
+  const core = Object.keys(PAGE_META);
+  if (scope === 'cases') return cases;
+  if (scope === 'guides') return guides;
+  if (scope === 'core') return core;
+  return [...core, ...guides, ...cases];
+}
+
+/**
+ * Синхронный рендер ограниченного числа страниц. Возвращает агрегат и пишет
+ * историю; при отсутствии сборки честно падает, а не показывает 0 из 0.
+ */
+function executeOgBatch(
+  scope: OgScope,
+  limit: number,
+  source: OgRun['source'],
+  req: { protocol: string; headers: Record<string, unknown> } = ogJobRequest(),
+): OgBatchPayload {
+  const startedAt = Date.now();
+  const paths = ogPaths(scope);
   const origin = publicOrigin(req);
-  const rows = [];
-  for (const path of paths.slice(0, limit)) {
+  const rows: OgBatchRow[] = [];
+  for (const path of paths.slice(0, Math.min(80, Math.max(1, limit)))) {
     const resolved = resolvePageMeta(path);
     const html = renderShell(req, { ...resolved.meta, path });
-    if (!html) return reply.status(503).send({ error: 'Сборка не найдена: выполните npm run build', code: 'no_build' });
+    if (!html) throw new Error('Сборка не найдена: выполните npm run build');
     const audit = auditSeo(parseSeoHead(html), { origin, path });
     rows.push({
       path,
@@ -8639,27 +8837,63 @@ app.get('/api/admin/og/batch', async (req, reply) => {
   }
   rows.sort((a, b) => a.score - b.score || a.path.localeCompare(b.path));
   const average = rows.length ? Math.round(rows.reduce((sum, row) => sum + row.score, 0) / rows.length) : 0;
+  const below90 = rows.filter((row) => row.score < 90).length;
   const failed = rows.filter((row) => row.failed.length > 0).length;
-  if (rows.length) {
-    saveSetting(OG_LAST_BATCH_KEY, {
-      at: new Date().toISOString(),
-      scope,
-      checked: rows.length,
-      average,
-      failed,
-      worstPath: rows[0]?.path ?? null,
-      worstScore: rows[0]?.score ?? null,
-    });
-  }
-  return {
+  const payload: OgBatchPayload = { scope, origin, checked: rows.length, average, below90, failed, worst: rows[0] ?? null, rows };
+  if (!rows.length) return payload;
+  const at = new Date().toISOString();
+  const run: OgRun = {
+    id: randomUUID(),
+    at,
     scope,
-    origin,
     checked: rows.length,
     average,
-    below90: rows.filter((row) => row.score < 90).length,
+    below90,
     failed,
-    worst: rows[0] ?? null,
-    rows,
+    worstPath: rows[0]?.path ?? null,
+    worstScore: rows[0]?.score ?? null,
+    durationMs: Date.now() - startedAt,
+    source,
+  };
+  saveSetting(OG_LAST_BATCH_KEY, {
+    at,
+    scope,
+    checked: rows.length,
+    average,
+    failed,
+    below90,
+    worstPath: run.worstPath,
+    worstScore: run.worstScore,
+    source,
+  });
+  saveSetting(OG_HISTORY_KEY, [...ogHistory(), run].slice(-OG_HISTORY_LIMIT));
+  return payload;
+}
+
+app.get('/api/admin/og/batch', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const query = (req.query ?? {}) as { scope?: string; limit?: string };
+  const requested = String(query.scope);
+  const scope: OgScope = requested === 'guides' || requested === 'core' ? requested : 'cases';
+  const limit = Math.min(80, Math.max(1, Number(query.limit) || 60));
+  try {
+    return executeOgBatch(scope, limit, 'manual', req);
+  } catch (error) {
+    return reply.status(503).send({
+      error: error instanceof Error ? error.message : 'Пакетная проверка не прошла',
+      code: 'no_build',
+    });
+  }
+});
+
+/** История нужна не для отчёта, а чтобы отличить «сейчас зелёно» от «падало три раза». */
+app.get('/api/admin/og/history', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const history = ogHistory();
+  return {
+    history: history.slice().reverse(),
+    summary: summariseOgHistory(history),
+    job: jobStates.get('og') ?? null,
   };
 });
 
@@ -8843,7 +9077,7 @@ app.get('/sitemap.xml', async (req, reply) => {
  * сверка леджера и автоотмена «мёртвых» лобби баттлов с возвратом ставки.
  * Статус виден в админке, любую задачу можно запустить руками.
  */
-type JobId = 'ledger' | 'battles' | 'race' | 'retention' | 'digest';
+type JobId = 'ledger' | 'battles' | 'race' | 'retention' | 'digest' | 'og';
 
 interface JobState {
   id: JobId;
@@ -8902,6 +9136,19 @@ const jobStates = new Map<JobId, JobState>([
       id: 'retention',
       label: 'Возврат игроков',
       everyMs: 12 * 3_600_000,
+      lastRunAt: null,
+      lastOk: null,
+      lastDetail: 'ещё не запускалась',
+      running: false,
+      nextRunAt: null,
+    },
+  ],
+  [
+    'og',
+    {
+      id: 'og',
+      label: 'Проверка OG',
+      everyMs: 24 * 3_600_000,
       lastRunAt: null,
       lastOk: null,
       lastDetail: 'ещё не запускалась',
@@ -9037,12 +9284,16 @@ function ownerDigestText(): string {
   const funnelAlert = withdrawFunnelAlert(funnel);
   const streakAlert = streakCostAlert(streak.last30Cost, streak.ggr30);
   const ledger = ledgerTrend(ledgerHistory());
+  const payout = payoutEtaNow();
   const og = getSetting<{ checked?: number; average?: number; failed?: number; worstPath?: string; worstScore?: number; at?: string }>(OG_LAST_BATCH_KEY);
   if (funnelAlert) alerts.push(funnelAlert.title);
   if (streakAlert) alerts.push(streakAlert.title);
   // Тренд важнее косметики: ставим сразу после «оплата не настроена», чтобы
   // алерт не вытеснялся лимитом в три строки.
   if (ledger.alert && ledger.alert.level !== 'ok') alerts.splice(1, 0, `Леджер: ${ledger.alert.text}`);
+  if (payout.sample >= 10 && payout.breachRate >= 10) {
+    alerts.push(`Срок вывода: ${payout.breaches} из ${payout.sample} выдач медленнее правила`);
+  }
   return buildOwnerDigest({
     day: `${String(now.getUTCDate()).padStart(2, '0')}.${String(now.getUTCMonth() + 1).padStart(2, '0')}`,
     time: `${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')} UTC`,
@@ -9073,6 +9324,10 @@ function ownerDigestText(): string {
     ledgerStatus: ledger.runs
       ? `леджер: совпадение ${ledger.matchRate}% за ${ledger.hours} ч · ${ledger.alert?.text ?? 'без алертов'}`
       : '',
+    withdrawEtaStatus:
+      payout.sample > 0
+        ? `срок вывода: ${payout.source === 'observed' ? `факт ${payout.effectiveHours} ч` : `правило ${payout.configuredHours} ч`} · медиана ${payout.medianHours ?? '—'} ч по ${payout.sample} · p90 ${payout.p90Hours ?? '—'} · медленнее ${payout.breaches} (${payout.breachRate}%)`
+        : '',
     funnelStatus:
       funnel.usersWithInventory > 0
         ? `вывод: ${funnel.belowUsers}/${funnel.usersWithInventory} ниже минимума · застряло ${funnel.stuckSaleValue}`
@@ -9229,6 +9484,17 @@ async function runRetentionJob(): Promise<{ ok: boolean; detail: string }> {
   };
 }
 
+/** Ежедневная проверка всех оболочек; при отсутствии сборки задача честно падает. */
+async function runOgJob(): Promise<{ ok: boolean; detail: string }> {
+  if (!existsSync(SHELL_PATH)) return { ok: false, detail: 'нет сборки dist — запустите npm run build' };
+  const result = executeOgBatch('all', 80, 'auto');
+  return {
+    // Замечание в одном теге — не падение задачи; ниже 90 или пустой прогон — да.
+    ok: result.checked > 0 && result.below90 === 0,
+    detail: `${result.checked} страниц · средний ${result.average} · замечаний ${result.failed} · ниже 90 ${result.below90}`,
+  };
+}
+
 async function runJob(id: JobId): Promise<JobState> {
   const state = jobStates.get(id)!;
   if (state.running) return state;
@@ -9240,6 +9506,7 @@ async function runJob(id: JobId): Promise<JobState> {
       race: runRaceJob,
       retention: runRetentionJob,
       digest: runDigestJob,
+      og: runOgJob,
     };
     const result = await runners[id]();
     state.lastOk = result.ok;
@@ -9307,6 +9574,7 @@ if (AUTOMATION_ON) {
   scheduleJob('race', 90_000);
   scheduleJob('retention', 120_000);
   scheduleJob('digest', 240_000);
+  scheduleJob('og', 600_000);
 }
 
 function jobsSnapshot(): JobState[] {
@@ -9705,7 +9973,17 @@ app.get('/api/admin/autopilot', async (req, reply) => {
     alerts.push({ ...giftAlert, to: '#admin-gifts' });
   }
   const funnel = withdrawalFunnelNow();
+  const payoutNow = payoutEtaNow();
   const funnelAlert = withdrawFunnelAlert(funnel);
+  if (payoutNow.sample >= 10 && payoutNow.breachRate >= 10) {
+    alerts.push({
+      id: 'withdraw-sla',
+      level: 'amber',
+      title: `Срок вывода: ${payoutNow.breaches} из ${payoutNow.sample} медленнее правила`,
+      detail: `Медиана ${payoutNow.medianHours} ч, p90 ${payoutNow.p90Hours} ч, правило ${payoutNow.configuredHours} ч. Либо обновите ориентир, либо ускорьте отправку.`,
+      to: '#admin-withdrawals',
+    });
+  }
   if (funnelAlert) {
     alerts.push({
       id: 'withdrawal-funnel',
@@ -9870,6 +10148,16 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       pendingDeposits,
       kycPending,
       openTickets,
+      withdrawEta: {
+        source: payoutNow.source,
+        sample: payoutNow.sample,
+        medianHours: payoutNow.medianHours,
+        p90Hours: payoutNow.p90Hours,
+        effectiveHours: payoutNow.effectiveHours,
+        configuredHours: payoutNow.configuredHours,
+        breaches: payoutNow.breaches,
+        breachRate: payoutNow.breachRate,
+      },
     },
     jobs: jobsSnapshot(),
     alerts,
@@ -9914,7 +10202,7 @@ app.post('/api/admin/digest/test', async (req, reply) => {
 app.post('/api/admin/autopilot/run', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const body = (req.body ?? {}) as { job?: string };
-  const job = (['ledger', 'battles', 'race', 'retention', 'digest'] as const).find((id) => id === body.job) ?? null;
+  const job = (['ledger', 'battles', 'race', 'retention', 'digest', 'og'] as const).find((id) => id === body.job) ?? null;
   if (!job) return reply.status(400).send({ error: 'Неизвестная задача', code: 'bad_job' });
   const result = await runJob(job);
   addAudit({

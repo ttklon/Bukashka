@@ -19,6 +19,18 @@ interface Funnel {
   requests: Record<string, number>;
   conversion: number;
   last30: { requests: number; done: number; failed: number; saleCount: number; saleValue: number };
+  eta?: {
+    sample: number;
+    medianHours: number | null;
+    p90Hours: number | null;
+    maxHours: number | null;
+    effectiveHours: number;
+    configuredHours: number;
+    source: 'rule' | 'observed';
+    breaches: number;
+    breachRate: number;
+    lastAt: string | null;
+  };
   minValue: number;
   sellbackRate: number;
   rules: { minValue: number; maxActive: number };
@@ -74,6 +86,21 @@ export function AdminWithdrawFunnel({ token }: { token: string }) {
         <p className="adminHint">Считаем предметы и заявки…</p>
       ) : (
         <>
+          {data.eta && (
+            <div className={`withdrawEtaStat is-${data.eta.source}`}>
+              <div>
+                <span>{data.eta.source === 'observed' ? 'срок по факту' : 'срок по правилу'}</span>
+                <b>
+                  {data.eta.effectiveHours > 0 ? `${data.eta.effectiveHours} ч` : 'не обещаем'}
+                </b>
+              </div>
+              <p>
+                {data.eta.source === 'observed'
+                  ? `Медиана ${data.eta.medianHours ?? '—'} ч по ${data.eta.sample} выдачам · p90 ${data.eta.p90Hours ?? '—'} ч · медленнее правила ${data.eta.breaches} (${data.eta.breachRate}%)`
+                  : `Правило ${data.eta.configuredHours} ч · завершённых выдач ${data.eta.sample} · для перехода на факт нужно 10`}
+              </p>
+            </div>
+          )}
           <div className="withdrawFunnelCards">
             <div>
               <span>застряло ниже минимума</span>
@@ -118,6 +145,7 @@ export function AdminWithdrawFunnel({ token }: { token: string }) {
             Заявок всего {data.requestTotal}: ждут {data.requests.pending ?? 0} · на проверке {data.requests.hold ?? 0} ·
             отправлено {data.requests.sent ?? 0} · выдано {data.requests.done ?? 0} · отказов {data.requests.failed ?? 0}.
             Если доля «ниже минимума» растёт, а продажи нет — чинить текст, а не снижать минимум.
+            Срок в карточке игрока берётся из медианы только после 10 выдач: на трёх заявках это случайность.
           </p>
         </>
       )}

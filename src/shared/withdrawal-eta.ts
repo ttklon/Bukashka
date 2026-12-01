@@ -12,6 +12,10 @@ export interface WithdrawalEtaInput {
   queueAhead?: number;
   holdHours?: number;
   etaHours?: number;
+  /** Откуда срок: правило владельца или медиана завершённых выдач. */
+  etaSource?: 'rule' | 'observed';
+  etaSample?: number;
+  etaP90Hours?: number | null;
   now?: number;
 }
 
@@ -85,10 +89,17 @@ export function withdrawalEta(input: WithdrawalEtaInput): WithdrawalEta {
       tone: 'wait',
     };
   }
-  const etaMs = createdMs + (hold + eta) * 3_600_000;
+  const observed = input.etaSource === 'observed';
+  // Факт считается от создания до выдачи, поэтому паузу второй раз не плюсуем.
+  const etaMs = createdMs + (observed ? eta : hold + eta) * 3_600_000;
+  const sample = Math.max(0, Math.round(Number(input.etaSample) || 0));
+  const p90 = Number(input.etaP90Hours);
+  const basis = observed
+    ? `По ${sample || 'последним'} выдачам медиана ${eta} ч${Number.isFinite(p90) && p90 > 0 ? `, p90 ${p90} ч` : ''}.`
+    : `Обычно до ${eta} ч после очереди${hold > 0 ? ` и ${hold} ч паузы` : ''}.`;
   return {
     label: `Ориентир: ${dateTime(new Date(etaMs).toISOString())}`,
-    detail: `Обычно до ${eta} ч после очереди${hold > 0 ? ` и ${hold} ч паузы` : ''}.${queueLine} Это ориентир, не гарантия: задержка возможна из-за Steam или проверки.`,
+    detail: `${basis}${queueLine} Это ориентир, не гарантия: задержка возможна из-за Steam или проверки.`,
     etaAt: new Date(etaMs).toISOString(),
     tone: 'wait',
   };

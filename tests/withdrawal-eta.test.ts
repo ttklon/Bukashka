@@ -40,3 +40,18 @@ test('вывод: завершённые состояния', () => {
   assert.equal(withdrawalEta({ ...base, status: 'failed' }).tone, 'action');
   assert.equal(withdrawalEta({ ...base, status: 'pending', createdAt: 'bad' }).tone, 'muted');
 });
+
+test('вывод: фактическая медиана не складывается с паузой повторно', () => {
+  const eta = withdrawalEta({
+    ...base,
+    status: 'pending',
+    holdHours: 24,
+    etaHours: 6,
+    etaSource: 'observed',
+    etaSample: 12,
+    etaP90Hours: 9,
+  });
+  assert.equal(eta.etaAt, '2026-12-01T06:00:00.000Z');
+  assert.match(eta.detail, /По 12 выдачам медиана 6 ч, p90 9 ч/);
+  assert.doesNotMatch(eta.detail, /24 ч паузы/);
+});

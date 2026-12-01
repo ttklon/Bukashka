@@ -8,6 +8,9 @@ import type { CaseSimulation } from './catalog.ts';
 export interface CaseCompareSide {
   name: string;
   rtp: number;
+  /** Цель RTP площадки; нужна, чтобы не выбирать «победителя» среди двух плохих наборов. */
+  targetRtp?: number;
+  warnings?: string[];
   simulation: CaseSimulation;
 }
 
@@ -60,6 +63,20 @@ export function compareCaseSimulations(left: CaseCompareSide, right: CaseCompare
   if (Math.abs(deltas.topMarginPp) >= 1) {
     const better = deltas.topMarginPp < 0 ? left : right;
     reasons.push(`топ-шанс точнее у ${better.name}: ±${better.simulation.topChanceMargin} п.п. против ±${(deltas.topMarginPp < 0 ? b : a).topChanceMargin} п.п.`);
+  }
+
+  // Если оба набора не добирают цель, «ровнее» — не победа: это выбор из двух
+  // невыгодных. Сначала цена/состав, иначе владелец раскатит убыточный кейс.
+  const target = Number(left.targetRtp ?? right.targetRtp ?? 94);
+  const belowTarget = (side: CaseCompareSide) => side.rtp < target - 2;
+  if (belowTarget(left) && belowTarget(right)) {
+    return {
+      lean: 'tie',
+      title: 'Оба набора ниже цели RTP',
+      verdict: `RTP ${left.rtp}% и ${right.rtp}% при цели ${target}%. Сначала поднимите цену или добавьте дорогие предметы: сравнивать «ровность» убыточных наборов рано.`,
+      reasons,
+      deltas,
+    };
   }
 
   let lean: CaseComparison['lean'] = 'tie';

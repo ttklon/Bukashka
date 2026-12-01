@@ -173,14 +173,17 @@ async function main() {
     `баланс ${aliceStart.balance}`,
   );
   const withdrawalRules = await alice.get<{
-    rules?: { etaHours?: number };
+    rules?: { etaHours?: number; etaSource?: string; etaSample?: number; etaConfiguredHours?: number };
     queue?: { active?: number; pending?: number };
     queueAhead?: Record<string, number>;
   }>('/api/withdrawals');
   check(
     'вывод: очередь и ориентир',
-    withdrawalRules.status === 200 && (withdrawalRules.data.rules?.etaHours ?? 0) >= 0 && typeof withdrawalRules.data.queue?.pending === 'number',
-    `в очереди ${withdrawalRules.data.queue?.pending ?? '?'} · ориентир ${withdrawalRules.data.rules?.etaHours ?? '?'} ч`,
+    withdrawalRules.status === 200 &&
+      (withdrawalRules.data.rules?.etaHours ?? 0) >= 0 &&
+      typeof withdrawalRules.data.queue?.pending === 'number' &&
+      ['rule', 'observed'].includes(withdrawalRules.data.rules?.etaSource ?? ''),
+    `в очереди ${withdrawalRules.data.queue?.pending ?? '?'} · срок ${withdrawalRules.data.rules?.etaHours ?? '?'} ч · ${withdrawalRules.data.rules?.etaSource ?? '?'} по ${withdrawalRules.data.rules?.etaSample ?? 0} выдачам`,
   );
 
   // Открытие и продажа
@@ -738,8 +741,8 @@ async function main() {
     );
     const compare = secondTargetIds.length >= 3
       ? await new Client().post<{
-          left?: { rtp?: number; medianMultiple?: number };
-          right?: { rtp?: number; medianMultiple?: number };
+          left?: { rtp?: number; medianMultiple?: number; warnings?: string[] };
+          right?: { rtp?: number; medianMultiple?: number; warnings?: string[] };
           comparison?: { title?: string; lean?: string; reasons?: string[] };
         }>(
           '/api/admin/cases/custom/compare',
@@ -754,9 +757,46 @@ async function main() {
       : { status: 0, data: {} };
     check(
       'конструктор: сравнение двух наборов',
-      compare.status === 200 && typeof compare.data.left?.rtp === 'number' && Boolean(compare.data.comparison?.title),
-      `${compare.data.comparison?.title ?? '?'} · RTP ${compare.data.left?.rtp ?? '?'}% / ${compare.data.right?.rtp ?? '?'}%`,
+      compare.status === 200 &&
+        typeof compare.data.left?.rtp === 'number' &&
+        Boolean(compare.data.comparison?.title) &&
+        Array.isArray(compare.data.left?.warnings),
+      `${compare.data.comparison?.title ?? '?'} · RTP ${compare.data.left?.rtp ?? '?'}% / ${compare.data.right?.rtp ?? '?'}% · замечаний ${compare.data.left?.warnings?.length ?? '?'}`,
     );
+    const presetName = `Смоук пресет ${Date.now().toString(36)}`;
+    const savedPreset = targetIds.length >= 3 && secondTargetIds.length >= 3
+      ? await new Client().post<{ preset?: { id?: string; name?: string }; presets?: unknown[] }>(
+          '/api/admin/cases/custom/compare/presets',
+          {
+            name: presetName,
+            leftName: 'Смоук A',
+            rightName: 'Смоук B',
+            leftItemIds: targetIds,
+            rightItemIds: secondTargetIds,
+            price: 0,
+            rolls: 1200,
+            seed: 'smoke-preset',
+          },
+          { 'x-admin-token': ADMIN_TOKEN },
+        )
+      : { status: 0, data: {} };
+    check(
+      'конструктор: сохранённое сравнение',
+      savedPreset.status === 200 && Boolean(savedPreset.data.preset?.id) && (savedPreset.data.presets?.length ?? 0) > 0,
+      `${savedPreset.data.preset?.name ?? '?'} · сохранено ${savedPreset.data.presets?.length ?? 0}`,
+    );
+    if (savedPreset.data.preset?.id) {
+      const presetDeleted = await new Client().post<{ ok?: boolean; presets?: unknown[] }>(
+        `/api/admin/cases/custom/compare/presets/${savedPreset.data.preset.id}/delete`,
+        {},
+        { 'x-admin-token': ADMIN_TOKEN },
+      );
+      check(
+        'конструктор: сохранённое сравнение удаляется',
+        presetDeleted.status === 200 && presetDeleted.data.ok === true && (presetDeleted.data.presets?.length ?? 1) === 0,
+        `осталось ${presetDeleted.data.presets?.length ?? '?'}`,
+      );
+    }
     const templates = await new Client().get<{ templates?: unknown[]; limit?: number }>(
       '/api/admin/cases/templates',
       { 'x-admin-token': ADMIN_TOKEN },
@@ -843,6 +883,20 @@ async function main() {
       ogBatch.status === 200 && (ogBatch.data.checked ?? 0) > 0 && (ogBatch.data.average ?? 0) >= 90,
       `${ogBatch.data.checked ?? '?'} страниц · средний ${ogBatch.data.average ?? '?'} · замечаний ${ogBatch.data.failed ?? '?'}`,
     );
+    const ogHistory = await new Client().get<{
+      history?: { source?: string; average?: number; checked?: number }[];
+      summary?: { runs?: number; alert?: { level?: string; text?: string } };
+      job?: { id?: string; everyMs?: number };
+    }>('/api/admin/og/history', { 'x-admin-token': ADMIN_TOKEN });
+    check(
+      'OG: история и ежедневная задача',
+      ogHistory.status === 200 &&
+        (ogHistory.data.history?.length ?? 0) > 0 &&
+        (ogHistory.data.summary?.runs ?? 0) > 0 &&
+        ogHistory.data.job?.id === 'og' &&
+        (ogHistory.data.job?.everyMs ?? 0) >= 24 * 3_600_000,
+      `прогонов ${ogHistory.data.history?.length ?? 0} · ${ogHistory.data.summary?.alert?.level ?? '?'} · задача ${ogHistory.data.job?.id ?? '?'}`,
+    );
     const ogCompare = await new Client().post<{
       identical?: boolean;
       fetchedFrom?: string | null;
@@ -859,15 +913,24 @@ async function main() {
       `загружено ${ogCompare.data.fetchedFrom ?? '?'} · локально ${ogCompare.data.local?.score ?? '?'} · публично ${ogCompare.data.public?.score ?? '?'}`,
     );
 
-    const repairPreview = await new Client().post<{ dryRun?: boolean; reconcile?: { mismatchCount?: number }; plans?: unknown[] }>(
+    const repairPreview = await new Client().post<{
+      dryRun?: boolean;
+      reconcile?: { mismatchCount?: number };
+      plans?: { cause?: { label?: string } }[];
+      causes?: { label?: string; count?: number }[];
+    }>(
       '/api/admin/ledger/repair',
       { all: true, reason: 'смоук: проверка предпросмотра коррекции', dryRun: true },
       { 'x-admin-token': ADMIN_TOKEN },
     );
     check(
       'леджер: предпросмотр коррекции без записи',
-      repairPreview.status === 200 && repairPreview.data.dryRun === true && typeof repairPreview.data.reconcile?.mismatchCount === 'number',
-      `расхождений ${repairPreview.data.reconcile?.mismatchCount ?? '?'} · коррекций ${repairPreview.data.plans?.length ?? 0} · запись не выполнена`,
+      repairPreview.status === 200 &&
+        repairPreview.data.dryRun === true &&
+        typeof repairPreview.data.reconcile?.mismatchCount === 'number' &&
+        Array.isArray(repairPreview.data.causes) &&
+        (repairPreview.data.plans ?? []).every((plan) => Boolean(plan.cause?.label)),
+      `расхождений ${repairPreview.data.reconcile?.mismatchCount ?? '?'} · коррекций ${repairPreview.data.plans?.length ?? 0} · причин ${repairPreview.data.causes?.length ?? 0} · запись не выполнена`,
     );
 
     const ledgerHistory = await new Client().get<{ summary?: { total?: number }; runs?: unknown[]; trend?: { buckets?: unknown[] } }>(
@@ -958,7 +1021,7 @@ async function main() {
     });
     check(
       'автопилот',
-      autopilot.status === 200 && (autopilot.data.jobs?.length ?? 0) >= 2,
+      autopilot.status === 200 && (autopilot.data.jobs?.length ?? 0) >= 6,
       `задач ${autopilot.data.jobs?.length ?? 0} · база ${autopilot.data.health?.store ?? '?'}`,
     );
     const raceAdmin = await new Client().get<{ config?: { poolPercent?: number } }>('/api/admin/race', {

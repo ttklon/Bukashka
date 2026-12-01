@@ -5,7 +5,7 @@ import { RefreshCw, TriangleAlert } from 'lucide-react';
  * Ошибка в одном экране не должна превращать сайт в белый лист.
  * Показываем понятный текст и кнопку перезагрузки, сохраняя шапку и навигацию.
  */
-export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+export class ErrorBoundary extends Component<{ children: ReactNode; compact?: boolean }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
 
   static getDerivedStateFromError(error: Error) {
@@ -18,8 +18,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
 
   render() {
     if (!this.state.error) return this.props.children;
-    return (
-      <div className="container page">
+    const content = (
         <div className="empty errorScreen" role="alert">
           <TriangleAlert size={28} aria-hidden="true" color="var(--gold)" />
           <h2>Экран не загрузился</h2>
@@ -37,7 +36,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
           </div>
           <small>{this.state.error.message}</small>
         </div>
-      </div>
     );
+    return this.props.compact ? <div className="adminLazyError">{content}</div> : <div className="container page">{content}</div>;
   }
 }

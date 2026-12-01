@@ -61,6 +61,20 @@ interface RepairPlan {
   amount: number;
   note: string;
   ref: string;
+  cause?: {
+    code: string;
+    label: string;
+    detail: string;
+    confidence: 'high' | 'medium' | 'low';
+    amount: number;
+  };
+}
+
+interface RepairCause {
+  code: string;
+  label: string;
+  count: number;
+  amount: number;
 }
 
 interface RepairResult {
@@ -68,6 +82,7 @@ interface RepairResult {
   dryRun: boolean;
   plans?: RepairPlan[];
   repaired?: { userId: string; name: string; amount: number; ref: string }[];
+  causes?: RepairCause[];
   rejected?: string[];
   reconcile: ReconcilePayload;
   trend?: Trend;
@@ -94,6 +109,7 @@ export function AdminLedger({ token }: { token: string }) {
   const [repairPlans, setRepairPlans] = useState<RepairPlan[] | null>(null);
   const [repairReason, setRepairReason] = useState<string | null>(null);
   const [repairBusy, setRepairBusy] = useState(false);
+  const [causes, setCauses] = useState<RepairCause[]>([]);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -170,6 +186,7 @@ export function AdminLedger({ token }: { token: string }) {
         { 'x-admin-token': token },
       );
       setRepairPlans(result.plans ?? []);
+      setCauses(result.causes ?? []);
       setRepairReason(reason.trim());
       toast(result.message ?? `Предпросмотр: ${result.plans?.length ?? 0} коррекций`, 'info');
     } catch (error) {
@@ -196,6 +213,7 @@ export function AdminLedger({ token }: { token: string }) {
       setMismatches(result.reconcile?.mismatches ?? []);
       setRepairPlans(null);
       setRepairReason(null);
+      setCauses([]);
       await load();
       toast(
         result.ok
@@ -332,6 +350,7 @@ export function AdminLedger({ token }: { token: string }) {
                       setReason(event.target.value);
                       setRepairPlans(null);
                       setRepairReason(null);
+                      setCauses([]);
                     }}
                     maxLength={200}
                     placeholder="например: восстановление после сброса state на dev"
@@ -356,6 +375,16 @@ export function AdminLedger({ token }: { token: string }) {
                     <Wrench size={13} /> Записать коррекцию
                   </button>
                 </div>
+                {causes.length > 0 && (
+                  <div className="ledgerCauses">
+                    {causes.map((cause) => (
+                      <span key={cause.code}>
+                        <b>{cause.label}</b> ×{cause.count} · {cause.amount > 0 ? '+' : ''}
+                        {cause.amount} к леджеру
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {repairPlans && repairPlans.length > 0 && (
                   <div className="ledgerRepairPlans">
                     {repairPlans.map((plan) => (
@@ -363,6 +392,7 @@ export function AdminLedger({ token }: { token: string }) {
                         <b>{plan.name}</b>
                         <span>
                           баланс {plan.balance} · леджер {plan.ledger}
+                          {plan.cause ? <em className="ledgerCauseTag">{plan.cause.label}</em> : null}
                         </span>
                         <em className={plan.amount > 0 ? 'moneyPlus' : 'moneyMinus'}>
                           {plan.amount > 0 ? '+' : ''}

@@ -141,6 +141,12 @@ export interface WithdrawalRequest {
   holdReason?: HoldReason;
   createdAt: string;
   updatedAt: string;
+  /** Когда оффер ушёл в Steam — база для фактического срока. */
+  sentAt?: string;
+  /** Когда предмет реально выдан; старые заявки считаются по updatedAt. */
+  doneAt?: string;
+  failedAt?: string;
+  cancelledAt?: string;
   tradeUrl: string;
   note?: string;
   offerId?: string;

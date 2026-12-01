@@ -21,6 +21,14 @@ export interface LedgerRepairPlan {
   note: string;
   ref: string;
   at: string;
+  /** Вероятная причина, подсказка владельцу; на запись не влияет. */
+  cause?: {
+    code: string;
+    label: string;
+    detail: string;
+    confidence: 'high' | 'medium' | 'low';
+    amount: number;
+  };
 }
 
 export interface LedgerRepairRejected {

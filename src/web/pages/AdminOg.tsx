@@ -42,6 +42,32 @@ interface OgCompare {
   fetchedFrom: string | null;
 }
 
+interface OgHistoryRun {
+  id: string;
+  at: string;
+  scope: string;
+  checked: number;
+  average: number;
+  below90: number;
+  failed: number;
+  worstPath: string | null;
+  durationMs: number;
+  source: 'manual' | 'auto';
+}
+
+interface OgHistoryPayload {
+  history: OgHistoryRun[];
+  summary: {
+    runs: number;
+    average: number;
+    delta: number;
+    failedRuns: number;
+    staleHours: number | null;
+    alert: { level: 'ok' | 'info' | 'amber'; text: string };
+  };
+  job: { lastRunAt: string | null; lastOk: boolean | null; lastDetail: string; nextRunAt: string | null } | null;
+}
+
 interface OgResult {
   path: string;
   origin: string;
@@ -82,6 +108,7 @@ export function AdminOg({ token }: { token: string }) {
   const [compareUrl, setCompareUrl] = useState('');
   const [compare, setCompare] = useState<OgCompare | null>(null);
   const [compareBusy, setCompareBusy] = useState(false);
+  const [historyData, setHistoryData] = useState<OgHistoryPayload | null>(null);
 
   const run = useCallback(
     async (next = path) => {
@@ -121,11 +148,21 @@ export function AdminOg({ token }: { token: string }) {
     }
   };
 
+  const loadHistory = useCallback(async () => {
+    if (!token) return;
+    try {
+      setHistoryData(await api.get<OgHistoryPayload>('/api/admin/og/history', { 'x-admin-token': token }));
+    } catch {
+      /* история не критична для отладчика */
+    }
+  }, [token]);
+
   const runBatch = async (scope: 'cases' | 'guides' | 'core') => {
     if (!token) return;
     setBatchBusy(scope);
     try {
       setBatch(await api.get<OgBatch>(`/api/admin/og/batch?scope=${scope}`, { 'x-admin-token': token }));
+      void loadHistory();
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Пакетная проверка не ответила', 'error');
     } finally {
@@ -135,6 +172,7 @@ export function AdminOg({ token }: { token: string }) {
 
   useEffect(() => {
     void run('/');
+    void loadHistory();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
@@ -246,6 +284,44 @@ export function AdminOg({ token }: { token: string }) {
               ))}
             </div>
           </>
+        )}
+      </div>
+
+      <div className="ogHistory" aria-label="История проверок OG">
+        <div className="ogHistoryHead">
+          <div>
+            <b>История проверок</b>
+            <span>авто раз в 24 ч · ручной прогон попадает сюда же</span>
+          </div>
+          <button className="btn btnSm" onClick={() => void loadHistory()}>
+            Обновить
+          </button>
+        </div>
+        {historyData ? (
+          <>
+            <div className={`ogHistoryAlert is-${historyData.summary.alert.level}`}>
+              <b>{historyData.summary.alert.level === 'ok' ? 'норма' : historyData.summary.alert.level === 'info' ? 'нет данных' : 'внимание'}</b>
+              <span>{historyData.summary.alert.text}</span>
+            </div>
+            <div className="ogHistoryRows">
+              {historyData.history.slice(0, 6).map((run) => (
+                <div className="ogHistoryRow" key={run.id}>
+                  <span>{new Date(run.at).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                  <b className={run.average >= 90 ? 'isOk' : 'isWarn'}>{run.average}</b>
+                  <span>{run.checked} стр.</span>
+                  <span className={run.failed ? 'isWarn' : 'isOk'}>{run.failed ? `${run.failed} зам.` : 'без замечаний'}</span>
+                  <em>{run.source === 'auto' ? 'авто' : 'руками'}</em>
+                </div>
+              ))}
+            </div>
+            <p className="adminHint">
+              {historyData.job?.lastRunAt
+                ? `Задача: ${historyData.job.lastDetail} · следующая ${historyData.job.nextRunAt ? new Date(historyData.job.nextRunAt).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}`
+                : 'Задача запустится через 10 минут после старта сервера, затем раз в сутки.'}
+            </p>
+          </>
+        ) : (
+          <p className="adminHint">История загружается…</p>
         )}
       </div>
 

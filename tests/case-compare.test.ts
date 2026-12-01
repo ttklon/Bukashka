@@ -57,3 +57,12 @@ test('сравнение кейсов: одинаковые наборы — tie
   assert.equal(result.lean, 'tie');
   assert.match(result.title, /неразличимы/);
 });
+
+test('сравнение кейсов: два набора ниже цели не дают победителя', () => {
+  const result = compareCaseSimulations(
+    { name: 'A', rtp: 21, targetRtp: 94, simulation: sim({ medianMultiple: 0.9, lossRate: 55 }) },
+    { name: 'B', rtp: 25, targetRtp: 94, simulation: sim({ medianMultiple: 0.7, lossRate: 65 }) },
+  );
+  assert.equal(result.lean, 'tie');
+  assert.match(result.title, /ниже цели/);
+});

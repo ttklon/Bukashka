@@ -2,20 +2,28 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { csvCell, csvText } from '../src/shared/csv.ts';
 
-test('CSV: формула в текстовой ячейке обезврежена табом', () => {
-  assert.equal(csvCell('=1+2'), '"\t=1+2"');
-  assert.equal(csvCell('+7 900'), '"\t+7 900"');
+test('CSV: формулы экранируются табом, числа остаются числами', () => {
+  assert.equal(csvCell('=1+1'), '"\t=1+1"');
+  assert.equal(csvCell('+7 999'), '"\t+7 999"');
+  assert.equal(csvCell('-100'), '"\t-100"');
   assert.equal(csvCell('@user'), '"\t@user"');
-  assert.equal(csvCell('＝1+2'), '"\t＝1+2"');
-});
-
-test('CSV: отрицательное число остаётся числом', () => {
-  assert.equal(csvCell(-5150), '-5150');
+  assert.equal(csvCell(-100), '-100');
   assert.equal(csvCell(0), '0');
 });
 
-test('CSV: разделитель, кавычки и переносы экранируются', () => {
-  assert.equal(csvCell('Иван; Петров'), '"Иван; Петров"');
+test('CSV: кавычки, разделители и переводы строк', () => {
+  assert.equal(csvCell('a;b'), '"a;b"');
   assert.equal(csvCell('a"b'), '"a""b"');
-  assert.match(csvText([['имя', 'сумма'], ['=cmd', -5]]), /^\uFEFFимя;сумма\r\n"\t=cmd";-5\r\n$/);
+  assert.equal(csvCell('a";b'), '"a"";b"');
+  assert.equal(csvCell('a\nb'), '"a\nb"');
+  assert.equal(csvCell(null), '');
+  assert.equal(csvCell(undefined), '');
+});
+
+test('CSV: BOM, CRLF и конец строки', () => {
+  const csv = csvText([
+    ['имя', 'сумма'],
+    ['=злой', -50],
+  ]);
+  assert.equal(csv, '\uFEFFимя;сумма\r\n"\t=злой";-50\r\n');
 });

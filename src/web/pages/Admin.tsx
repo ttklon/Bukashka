@@ -6,6 +6,7 @@ import { money } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { SupportMacros } from './SupportMacros.tsx';
+import { ErrorBoundary } from '../components/ErrorBoundary.tsx';
 
 /**
  * Тяжёлые секции админки грузим отдельными чанками. Это не «лениво по клику»,
@@ -21,7 +22,11 @@ const AdminStreakReport = lazy(() => import('./AdminStreakReport.tsx').then((mod
 const AdminOg = lazy(() => import('./AdminOg.tsx').then((module) => ({ default: module.AdminOg })));
 
 function AdminLazy({ label, children }: { label: string; children: React.ReactNode }) {
-  return <Suspense fallback={<div className="adminLazy">Загружаем секцию «{label}»…</div>}>{children}</Suspense>;
+  return (
+    <ErrorBoundary compact>
+      <Suspense fallback={<div className="adminLazy">Загружаем секцию «{label}»…</div>}>{children}</Suspense>
+    </ErrorBoundary>
+  );
 }
 import { insertSupportMacro } from '../../shared/support.ts';
 import { HOLD_REASONS, holdReasonView, withdrawalStatusRu } from '../../shared/withdrawals.ts';
@@ -371,9 +376,25 @@ const when = (iso: string) => {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 };
 
+const ADMIN_SECTIONS = [
+  ['admin-autopilot', 'Автопилот'],
+  ['admin-partners', 'Партнёры'],
+  ['admin-economy', 'Экономика'],
+  ['admin-cases', 'Кейсы и RTP'],
+  ['admin-gifts', 'Подарки'],
+  ['admin-ledger', 'Леджер'],
+  ['admin-users', 'Игроки'],
+  ['admin-withdrawals', 'Выводы'],
+  ['admin-risk', 'Риск'],
+  ['admin-deposits', 'Депозиты'],
+  ['admin-tickets', 'Поддержка'],
+  ['admin-audit', 'Аудит'],
+] as const;
+
 export function Admin() {
   const { toast } = useApp();
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? '');
+  const [activeSection, setActiveSection] = useState<string>('admin-autopilot');
   const [input, setInput] = useState('');
   const [overview, setOverview] = useState<Overview | null>(null);
   const [series, setSeries] = useState<SeriesPayload | null>(null);
@@ -680,6 +701,25 @@ export function Admin() {
     if (token) void load(token, query);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  /** Активный раздел для sticky-навигации: 12 якорей без подсветки — просто список. */
+  useEffect(() => {
+    if (!token) return;
+    const nodes = ADMIN_SECTIONS.map(([id]) => document.getElementById(id)).filter((node): node is HTMLElement => Boolean(node));
+    const fromHash = window.location.hash.replace('#', '');
+    if (ADMIN_SECTIONS.some(([id]) => id === fromHash)) setActiveSection(fromHash);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        if (visible?.target.id) setActiveSection(visible.target.id);
+      },
+      { rootMargin: '-18% 0px -68% 0px', threshold: 0 },
+    );
+    for (const node of nodes) observer.observe(node);
+    return () => observer.disconnect();
+  }, [token, overview, series, economy]);
 
   const patchEconomy = (patch: Partial<EconomyConfigView>) => {
     setEconomyDraft((current) => (current ? { ...current, ...patch } : current));
@@ -1052,19 +1092,37 @@ export function Admin() {
         </div>
       </div>
 
-      <nav className="adminJump" aria-label="Разделы админки">
-        <a href="#admin-autopilot">Автопилот</a>
-        <a href="#admin-partners">Партнёры</a>
-        <a href="#admin-economy">Экономика</a>
-        <a href="#admin-cases">Кейсы и RTP</a>
-        <a href="#admin-gifts">Подарки</a>
-        <a href="#admin-ledger">Леджер</a>
-        <a href="#admin-users">Игроки</a>
-        <a href="#admin-withdrawals">Выводы</a>
-        <a href="#admin-risk">Риск</a>
-        <a href="#admin-deposits">Депозиты</a>
-        <a href="#admin-tickets">Поддержка</a>
-        <a href="#admin-audit">Аудит</a>
+      <nav
+        className="adminJump"
+        aria-label="Разделы админки"
+        onKeyDown={(event) => {
+          if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+          const links = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>('a'));
+          const current = links.indexOf(document.activeElement as HTMLAnchorElement);
+          if (current < 0) return;
+          event.preventDefault();
+          const next =
+            event.key === 'Home'
+              ? 0
+              : event.key === 'End'
+                ? links.length - 1
+                : (current + (event.key === 'ArrowRight' ? 1 : -1) + links.length) % links.length;
+          links[next]?.focus();
+          links[next]?.click();
+        }}
+      >
+        {ADMIN_SECTIONS.map(([id, label]) => (
+          <a
+            key={id}
+            href={`#${id}`}
+            className={activeSection === id ? 'isOn' : ''}
+            aria-current={activeSection === id ? 'location' : undefined}
+            onClick={() => setActiveSection(id)}
+          >
+            {label}
+          </a>
+        ))}
+        <span className="adminJumpHint">← →</span>
       </nav>
 
       {autopilot && (

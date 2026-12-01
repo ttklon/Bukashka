@@ -167,9 +167,16 @@ interface Preview {
   warnings: string[];
 }
 
+interface CaseCompareSide extends Simulation {
+  name: string;
+  suggestedPrice: number;
+  warnings?: string[];
+  targetRtp?: number;
+}
+
 interface CaseComparePayload {
-  left: Simulation & { name: string; suggestedPrice: number };
-  right: Simulation & { name: string; suggestedPrice: number };
+  left: CaseCompareSide;
+  right: CaseCompareSide;
   comparison: {
     lean: 'left' | 'right' | 'tie';
     title: string;
@@ -177,6 +184,21 @@ interface CaseComparePayload {
     reasons: string[];
     deltas: { rtpPp: number; median: number; p90: number; lossPp: number; topMarginPp: number };
   };
+}
+
+interface ComparePreset {
+  id: string;
+  name: string;
+  leftName: string;
+  rightName: string;
+  leftItemIds: string[];
+  rightItemIds: string[];
+  price: number;
+  rolls: number;
+  seed: string;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
 }
 
 interface ImportPreviewRow {
@@ -261,18 +283,23 @@ export function AdminCases({ token }: { token: string }) {
   const [simulation, setSimulation] = useState<Simulation | null>(null);
   const [comparison, setComparison] = useState<CaseComparePayload | null>(null);
   const [simBusy, setSimBusy] = useState(false);
+  const [presets, setPresets] = useState<ComparePreset[]>([]);
+  const [presetName, setPresetName] = useState('');
+  const [presetBusy, setPresetBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
     try {
-      const [health, customData, templateData] = await Promise.all([
+      const [health, customData, templateData, presetData] = await Promise.all([
         api.get<CaseHealthPayload>('/api/admin/cases/health', { 'x-admin-token': token }),
         api.get<CustomPayload>('/api/admin/cases/custom', { 'x-admin-token': token }),
         api.get<{ templates: CaseTemplateRow[] }>('/api/admin/cases/templates', { 'x-admin-token': token }),
+        api.get<{ presets: ComparePreset[] }>('/api/admin/cases/custom/compare/presets', { 'x-admin-token': token }),
       ]);
       setData(health);
       setCustom(customData);
       setTemplates(templateData.templates);
+      setPresets(presetData.presets);
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'RTP-контроль не загрузился', 'error');
     }
@@ -612,6 +639,78 @@ export function AdminCases({ token }: { token: string }) {
       toast(error instanceof ApiError ? error.message : 'Сравнение не прошло', 'error');
     } finally {
       setSimBusy(false);
+    }
+  };
+
+  const presetPayload = (preset: ComparePreset) => ({
+    left: { name: preset.leftName, itemIds: preset.leftItemIds, price: preset.price },
+    right: { name: preset.rightName, itemIds: preset.rightItemIds, price: preset.price },
+    rolls: preset.rolls,
+    seed: preset.seed,
+  });
+
+  const runPreset = async (preset: ComparePreset) => {
+    setSimBusy(true);
+    try {
+      const payload = await api.post<CaseComparePayload>(
+        '/api/admin/cases/custom/compare',
+        presetPayload(preset),
+        { 'x-admin-token': token },
+      );
+      setComparison(payload);
+      setSimulation(null);
+      setPresetName(preset.name);
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Сравнение не прошло', 'error');
+    } finally {
+      setSimBusy(false);
+    }
+  };
+
+  const savePreset = async () => {
+    const template = templates.find((entry) => entry.id === templatePick);
+    if (!template || selected.length < 3) {
+      toast('Для сохранения нужен шаблон и минимум 3 предмета', 'info');
+      return;
+    }
+    setPresetBusy(true);
+    try {
+      const payload = await api.post<{ presets: ComparePreset[] }>(
+        '/api/admin/cases/custom/compare/presets',
+        {
+          name: presetName.trim() || `${name.trim() || 'Набор'} против ${template.name}`,
+          leftName: name.trim() || 'Текущий набор',
+          rightName: template.name,
+          leftItemIds: selected.map((item) => item.id),
+          rightItemIds: template.itemIds,
+          price: Number(price) || 0,
+          rolls: 4000,
+          seed: `compare-${template.id}`,
+        },
+        { 'x-admin-token': token },
+      );
+      setPresets(payload.presets);
+      toast('Сравнение сохранено — можно повторить одной кнопкой', 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не удалось сохранить сравнение', 'error');
+    } finally {
+      setPresetBusy(false);
+    }
+  };
+
+  const deletePreset = async (id: string) => {
+    setPresetBusy(true);
+    try {
+      const payload = await api.post<{ presets: ComparePreset[] }>(
+        `/api/admin/cases/custom/compare/presets/${id}/delete`,
+        {},
+        { 'x-admin-token': token },
+      );
+      setPresets(payload.presets);
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не удалось удалить', 'error');
+    } finally {
+      setPresetBusy(false);
     }
   };
 
@@ -1168,6 +1267,43 @@ export function AdminCases({ token }: { token: string }) {
             </button>
           </div>
 
+          <div className="casePresetBar" aria-label="Сохранённые сравнения">
+            <input
+              value={presetName}
+              onChange={(event) => setPresetName(event.target.value)}
+              placeholder="Название сравнения"
+              maxLength={60}
+              aria-label="Название сохранённого сравнения"
+            />
+            <button
+              className="btn btnSm"
+              onClick={() => void savePreset()}
+              disabled={presetBusy || !templatePick || selected.length < 3}
+              title="Сохранить текущий набор и выбранный шаблон"
+            >
+              Сохранить сравнение
+            </button>
+            {presets.length === 0 ? (
+              <span>пока нет сохранённых · сравнение можно повторить после перезагрузки</span>
+            ) : (
+              presets.map((preset) => (
+                <span className="casePresetChip" key={preset.id}>
+                  <button onClick={() => void runPreset(preset)} disabled={simBusy} title={`${preset.leftItemIds.length} против ${preset.rightItemIds.length} · ${preset.rolls} прокруток`}>
+                    {preset.name}
+                  </button>
+                  <button
+                    className="casePresetDelete"
+                    onClick={() => void deletePreset(preset.id)}
+                    disabled={presetBusy}
+                    aria-label={`Удалить сравнение ${preset.name}`}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))
+            )}
+          </div>
+
           <div className="caseBuilderSelected">
             <div className="caseBuilderSubhead">
               <span>Предметы</span>
@@ -1304,6 +1440,11 @@ export function AdminCases({ token }: { token: string }) {
                       <div><dt>топ-шанс</dt><dd>{side.topObserved}% ± {side.topChanceMargin}</dd></div>
                     </dl>
                     <small>{side.rolls.toLocaleString('ru-RU')} прокруток · цена {money(side.price)} · интервал топ-дропа {side.topChanceLow}–{side.topChanceHigh}%</small>
+                    {side.warnings?.map((warning) => (
+                      <small className="caseCompareWarning" key={warning}>
+                        {warning}
+                      </small>
+                    ))}
                   </div>
                 ))}
               </div>

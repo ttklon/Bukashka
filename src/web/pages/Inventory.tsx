@@ -79,6 +79,9 @@ interface WithdrawRules {
   maxActive: number;
   holdHours: number;
   etaHours?: number;
+  etaSource?: 'rule' | 'observed';
+  etaSample?: number;
+  etaP90Hours?: number | null;
   minDeposit: number;
   kycThreshold: number;
 }
@@ -90,7 +93,17 @@ interface KycView {
   note?: string;
 }
 
-const DEFAULT_RULES: WithdrawRules = { minValue: 100, maxActive: 3, holdHours: 0, etaHours: 48, minDeposit: 0, kycThreshold: 0 };
+const DEFAULT_RULES: WithdrawRules = {
+  minValue: 100,
+  maxActive: 3,
+  holdHours: 0,
+  etaHours: 48,
+  etaSource: 'rule',
+  etaSample: 0,
+  etaP90Hours: null,
+  minDeposit: 0,
+  kycThreshold: 0,
+};
 
 const KYC_LABEL: Record<KycView['status'], string> = {
   none: 'не начата',
@@ -502,6 +515,9 @@ export function Inventory() {
       queueAhead: queueAhead[request.id] ?? 0,
       holdHours: rules.holdHours,
       etaHours: rules.etaHours,
+      etaSource: rules.etaSource,
+      etaSample: rules.etaSample,
+      etaP90Hours: rules.etaP90Hours,
     });
 
   return (

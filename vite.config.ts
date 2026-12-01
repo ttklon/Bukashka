@@ -8,6 +8,19 @@ export default defineConfig({
     cssMinify: 'lightningcss',
     sourcemap: false,
     assetsInlineLimit: 2048,
+    rollupOptions: {
+      output: {
+        /**
+         * React и иконки меняются реже экранов: отдельный vendor-чанк живёт в
+         * кэше между выкладками. Это не уменьшает сумму, но ускоряет возврат.
+         */
+        manualChunks(id) {
+          if (id.includes('node_modules/react') || id.includes('node_modules/scheduler')) return 'react';
+          if (id.includes('node_modules/lucide-react')) return 'icons';
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     host: '0.0.0.0',
