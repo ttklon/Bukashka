@@ -824,7 +824,8 @@ function requestSessionToken(req: {
   // Превью-прокси может срезать Authorization и произвольные заголовки, поэтому
   // dev-предпросмотр умеет передать токен ещё и query-параметром. В проде
   // (DEV_LOGIN выключен) query-токен не принимается вовсе.
-  const previewToken = String(req.headers?.['x-bubs-token'] ?? '').trim();
+  const previewHeader = String(req.headers?.['x-bubs-token'] ?? '').trim();
+  const previewToken = DEV_LOGIN ? previewHeader : '';
   const query = req.query && typeof req.query === 'object' ? (req.query as Record<string, unknown>) : {};
   const queryToken = DEV_LOGIN ? String(query.token ?? '').trim() : '';
   return bearer || previewToken || queryToken || req.cookies?.[SESSION_COOKIE];
