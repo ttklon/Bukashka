@@ -21300,7 +21300,7 @@ html.isStreamOverlay body {
 }
 .caseImportRow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 120px 105px 24px 42px;
+  grid-template-columns: minmax(0, 1fr) 120px 105px 24px 54px;
   gap: 0.35rem;
   align-items: center;
   padding: 0.28rem 0.32rem;
@@ -21340,6 +21340,12 @@ html.isStreamOverlay body {
   color: var(--muted);
   font-size: 0.5rem;
 }
+.caseImportRow small.caseImportAction {
+  grid-column: 5;
+  color: var(--muted);
+  font-size: 0.5rem;
+  white-space: nowrap;
+}
 .caseImportRow.isBlocked {
   opacity: 0.55;
 }
@@ -21365,7 +21371,164 @@ html.isStreamOverlay body {
     text-align: end;
   }
   .caseImportRow small,
-  .caseImportRow small.caseImportBlocked {
+  .caseImportRow small.caseImportBlocked,
+  .caseImportRow small.caseImportAction {
     grid-column: 2;
   }
+}
+
+/* P21: сравнение двух наборов в конструкторе */
+.caseCompare {
+  display: grid;
+  gap: 0.45rem;
+  margin-block: 0.55rem;
+  padding: 0.6rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background:
+    linear-gradient(120deg, rgb(134 223 90 / 0.05), transparent 52%),
+    var(--bg-lift);
+}
+.caseCompareGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+.caseCompareCard {
+  display: grid;
+  gap: 0.18rem;
+  min-width: 0;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+}
+.caseCompareCard.isBetter {
+  border-color: color-mix(in oklab, var(--lime) 45%, var(--line-soft));
+  box-shadow: inset 3px 0 0 var(--lime);
+}
+.caseCompareCard > span {
+  color: var(--muted);
+  font-size: 0.5rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.caseCompareCard > b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.caseCompareCard dl {
+  display: grid;
+  gap: 0.12rem;
+  margin: 0.18rem 0;
+}
+.caseCompareCard dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-bottom: 1px dashed var(--line-soft);
+  font-size: 0.57rem;
+}
+.caseCompareCard dt {
+  color: var(--muted);
+}
+.caseCompareCard dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.caseCompareCard small {
+  color: var(--muted);
+  font-size: 0.5rem;
+  line-height: 1.45;
+}
+.caseCompareReasons {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0;
+  padding-left: 1rem;
+  color: var(--muted);
+  font-size: 0.55rem;
+}
+.caseCompareReasons li::marker {
+  color: var(--lime);
+}
+@media (max-width: 560px) {
+  .caseCompareGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* P21: очередь и ориентир по выводу */
+.withdrawQueue {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.4rem;
+  padding: 0.42rem 0.55rem;
+  border: 1px solid color-mix(in oklab, var(--amber) 28%, var(--line-soft));
+  border-radius: var(--r-xs);
+  background: color-mix(in oklab, var(--amber) 7%, var(--bg-lift));
+  font-size: 0.58rem;
+}
+.withdrawQueue b {
+  color: var(--amber);
+}
+.withdrawQueue span {
+  color: var(--muted);
+}
+.withdrawEtaWrap {
+  display: grid;
+  gap: 0.12rem;
+  grid-column: 1 / -1;
+  margin-top: 0.1rem;
+}
+.withdrawEta {
+  font-style: normal;
+  font-size: 0.56rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.withdrawEta.is-wait {
+  color: var(--amber);
+}
+.withdrawEta.is-action {
+  color: var(--pink);
+}
+.withdrawEta.is-done {
+  color: var(--lime);
+}
+.withdrawEta.is-muted {
+  color: var(--muted);
+}
+.withdrawEtaWrap small {
+  color: var(--muted);
+  font-size: 0.52rem;
+  line-height: 1.45;
+}
+@media (max-width: 420px) {
+  .withdrawQueue {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+  .withdrawEtaWrap small {
+    font-size: 0.54rem;
+  }
+}
+
+.adminGateStats {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.adminLazy {
+  margin-block: 0.5rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px dashed var(--line-soft);
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: 0.62rem;
 }

@@ -2,6 +2,8 @@
  * История сверок леджера. Сам reconcile живёт в store; здесь — чистая логика,
  * чтобы можно было проверить тренд и «сколько уже сходится» без базы.
  */
+import { csvText } from './csv.ts';
+
 export interface LedgerRun {
   at: string;
   ok: boolean;
@@ -82,11 +84,22 @@ export function summariseLedgerRuns(history: LedgerRun[], now = Date.now()): {
   return { total, last, previous, stableSince, dirtyHours: Math.round(dirtyHours * 10) / 10, openMismatches, newMismatches, averageMs, status, label };
 }
 
-/** Запись для CSV: одинаковые колонки в админке и выгрузке. */
+/**
+ * Запись для CSV: тот же модуль экранирования, что у остальных выгрузок.
+ * `;` и BOM — чтобы Excel в русской локали не собирал колонки в одну.
+ */
 export function ledgerRunsCsv(history: LedgerRun[]): string {
-  const head = 'at,ok,users,ledger_users,uncovered,mismatches,source,duration_ms';
-  const rows = history.map((run) =>
-    [run.at, run.ok ? 'yes' : 'no', run.users, run.ledgerUsers, run.uncovered, run.mismatchCount, run.source, run.durationMs].join(','),
-  );
-  return [head, ...rows].join('\n');
+  return csvText([
+    ['at', 'ok', 'users', 'ledger_users', 'uncovered', 'mismatches', 'source', 'duration_ms'],
+    ...history.map((run) => [
+      run.at,
+      run.ok ? 'yes' : 'no',
+      run.users,
+      run.ledgerUsers,
+      run.uncovered,
+      run.mismatchCount,
+      run.source,
+      run.durationMs,
+    ]),
+  ]);
 }

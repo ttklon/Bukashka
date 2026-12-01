@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   CheckCircle2,
   ChevronDown,
   Copy,
@@ -166,6 +167,18 @@ interface Preview {
   warnings: string[];
 }
 
+interface CaseComparePayload {
+  left: Simulation & { name: string; suggestedPrice: number };
+  right: Simulation & { name: string; suggestedPrice: number };
+  comparison: {
+    lean: 'left' | 'right' | 'tie';
+    title: string;
+    verdict: string;
+    reasons: string[];
+    deltas: { rtpPp: number; median: number; p90: number; lossPp: number; topMarginPp: number };
+  };
+}
+
 interface ImportPreviewRow {
   name: string;
   itemIds: string[];
@@ -175,6 +188,9 @@ interface ImportPreviewRow {
   deltaPp: number;
   warnings: string[];
   willCreate: boolean;
+  willUpdate?: boolean;
+  action?: 'create' | 'update';
+  id?: string;
 }
 
 interface ImportPlan {
@@ -183,6 +199,8 @@ interface ImportPlan {
   format: string;
   planned: ImportPreviewRow[];
   wouldCreate: number;
+  wouldUpdate?: number;
+  importMode?: 'create' | 'merge';
   skipped: { name: string; reason: string }[];
   unresolved: string[];
   errors: string[];
@@ -220,6 +238,7 @@ export function AdminCases({ token }: { token: string }) {
   const [importBusy, setImportBusy] = useState(false);
   const [importPlan, setImportPlan] = useState<ImportPlan | null>(null);
   const [importPayload, setImportPayload] = useState<ImportPayload | null>(null);
+  const [importMode, setImportMode] = useState<'create' | 'merge'>('create');
   const [templatePick, setTemplatePick] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -240,6 +259,7 @@ export function AdminCases({ token }: { token: string }) {
   const [historyRows, setHistoryRows] = useState<CaseRevisionRow[]>([]);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [simulation, setSimulation] = useState<Simulation | null>(null);
+  const [comparison, setComparison] = useState<CaseComparePayload | null>(null);
   const [simBusy, setSimBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -360,6 +380,7 @@ export function AdminCases({ token }: { token: string }) {
     setQuery('');
     setResults([]);
     setPreview(null);
+    setComparison(null);
     setBuilderOpen(true);
   };
 
@@ -372,6 +393,7 @@ export function AdminCases({ token }: { token: string }) {
     setQuery('');
     setResults([]);
     setPreview(null);
+    setComparison(null);
     setBuilderOpen(true);
   };
 
@@ -382,6 +404,7 @@ export function AdminCases({ token }: { token: string }) {
   };
 
   const addItem = (item: CustomItem) => {
+    setComparison(null);
     setSelected((current) => {
       if (current.some((entry) => entry.id === item.id)) return current;
       if (current.length >= (custom?.limits.itemsMax ?? 40)) {
@@ -392,7 +415,10 @@ export function AdminCases({ token }: { token: string }) {
     });
   };
 
-  const removeItem = (id: string) => setSelected((current) => current.filter((item) => item.id !== id));
+  const removeItem = (id: string) => {
+    setComparison(null);
+    setSelected((current) => current.filter((item) => item.id !== id));
+  };
 
   const save = async (publishNow: boolean) => {
     if (!name.trim()) {
@@ -537,6 +563,7 @@ export function AdminCases({ token }: { token: string }) {
     setQuery('');
     setResults([]);
     setSimulation(null);
+    setComparison(null);
     toast(`Шаблон «${template.name}» загружен: ${template.count} предметов`, 'ok');
   };
 
@@ -557,6 +584,37 @@ export function AdminCases({ token }: { token: string }) {
     }
   };
 
+  const runCompare = async () => {
+    const template = templates.find((entry) => entry.id === templatePick);
+    if (!template || selected.length < (custom?.limits.itemsMin ?? 3)) {
+      toast('Выберите шаблон и соберите минимум 3 предмета', 'info');
+      return;
+    }
+    setSimBusy(true);
+    try {
+      const payload = await api.post<CaseComparePayload>(
+        '/api/admin/cases/custom/compare',
+        {
+          left: {
+            name: name.trim() || 'Текущий набор',
+            itemIds: selected.map((item) => item.id),
+            price: Number(price) || 0,
+          },
+          right: { name: template.name, itemIds: template.itemIds, price: template.price },
+          rolls: 4000,
+          seed: `compare-${template.id}`,
+        },
+        { 'x-admin-token': token },
+      );
+      setComparison(payload);
+      setSimulation(null);
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Сравнение не прошло', 'error');
+    } finally {
+      setSimBusy(false);
+    }
+  };
+
   const importFile = async (file: File | null) => {
     if (!file) return;
     setImportBusy(true);
@@ -565,16 +623,17 @@ export function AdminCases({ token }: { token: string }) {
       const format = file.name.toLowerCase().endsWith('.json') ? 'json' : 'csv';
       const result = await api.post<ImportPlan>(
         '/api/admin/cases/custom/import',
-        { format, data, name: name.trim() || undefined, dryRun: true },
+        { format, data, name: name.trim() || undefined, dryRun: true, mode: importMode },
         { 'x-admin-token': token },
       );
       setImportPlan(result);
       setImportPayload({ format, data });
+      const writes = result.wouldCreate + (result.wouldUpdate ?? 0);
       toast(
-        result.wouldCreate > 0
-          ? `Проверьте импорт: ${result.wouldCreate} кейсов, ${result.planned.reduce((sum, row) => sum + row.warnings.length, 0)} замечаний`
-          : 'Импорт не создаст ни одного кейса — смотрите причины',
-        result.wouldCreate > 0 ? 'info' : 'error',
+        writes > 0
+          ? `Проверьте импорт: создать ${result.wouldCreate}, обновить ${result.wouldUpdate ?? 0}, замечаний ${result.planned.reduce((sum, row) => sum + row.warnings.length, 0)}`
+          : 'Импорт не создаст и не обновит ни одного кейса — смотрите причины',
+        writes > 0 ? 'info' : 'error',
       );
     } catch (error) {
       setImportPlan(null);
@@ -590,16 +649,21 @@ export function AdminCases({ token }: { token: string }) {
     if (!importPayload) return;
     setImportBusy(true);
     try {
-      const result = await api.post<{ created: { name: string }[]; skipped: { name: string; reason: string }[] }>(
+      const result = await api.post<{
+        created: { name: string }[];
+        updated?: { name: string }[];
+        skipped: { name: string; reason: string }[];
+      }>(
         '/api/admin/cases/custom/import',
-        { ...importPayload, name: name.trim() || undefined },
+        { ...importPayload, name: name.trim() || undefined, mode: importMode },
         { 'x-admin-token': token },
       );
       await load();
       setImportPlan(null);
       setImportPayload(null);
       const extra = result.skipped.length ? ` · пропущено ${result.skipped.length}` : '';
-      toast(`Импортировано ${result.created.length} кейсов${extra}`, result.created.length ? 'ok' : 'info');
+      const changes = `создано ${result.created.length} · обновлено ${result.updated?.length ?? 0}`;
+      toast(`Импорт: ${changes}${extra}`, result.created.length || result.updated?.length ? 'ok' : 'info');
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Импорт не прошёл', 'error');
     } finally {
@@ -852,6 +916,17 @@ export function AdminCases({ token }: { token: string }) {
                     className="visuallyHidden"
                     onChange={(event) => void importFile(event.target.files?.[0] ?? null)}
                   />
+                  <button
+                    className={`chip${importMode === 'merge' ? ' isOn' : ''}`}
+                    onClick={() => {
+                      setImportMode((mode) => (mode === 'merge' ? 'create' : 'merge'));
+                      setImportPlan(null);
+                      setImportPayload(null);
+                    }}
+                    title="Обновлять свои кейсы с тем же именем, а не создавать копию"
+                  >
+                    {importMode === 'merge' ? 'обновлять по имени' : 'только создавать'}
+                  </button>
                   <button className="btn btnSm" onClick={() => fileRef.current?.click()} disabled={importBusy}>
                     <Upload size={13} /> {importBusy ? 'Импорт…' : 'Импорт'}
                   </button>
@@ -866,9 +941,9 @@ export function AdminCases({ token }: { token: string }) {
               {importPlan && (
                 <div className="caseImportPreview" aria-label="Предпросмотр импорта">
                   <div className="caseBuilderSubhead">
-                    <span>Предпросмотр импорта · {importPlan.format.toUpperCase()}</span>
+                    <span>Предпросмотр импорта · {importPlan.format.toUpperCase()} · {importPlan.importMode === 'merge' ? 'merge по имени' : 'только новые'}</span>
                     <b>
-                      {importPlan.wouldCreate} из {importPlan.planned.length}
+                      создать {importPlan.wouldCreate} · обновить {importPlan.wouldUpdate ?? 0}
                     </b>
                   </div>
                   {importPlan.planned.length === 0 ? (
@@ -876,7 +951,7 @@ export function AdminCases({ token }: { token: string }) {
                   ) : (
                     <div className="caseImportRows">
                       {importPlan.planned.map((row, index) => (
-                        <div className={`caseImportRow ${row.willCreate ? '' : 'isBlocked'}`} key={`${row.name}-${index}`}>
+                        <div className={`caseImportRow ${row.willCreate || row.willUpdate ? '' : 'isBlocked'}`} key={`${row.name}-${index}`}>
                           <b>{row.name}</b>
                           <span>
                             {row.items} предметов · цена {money(row.price)}
@@ -890,7 +965,7 @@ export function AdminCases({ token }: { token: string }) {
                               <TriangleAlert size={11} /> {row.warnings.length}
                             </small>
                           )}
-                          {!row.willCreate && <small className="caseImportBlocked">лимит</small>}
+                          <small className="caseImportAction">{row.action === 'update' ? 'обновит' : row.willCreate ? 'создаст' : 'лимит'}</small>
                         </div>
                       ))}
                     </div>
@@ -904,7 +979,7 @@ export function AdminCases({ token }: { token: string }) {
                   )}
                   <div className="caseImportFoot">
                     <span>
-                      до подтверждения ничего не создаётся · свободно {importPlan.available} из {importPlan.limit}
+                      до подтверждения ничего не пишется · свободно {importPlan.available} из {importPlan.limit}
                     </span>
                     <button className="btn btnSm" onClick={cancelImport} disabled={importBusy}>
                       Отмена
@@ -912,9 +987,9 @@ export function AdminCases({ token }: { token: string }) {
                     <button
                       className="btn btnSm"
                       onClick={() => void confirmImport()}
-                      disabled={importBusy || importPlan.wouldCreate === 0}
+                      disabled={importBusy || importPlan.wouldCreate + (importPlan.wouldUpdate ?? 0) === 0}
                     >
-                      <Upload size={13} /> {importBusy ? 'Импорт…' : `Импортировать ${importPlan.wouldCreate}`}
+                      <Upload size={13} /> {importBusy ? 'Импорт…' : `Записать ${importPlan.wouldCreate + (importPlan.wouldUpdate ?? 0)}`}
                     </button>
                   </div>
                 </div>
@@ -1083,6 +1158,14 @@ export function AdminCases({ token }: { token: string }) {
             <button className="btn btnSm" onClick={() => void runSimulation()} disabled={selected.length < 3 || simBusy}>
               <Film size={13} /> {simBusy ? 'Крутим…' : 'Прокрутить 5 000'}
             </button>
+            <button
+              className="btn btnSm"
+              onClick={() => void runCompare()}
+              disabled={!templatePick || selected.length < 3 || simBusy}
+              title="Сравнить текущий набор с выбранным шаблоном"
+            >
+              <ArrowLeftRight size={13} /> Сравнить
+            </button>
           </div>
 
           <div className="caseBuilderSelected">
@@ -1196,6 +1279,45 @@ export function AdminCases({ token }: { token: string }) {
               <TriangleAlert size={14} aria-hidden="true" /> {warning}
             </p>
           ))}
+
+          {comparison && (
+            <div className="caseCompare" aria-label="Сравнение двух наборов">
+              <div className="caseSimHead">
+                <div>
+                  <b>{comparison.comparison.title}</b>
+                  <span>{comparison.comparison.verdict}</span>
+                </div>
+                <button className="btn btnSm" onClick={() => setComparison(null)}>
+                  Скрыть
+                </button>
+              </div>
+              <div className="caseCompareGrid">
+                {[comparison.left, comparison.right].map((side, index) => (
+                  <div className={`caseCompareCard${comparison.comparison.lean === (index === 0 ? 'left' : 'right') ? ' isBetter' : ''}`} key={`${side.name}-${index}`}>
+                    <span>{index === 0 ? 'Текущий' : 'Шаблон'}</span>
+                    <b>{side.name}</b>
+                    <dl>
+                      <div><dt>RTP</dt><dd>{side.rtp}%</dd></div>
+                      <div><dt>медиана</dt><dd>×{side.medianMultiple}</dd></div>
+                      <div><dt>p90</dt><dd>×{side.p90Multiple}</dd></div>
+                      <div><dt>без выигрыша</dt><dd>{side.lossRate}%</dd></div>
+                      <div><dt>топ-шанс</dt><dd>{side.topObserved}% ± {side.topChanceMargin}</dd></div>
+                    </dl>
+                    <small>{side.rolls.toLocaleString('ru-RU')} прокруток · цена {money(side.price)} · интервал топ-дропа {side.topChanceLow}–{side.topChanceHigh}%</small>
+                  </div>
+                ))}
+              </div>
+              <ul className="caseCompareReasons">
+                {comparison.comparison.reasons.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+              <p className="adminHint">
+                Разница RTP — прямой возврат игроку; медиана и доля пустых прокруток — ощущение кейса. Если интервалы
+                топ-дропа пересекаются, разница может быть шумом: увеличьте число прокруток.
+              </p>
+            </div>
+          )}
 
           {simulation && (
             <div className="caseSim" aria-label="Предпросмотр рила">

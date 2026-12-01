@@ -172,6 +172,16 @@ async function main() {
     aliceStart.balance >= 5000 && Boolean(aliceStart.ageConfirmedAt),
     `баланс ${aliceStart.balance}`,
   );
+  const withdrawalRules = await alice.get<{
+    rules?: { etaHours?: number };
+    queue?: { active?: number; pending?: number };
+    queueAhead?: Record<string, number>;
+  }>('/api/withdrawals');
+  check(
+    'вывод: очередь и ориентир',
+    withdrawalRules.status === 200 && (withdrawalRules.data.rules?.etaHours ?? 0) >= 0 && typeof withdrawalRules.data.queue?.pending === 'number',
+    `в очереди ${withdrawalRules.data.queue?.pending ?? '?'} · ориентир ${withdrawalRules.data.rules?.etaHours ?? '?'} ч`,
+  );
 
   // Открытие и продажа
   const open = await alice.post<{
@@ -695,10 +705,12 @@ async function main() {
       `${customCases.data.cases?.length ?? '?'} своих · лимит ${customCases.data.limits?.max ?? '?'}`,
     );
     const targets = await new Client().get<{ items?: { id?: string; price?: number }[] }>(
-      '/api/admin/cases/targets?q=AK-47&min=25&limit=5',
+      '/api/admin/cases/targets?q=AK-47&min=25&limit=8',
       { 'x-admin-token': ADMIN_TOKEN },
     );
-    const targetIds = (targets.data.items ?? []).map((item) => item.id).filter((id): id is string => Boolean(id)).slice(0, 3);
+    const allTargetIds = (targets.data.items ?? []).map((item) => item.id).filter((id): id is string => Boolean(id));
+    const targetIds = allTargetIds.slice(0, 3);
+    const secondTargetIds = allTargetIds.slice(3, 6);
     const preview = targetIds.length >= 3
       ? await new Client().post<{ items?: number; rtp?: number; price?: number }>(
           '/api/admin/cases/custom/preview',
@@ -723,6 +735,27 @@ async function main() {
       'конструктор: рил и вероятность топ-дропа',
       simulation.status === 200 && simulation.data.rolls === 1200 && (simulation.data.samples?.length ?? 0) === 24,
       `прогон ${simulation.data.rolls ?? '?'} · топ ${simulation.data.topChance ?? '?'}% · без выигрыша ${simulation.data.lossRate ?? '?'}%`,
+    );
+    const compare = secondTargetIds.length >= 3
+      ? await new Client().post<{
+          left?: { rtp?: number; medianMultiple?: number };
+          right?: { rtp?: number; medianMultiple?: number };
+          comparison?: { title?: string; lean?: string; reasons?: string[] };
+        }>(
+          '/api/admin/cases/custom/compare',
+          {
+            left: { name: 'Смоук A', itemIds: targetIds, price: 0 },
+            right: { name: 'Смоук B', itemIds: secondTargetIds, price: 0 },
+            rolls: 1200,
+            seed: 'smoke-compare',
+          },
+          { 'x-admin-token': ADMIN_TOKEN },
+        )
+      : { status: 0, data: {} };
+    check(
+      'конструктор: сравнение двух наборов',
+      compare.status === 200 && typeof compare.data.left?.rtp === 'number' && Boolean(compare.data.comparison?.title),
+      `${compare.data.comparison?.title ?? '?'} · RTP ${compare.data.left?.rtp ?? '?'}% / ${compare.data.right?.rtp ?? '?'}%`,
     );
     const templates = await new Client().get<{ templates?: unknown[]; limit?: number }>(
       '/api/admin/cases/templates',
@@ -753,6 +786,23 @@ async function main() {
       'конструктор: импорт только предпросмотром',
       importPreview.status === 200 && importPreview.data.dryRun === true && (importPreview.data.planned?.length ?? 0) === 1,
       `создастся ${importPreview.data.wouldCreate ?? '?'} · RTP ${importPreview.data.planned?.[0]?.rtp ?? '?'}% · замечаний ${importPreview.data.planned?.[0]?.warnings?.length ?? '?'}`,
+    );
+    const mergePreview = targetIds.length >= 3
+      ? await new Client().post<{ importMode?: string; wouldCreate?: number; wouldUpdate?: number }>(
+          '/api/admin/cases/custom/import',
+          {
+            format: 'json',
+            dryRun: true,
+            mode: 'merge',
+            data: JSON.stringify({ cases: [{ name: `Смоук merge ${Date.now().toString(36)}`, itemIds: targetIds, price: 0, published: false }] }),
+          },
+          { 'x-admin-token': ADMIN_TOKEN },
+        )
+      : { status: 0, data: {} };
+    check(
+      'конструктор: merge-режим импорта',
+      mergePreview.status === 200 && mergePreview.data.importMode === 'merge' && (mergePreview.data.wouldCreate ?? 0) + (mergePreview.data.wouldUpdate ?? 0) === 1,
+      `создать ${mergePreview.data.wouldCreate ?? '?'} · обновить ${mergePreview.data.wouldUpdate ?? '?'}`,
     );
     const templateName = `Смоук ${Date.now().toString(36)}`;
     const templateCreated = targetIds.length >= 3

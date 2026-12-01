@@ -58,8 +58,9 @@ import {
 } from '../shared/catalog.ts';
 import { duplicateName, findRevision, planRollback, pushRevision } from '../shared/case-versions.ts';
 import { caseExportPayload, parseCaseCsv, parseCasesJson } from '../shared/case-import.ts';
+import { compareCaseSimulations } from '../shared/case-compare.ts';
 import { CURRENCY } from '../shared/currency.ts';
-import { csvCell } from '../shared/csv.ts';
+import { csvCell, csvText } from '../shared/csv.ts';
 import type { PublicProfileView } from '../shared/public-profile.ts';
 import type { PublicStatus, ServiceComponent } from '../shared/status.ts';
 import { canTransitionWithdrawal, holdReasonView, normalizeHoldReason } from '../shared/withdrawals.ts';
@@ -3219,6 +3220,8 @@ app.post('/api/inventory/sell-batch', async (req, reply) => {
 const WITHDRAW_MIN = Number(process.env.WITHDRAW_MIN ?? 100);
 const WITHDRAW_MAX_ACTIVE = Number(process.env.WITHDRAW_MAX_ACTIVE ?? 3);
 const WITHDRAW_HOLD_HOURS = Number(process.env.WITHDRAW_HOLD_HOURS ?? 0);
+/** Ориентир обработки после очереди; 0 — честно «срок не обещаем». */
+const WITHDRAW_ETA_HOURS = Number(process.env.WITHDRAW_ETA_HOURS ?? 48);
 const WITHDRAW_MIN_DEPOSIT = Number(process.env.WITHDRAW_MIN_DEPOSIT ?? 0);
 /** Порог, с которого вывод требует проверки личности (0 — выключено). */
 const KYC_THRESHOLD = Math.max(0, Number(process.env.KYC_THRESHOLD ?? 0));
@@ -3230,8 +3233,26 @@ function withdrawalRules() {
     minValue: WITHDRAW_MIN,
     maxActive: WITHDRAW_MAX_ACTIVE,
     holdHours: WITHDRAW_HOLD_HOURS,
+    etaHours: WITHDRAW_ETA_HOURS,
     minDeposit: WITHDRAW_MIN_DEPOSIT,
     kycThreshold: KYC_THRESHOLD,
+  };
+}
+
+/** Очередь по всем игрокам: только агрегаты и позиция, без чужих данных. */
+function withdrawalQueue() {
+  const active = allUsers()
+    .flatMap((user) => user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'hold' || request.status === 'sent'))
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  const pending = active.filter((request) => request.status === 'pending');
+  const ahead = new Map(pending.map((request, index) => [request.id, index]));
+  return {
+    active: active.length,
+    pending: pending.length,
+    hold: active.filter((request) => request.status === 'hold').length,
+    sent: active.filter((request) => request.status === 'sent').length,
+    oldestAt: active[0]?.createdAt ?? null,
+    ahead,
   };
 }
 
@@ -3326,7 +3347,19 @@ app.post('/api/inventory/:uid/withdraw', async (req, reply) => {
 app.get('/api/withdrawals', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
-  return { requests: user.withdrawals.slice(0, 50), rules: withdrawalRules(), kyc: user.kyc };
+  const queue = withdrawalQueue();
+  const queueAhead: Record<string, number> = {};
+  for (const request of user.withdrawals) {
+    const position = queue.ahead.get(request.id);
+    if (position !== undefined) queueAhead[request.id] = position;
+  }
+  return {
+    requests: user.withdrawals.slice(0, 50),
+    rules: withdrawalRules(),
+    kyc: user.kyc,
+    queue: { active: queue.active, pending: queue.pending, hold: queue.hold, sent: queue.sent, oldestAt: queue.oldestAt },
+    queueAhead,
+  };
 });
 
 app.post('/api/me/kyc', async (req, reply) => {
@@ -5576,6 +5609,8 @@ const ADMIN_TOKEN = process.env.ADMIN_TOKEN ?? '';
 const ADMIN_TOTP_SECRET = totpSecretFrom(process.env.ADMIN_TOTP_SECRET ?? '');
 const ADMIN_COOKIE = 'bubs_admin';
 const adminSessions = new Map<string, number>();
+/** Счётчики входа в админку: успешные, ошибки и 429 — без персональных данных. */
+const adminGateStats = { ok: 0, failed: 0, limited: 0 };
 
 function adminSessionValid(req: { cookies?: Record<string, string | undefined> }): boolean {
   const token = req.cookies?.[ADMIN_COOKIE];
@@ -5613,21 +5648,28 @@ function adminDenied(
   reply: { status: (code: number) => { send: (body: unknown) => unknown } },
 ): boolean {
   if (!adminGate(reply)) return true;
-  if (adminSessionValid(req)) return false;
+  if (adminSessionValid(req)) {
+    adminGateStats.ok += 1;
+    return false;
+  }
   // Успешный запрос не должен расходовать бюджет «неудачных попыток»: иначе
   // админка с десятком панелей блокирует сама себя. Лимитируем только ошибки,
   // а для успешных держим высокий потолок от случайного цикла в UI.
   if (adminOk(req)) {
     if (limited(`admin-ok:${req.ip ?? 'local'}`, 300, 60_000)) {
+      adminGateStats.limited += 1;
       reply.status(429).send({ error: 'Слишком много запросов к админке. Подождите минуту.', code: 'rate_limited' });
       return true;
     }
+    adminGateStats.ok += 1;
     return false;
   }
   if (limited(`admin-fail:${req.ip ?? 'local'}`, 20, 60_000)) {
+    adminGateStats.limited += 1;
     reply.status(429).send({ error: 'Слишком много неудачных попыток входа в админку', code: 'rate_limited' });
     return true;
   }
+  adminGateStats.failed += 1;
   const code = ADMIN_TOTP_SECRET && String(req.headers['x-admin-code'] ?? '') === '' ? 'admin_totp' : 'admin_denied';
   reply.status(401).send({
     error: code === 'admin_totp' ? 'Нужен код двухфакторной аутентификации' : 'Нет доступа',
@@ -5862,6 +5904,7 @@ app.get('/api/admin/overview', async (req, reply) => {
       kycThreshold: KYC_THRESHOLD,
       kycPending: users.filter((user) => user.kyc.status === 'pending').length,
       multiIp: [...regIp.values()].filter((count) => count >= 3).reduce((sum, count) => sum + count, 0),
+      adminGate: { ...adminGateStats },
     },
     users: users
       .slice()
@@ -6434,6 +6477,36 @@ app.post('/api/admin/cases/templates/:id/delete', async (req, reply) => {
   return { ok: true };
 });
 
+/** Один и тот же расчёт для одиночного прогона и сравнения двух наборов. */
+function simulationPayload(
+  itemIds: string[],
+  rawPrice: unknown,
+  rawRolls: unknown,
+  seed: string,
+  name: string,
+) {
+  const preview = previewCustomCase(itemIds, Math.max(0, Math.round(Number(rawPrice) || 0)));
+  if (preview.missing.length) {
+    return { error: `Предметы не найдены: ${preview.missing.slice(0, 3).join(', ')}`, code: 'unknown_items' as const };
+  }
+  const suggested = fitCasePrice(preview.ev, economy().targetRtp);
+  const requestPrice = Math.max(0, Math.round(Number(rawPrice) || 0)) || suggested;
+  const check = customCaseRtp({ id: 'custom-preview', itemIds, price: requestPrice });
+  const simulation = simulateCustomCase(
+    itemIds,
+    check.effectivePrice,
+    Math.max(1000, Math.min(20_000, Math.round(Number(rawRolls) || 5000))),
+    seed,
+  );
+  return {
+    name,
+    itemIds,
+    ...simulation,
+    rtp: Math.round(check.rtp * 1000) / 10,
+    suggestedPrice: suggested,
+  };
+}
+
 app.post('/api/admin/cases/custom/simulate', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   if (limited(`case-sim:${req.ip}`, 12, 60_000)) {
@@ -6444,20 +6517,46 @@ app.post('/api/admin/cases/custom/simulate', async (req, reply) => {
   if (itemIds.length < CUSTOM_CASE_ITEMS_MIN) {
     return reply.status(400).send({ error: `Нужно минимум ${CUSTOM_CASE_ITEMS_MIN} предмета`, code: 'items_required' });
   }
-  const preview = previewCustomCase(itemIds, Math.max(0, Math.round(Number(body.price) || 0)));
-  if (preview.missing.length) {
-    return reply.status(400).send({ error: `Предметы не найдены: ${preview.missing.slice(0, 3).join(', ')}`, code: 'unknown_items' });
-  }
-  const suggested = fitCasePrice(preview.ev, economy().targetRtp);
-  const requestPrice = Math.max(0, Math.round(Number(body.price) || 0)) || suggested;
-  const check = customCaseRtp({ id: 'custom-preview', itemIds, price: requestPrice });
-  const simulation = simulateCustomCase(
+  const payload = simulationPayload(
     itemIds,
-    check.effectivePrice,
-    Math.max(1000, Math.min(20_000, Math.round(Number(body.rolls) || 5000))),
+    body.price,
+    body.rolls,
     String(body.seed ?? 'admin-preview').slice(0, 32),
+    'Текущий набор',
   );
-  return { ...simulation, rtp: Math.round(check.rtp * 1000) / 10, suggestedPrice: suggested };
+  if ('error' in payload) return reply.status(400).send({ error: payload.error, code: payload.code });
+  return payload;
+});
+
+app.post('/api/admin/cases/custom/compare', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  if (limited(`case-compare:${req.ip}`, 8, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const body = (req.body ?? {}) as {
+    left?: { itemIds?: unknown; price?: unknown; name?: unknown };
+    right?: { itemIds?: unknown; price?: unknown; name?: unknown };
+    rolls?: unknown;
+    seed?: unknown;
+  };
+  const leftIds = normalizeCustomItems(body.left?.itemIds);
+  const rightIds = normalizeCustomItems(body.right?.itemIds);
+  if (leftIds.length < CUSTOM_CASE_ITEMS_MIN || rightIds.length < CUSTOM_CASE_ITEMS_MIN) {
+    return reply.status(400).send({ error: `В каждом наборе нужно минимум ${CUSTOM_CASE_ITEMS_MIN} предмета`, code: 'items_required' });
+  }
+  const seed = String(body.seed ?? 'admin-compare').slice(0, 28);
+  const left = simulationPayload(leftIds, body.left?.price, body.rolls, `${seed}:left`, String(body.left?.name ?? 'Левый набор').slice(0, 48));
+  const right = simulationPayload(rightIds, body.right?.price, body.rolls, `${seed}:right`, String(body.right?.name ?? 'Правый набор').slice(0, 48));
+  if ('error' in left) return reply.status(400).send({ error: `Слева: ${left.error}`, code: left.code });
+  if ('error' in right) return reply.status(400).send({ error: `Справа: ${right.error}`, code: right.code });
+  return {
+    left,
+    right,
+    comparison: compareCaseSimulations(
+      { name: left.name, rtp: left.rtp, simulation: left },
+      { name: right.name, rtp: right.rtp, simulation: right },
+    ),
+  };
 });
 
 app.get('/api/admin/cases/custom/export', async (req, reply) => {
@@ -6467,14 +6566,15 @@ app.get('/api/admin/cases/custom/export', async (req, reply) => {
 
 app.post('/api/admin/cases/custom/import', async (req, reply) => {
   if (adminDenied(req, reply)) return;
-  const body = (req.body ?? {}) as { format?: unknown; data?: unknown; name?: unknown; dryRun?: unknown };
+  const body = (req.body ?? {}) as { format?: unknown; data?: unknown; name?: unknown; dryRun?: unknown; mode?: unknown };
   const dryRun = body.dryRun === true;
+  const merge = body.mode === 'merge';
   const format = String(body.format ?? 'json').toLowerCase();
   const data = String(body.data ?? '');
   if (!data.trim()) return reply.status(400).send({ error: 'Файл пуст', code: 'empty' });
   const specs = customCasesSetting();
   const available = Math.max(0, CUSTOM_CASE_LIMIT - specs.length);
-  if (!available && !dryRun) return reply.status(409).send({ error: `Достигнут лимит ${CUSTOM_CASE_LIMIT} кейсов`, code: 'limit' });
+  if (!available && !dryRun && !merge) return reply.status(409).send({ error: `Достигнут лимит ${CUSTOM_CASE_LIMIT} кейсов`, code: 'limit' });
 
   let incoming: { name: string; itemIds: string[]; price: number; published: boolean }[] = [];
   const errors: string[] = [];
@@ -6512,6 +6612,8 @@ app.post('/api/admin/cases/custom/import', async (req, reply) => {
 
   const taken = new Set(caseEconomy({ includeDrafts: true }).map((entry) => entry.name.toLowerCase()));
   const created: { id: string; name: string }[] = [];
+  const updated: { id: string; name: string }[] = [];
+  const updates = new Map<string, CustomCaseSpec>();
   const skipped: { name: string; reason: string }[] = [];
   const previews: {
     name: string;
@@ -6522,6 +6624,9 @@ app.post('/api/admin/cases/custom/import', async (req, reply) => {
     deltaPp: number;
     warnings: string[];
     willCreate: boolean;
+    willUpdate: boolean;
+    action: 'create' | 'update';
+    id?: string;
   }[] = [];
   const now = new Date().toISOString();
   const additions: CustomCaseSpec[] = [];
@@ -6532,15 +6637,18 @@ app.post('/api/admin/cases/custom/import', async (req, reply) => {
       skipped.push({ name: candidate.name, reason: 'имя короче 3 символов' });
       continue;
     }
-    if (taken.has(name.toLowerCase())) {
-      const suffix = ' (импорт)';
-      name = `${name.slice(0, CUSTOM_CASE_NAME_MAX - suffix.length)}${suffix}`;
-    }
-    let attempt = 2;
-    while (taken.has(name.toLowerCase())) {
-      const suffix = ` (импорт ${attempt})`;
-      name = `${normalizeCustomName(candidate.name).slice(0, CUSTOM_CASE_NAME_MAX - suffix.length)}${suffix}`;
-      attempt += 1;
+    const existing = merge ? specs.find((spec) => spec.name.toLowerCase() === name.toLowerCase()) : undefined;
+    if (!existing) {
+      if (taken.has(name.toLowerCase())) {
+        const suffix = ' (импорт)';
+        name = `${name.slice(0, CUSTOM_CASE_NAME_MAX - suffix.length)}${suffix}`;
+      }
+      let attempt = 2;
+      while (taken.has(name.toLowerCase())) {
+        const suffix = ` (импорт ${attempt})`;
+        name = `${normalizeCustomName(candidate.name).slice(0, CUSTOM_CASE_NAME_MAX - suffix.length)}${suffix}`;
+        attempt += 1;
+      }
     }
     const itemIds = normalizeCustomItems(candidate.itemIds);
     const missing = previewCustomCase(itemIds, 0).missing;
@@ -6551,7 +6659,9 @@ app.post('/api/admin/cases/custom/import', async (req, reply) => {
     const preview = previewCustomCase(itemIds, candidate.price);
     const price = candidate.price || fitCasePrice(preview.ev, economy().targetRtp);
     const check = customCaseRtp({ id: 'custom-import-preview', itemIds, price });
-    const willCreate = planned < available;
+    const action: 'create' | 'update' = existing ? 'update' : 'create';
+    const willCreate = !existing && planned < available;
+    const willUpdate = Boolean(existing);
     previews.push({
       name,
       itemIds,
@@ -6561,8 +6671,27 @@ app.post('/api/admin/cases/custom/import', async (req, reply) => {
       deltaPp: Math.round(check.deltaPp * 10) / 10,
       warnings: check.warnings,
       willCreate,
+      willUpdate,
+      action,
+      id: existing?.id,
     });
-    if (!willCreate) continue;
+    if (!willCreate && !willUpdate) continue;
+    if (existing) {
+      if (dryRun) continue;
+      const next: CustomCaseSpec = {
+        ...existing,
+        name: existing.name,
+        itemIds,
+        price,
+        // Обновлённый кейс уходит в черновик: живой RTP не меняется без проверки.
+        published: false,
+        updatedAt: now,
+        revisions: pushRevision(existing.revisions, existing, now, randomUUID()),
+      };
+      updates.set(existing.id, next);
+      updated.push({ id: existing.id, name: existing.name });
+      continue;
+    }
     planned += 1;
     taken.add(name.toLowerCase());
     if (dryRun) continue;
@@ -6584,8 +6713,10 @@ app.post('/api/admin/cases/custom/import', async (req, reply) => {
       ok: true,
       dryRun: true,
       format,
+      importMode: merge ? 'merge' : 'create',
       planned: previews,
       wouldCreate: previews.filter((entry) => entry.willCreate).length,
+      wouldUpdate: previews.filter((entry) => entry.willUpdate).length,
       skipped,
       unresolved: unresolved.slice(0, 20),
       errors,
@@ -6594,29 +6725,32 @@ app.post('/api/admin/cases/custom/import', async (req, reply) => {
       targetRtp: Math.round(economy().targetRtp * 1000) / 10,
     };
   }
-  if (!additions.length) {
+  if (!additions.length && !updates.size) {
     return reply.status(409).send({ error: 'Ни один кейс не импортирован', code: 'nothing_imported', skipped, errors });
   }
-  saveSetting(CUSTOM_CASES_KEY, [...specs, ...additions]);
+  const nextSpecs = specs.map((spec) => updates.get(spec.id) ?? spec);
+  saveSetting(CUSTOM_CASES_KEY, [...nextSpecs, ...additions]);
   reloadCustomCases();
   addAudit({
     id: randomUUID(),
     at: now,
     actor: process.env.ADMIN_NAME ?? 'admin',
     action: 'custom_case_imported',
-    target: `${format.toUpperCase()} · ${created.length} кейсов`,
-    detail: `создано ${created.length} · пропущено ${skipped.length} · неизвестных предметов ${unresolved.length} · все черновики`,
+    target: `${format.toUpperCase()} · создано ${created.length} · обновлено ${updated.length}`,
+    detail: `режим ${merge ? 'merge' : 'create'} · создано ${created.length} · обновлено ${updated.length} · пропущено ${skipped.length} · неизвестных предметов ${unresolved.length} · все черновики`,
   });
   return {
     ok: true,
     dryRun: false,
+    importMode: merge ? 'merge' : 'create',
     format,
     created,
+    updated,
     skipped,
     unresolved: unresolved.slice(0, 20),
     errors,
     warningCount: previews.reduce((sum, entry) => sum + entry.warnings.length, 0),
-    imported: customCaseSnapshot().filter((entry) => created.some((item) => item.id === entry.id)),
+    imported: customCaseSnapshot().filter((entry) => [...created, ...updated].some((item) => item.id === entry.id)),
     ...caseHealthPayload(),
   };
 });
@@ -7403,9 +7537,8 @@ app.post('/api/admin/users/:id/kyc', async (req, reply) => {
 
 
 function csvFile(rows: unknown[][], filename: string) {
-  // BOM + «;» — чтобы Excel открыл русскую локаль без танцев с импортом.
-  const body = rows.map((row) => row.map(csvCell).join(';')).join('\r\n');
-  return { body: `\uFEFF${body}\r\n`, filename };
+  // Один формат на все выгрузки: BOM, «;», экранирование формул.
+  return { body: csvText(rows), filename };
 }
 
 function exportRange(query: { from?: string; to?: string }) {
@@ -8907,6 +9040,9 @@ function ownerDigestText(): string {
   const og = getSetting<{ checked?: number; average?: number; failed?: number; worstPath?: string; worstScore?: number; at?: string }>(OG_LAST_BATCH_KEY);
   if (funnelAlert) alerts.push(funnelAlert.title);
   if (streakAlert) alerts.push(streakAlert.title);
+  // Тренд важнее косметики: ставим сразу после «оплата не настроена», чтобы
+  // алерт не вытеснялся лимитом в три строки.
+  if (ledger.alert && ledger.alert.level !== 'ok') alerts.splice(1, 0, `Леджер: ${ledger.alert.text}`);
   return buildOwnerDigest({
     day: `${String(now.getUTCDate()).padStart(2, '0')}.${String(now.getUTCMonth() + 1).padStart(2, '0')}`,
     time: `${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')} UTC`,
@@ -8932,7 +9068,7 @@ function ownerDigestText(): string {
     openTickets: allTickets().filter((ticket) => ticket.status !== 'closed').length,
     ogStatus:
       og && typeof og.checked === 'number'
-        ? `OG ${og.checked - (og.failed ?? 0)}/${og.checked} · средний ${og.average ?? 0} · замечаний ${og.failed ?? 0}${og.worstPath ? ` · худшая ${og.worstPath} ${og.worstScore ?? ''}` : ''}`
+        ? `OG ${og.checked - (og.failed ?? 0)}/${og.checked} · средний ${og.average ?? 0} · замечаний ${og.failed ?? 0}${og.at ? ` · проверено ${Math.max(0, Math.round((Date.now() - new Date(og.at).getTime()) / 3_600_000))} ч назад` : ''}${og.worstPath ? ` · худшая ${og.worstPath} ${og.worstScore ?? ''}` : ''}`
         : '',
     ledgerStatus: ledger.runs
       ? `леджер: совпадение ${ledger.matchRate}% за ${ledger.hours} ч · ${ledger.alert?.text ?? 'без алертов'}`
@@ -9528,6 +9664,7 @@ app.get('/api/admin/autopilot', async (req, reply) => {
   const openTickets = allTickets().filter((ticket) => ticket.status !== 'closed').length;
   const kycPending = everyone.filter((user) => user.kyc.status === 'pending').length;
   const ledger = jobStates.get('ledger')!;
+  const ledgerTrendNow = ledgerTrend(ledgerHistory());
   const storeOk = await storeHealthy();
 
   const alerts: { id: string; level: 'red' | 'amber' | 'info'; title: string; detail: string; to?: string }[] = [];
@@ -9544,6 +9681,14 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       level: 'red',
       title: 'Леджер не сходится',
       detail: `${ledger.lastDetail}. Откройте сверку и backfill: расхождение — это потерянные или лишние начисления.`,
+    });
+  } else if (ledgerTrendNow.alert && ledgerTrendNow.alert.level !== 'ok') {
+    alerts.push({
+      id: 'ledger-trend',
+      level: ledgerTrendNow.alert.level === 'critical' ? 'red' : 'amber',
+      title: 'Тренд леджера грязный',
+      detail: `${ledgerTrendNow.alert.text}. Сейчас баланс может сходиться, но история говорит о коррекциях: откройте «Леджер» и проверьте причину.`,
+      to: '#admin-ledger',
     });
   }
   if (!anyPaymentsConfigured()) {
@@ -9568,6 +9713,25 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       title: funnelAlert.title,
       detail: funnelAlert.detail,
       to: '#admin-withdrawals',
+    });
+  }
+  const ogLast = getSetting<{ at?: string; checked?: number; failed?: number }>(OG_LAST_BATCH_KEY);
+  const ogAgeHours = ogLast?.at ? (now.getTime() - new Date(ogLast.at).getTime()) / 3_600_000 : Infinity;
+  if (!ogLast?.at) {
+    alerts.push({
+      id: 'og-stale',
+      level: 'info',
+      title: 'OG ещё не проверялся',
+      detail: 'Превью ссылок в чатах может быть пустым. Запустите пакетную проверку OG в админке.',
+      to: '#admin-og',
+    });
+  } else if (Number.isFinite(ogAgeHours) && ogAgeHours >= 48) {
+    alerts.push({
+      id: 'og-stale',
+      level: 'amber',
+      title: `OG не проверялся ${Math.round(ogAgeHours)} ч`,
+      detail: `${ogLast.checked ?? 0} страниц, замечаний ${ogLast.failed ?? 0}. Превью могло сломаться после правок title/картинки.`,
+      to: '#admin-og',
     });
   }
   if (pendingWithdrawals.length > 0 && oldestWithdrawalHours >= 2) {

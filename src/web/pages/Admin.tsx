@@ -1,17 +1,28 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Ban, CheckCircle2, KeyRound, LogOut, RefreshCw, Search, Send, ShieldAlert, ShieldCheck, Trophy, Wallet } from 'lucide-react';
 import type { AuditEntry, SkinDeposit, Ticket, WithdrawalRequest } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
-import { AdminCases } from './AdminCases.tsx';
-import { AdminLedger } from './AdminLedger.tsx';
-import { AdminWithdrawFunnel } from './AdminWithdrawFunnel.tsx';
-import { AdminExperiments } from './AdminExperiments.tsx';
-import { AdminStreakReport } from './AdminStreakReport.tsx';
-import { AdminOg } from './AdminOg.tsx';
 import { SupportMacros } from './SupportMacros.tsx';
+
+/**
+ * Тяжёлые секции админки грузим отдельными чанками. Это не «лениво по клику»,
+ * но initial Admin-чанк меньше, а парсинг панелей не блокирует первый экран.
+ */
+const AdminCases = lazy(() => import('./AdminCases.tsx').then((module) => ({ default: module.AdminCases })));
+const AdminLedger = lazy(() => import('./AdminLedger.tsx').then((module) => ({ default: module.AdminLedger })));
+const AdminWithdrawFunnel = lazy(() =>
+  import('./AdminWithdrawFunnel.tsx').then((module) => ({ default: module.AdminWithdrawFunnel })),
+);
+const AdminExperiments = lazy(() => import('./AdminExperiments.tsx').then((module) => ({ default: module.AdminExperiments })));
+const AdminStreakReport = lazy(() => import('./AdminStreakReport.tsx').then((module) => ({ default: module.AdminStreakReport })));
+const AdminOg = lazy(() => import('./AdminOg.tsx').then((module) => ({ default: module.AdminOg })));
+
+function AdminLazy({ label, children }: { label: string; children: React.ReactNode }) {
+  return <Suspense fallback={<div className="adminLazy">Загружаем секцию «{label}»…</div>}>{children}</Suspense>;
+}
 import { insertSupportMacro } from '../../shared/support.ts';
 import { HOLD_REASONS, holdReasonView, withdrawalStatusRu } from '../../shared/withdrawals.ts';
 import type { HoldReason } from '../../shared/types.ts';
@@ -174,6 +185,7 @@ interface Overview {
     netRevenue: number;
     funnel: { registered: number; deposited: number; played: number; withdrew: number };
     multiIp: number;
+    adminGate?: { ok: number; failed: number; limited: number };
   };
   users: AdminUser[];
   audit: AuditEntry[];
@@ -1004,7 +1016,15 @@ export function Admin() {
         <div>
           <span className="eyebrow">Служебное</span>
           <h1>Админка</h1>
-          <p>Сводка, поиск по пользователям, корректировка баланса с записью в аудит.</p>
+          <p>
+            Сводка, поиск по пользователям, корректировка баланса с записью в аудит.
+            {overview?.totals.adminGate && (
+              <span className="adminGateStats">
+                {' '}· админка: {overview.totals.adminGate.ok} ок · {overview.totals.adminGate.failed} ошибок ·{' '}
+                {overview.totals.adminGate.limited} 429
+              </span>
+            )}
+          </p>
         </div>
         <div className="adminHeadActions">
           <button className="btn btnSm" onClick={() => void download('/api/admin/export-ledger.csv', 'bubs-ledger.csv')}>
@@ -1884,15 +1904,25 @@ export function Admin() {
             </section>
           )}
 
-          <AdminCases token={token} />
+          <AdminLazy label="Кейсы и RTP">
+            <AdminCases token={token} />
+          </AdminLazy>
 
-          <AdminLedger token={token} />
+          <AdminLazy label="Леджер">
+            <AdminLedger token={token} />
+          </AdminLazy>
 
-          <AdminExperiments token={token} />
+          <AdminLazy label="Эксперименты">
+            <AdminExperiments token={token} />
+          </AdminLazy>
 
-          <AdminStreakReport token={token} />
+          <AdminLazy label="Серия">
+            <AdminStreakReport token={token} />
+          </AdminLazy>
 
-          <AdminOg token={token} />
+          <AdminLazy label="OG">
+            <AdminOg token={token} />
+          </AdminLazy>
 
           {gifts && (
             <section className="panel adminGifts" id="admin-gifts" aria-label="Отчёт по подаркам">
@@ -2489,7 +2519,9 @@ export function Admin() {
                   активных: {withdrawals.filter((entry) => entry.status === 'pending' || entry.status === 'hold' || entry.status === 'sent').length}
                 </span>
               </div>
-              <AdminWithdrawFunnel token={token} />
+              <AdminLazy label="Воронка вывода">
+                <AdminWithdrawFunnel token={token} />
+              </AdminLazy>
               <div className="adminNoteGrid">
                 <label className="field adminNoteField">
                   <span>Ссылка на обмен (для «оффер отправлен»)</span>

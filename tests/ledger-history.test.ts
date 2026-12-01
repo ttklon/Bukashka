@@ -34,6 +34,6 @@ test('леджер: пустая история и CSV', () => {
   const csv = ledgerRunsCsv([
     { at: at(1), ok: false, users: 3, ledgerUsers: 2, uncovered: 1, mismatchCount: 1, source: 'startup', durationMs: 7 },
   ]);
-  assert.match(csv, /^at,ok,users/);
-  assert.match(csv, /2026-11-30T01:00:00.000Z,no,3,2,1,1,startup,7/);
+  assert.match(csv, /^\uFEFFat;ok;users/);
+  assert.match(csv, /2026-11-30T01:00:00.000Z;no;3;2;1;1;startup;7/);
 });

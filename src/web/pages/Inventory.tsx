@@ -8,6 +8,7 @@ import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
 import { holdReasonView } from '../../shared/withdrawals.ts';
+import { withdrawalEta } from '../../shared/withdrawal-eta.ts';
 
 const WEAR_CODE: Record<string, string> = {
   'Factory New': 'FN',
@@ -77,6 +78,7 @@ interface WithdrawRules {
   minValue: number;
   maxActive: number;
   holdHours: number;
+  etaHours?: number;
   minDeposit: number;
   kycThreshold: number;
 }
@@ -88,7 +90,7 @@ interface KycView {
   note?: string;
 }
 
-const DEFAULT_RULES: WithdrawRules = { minValue: 100, maxActive: 3, holdHours: 0, minDeposit: 0, kycThreshold: 0 };
+const DEFAULT_RULES: WithdrawRules = { minValue: 100, maxActive: 3, holdHours: 0, etaHours: 48, minDeposit: 0, kycThreshold: 0 };
 
 const KYC_LABEL: Record<KycView['status'], string> = {
   none: 'не начата',
@@ -115,6 +117,8 @@ export function Inventory() {
   const [tradeSaved, setTradeSaved] = useState(false);
   const [requests, setRequests] = useState<WithdrawalRequest[]>([]);
   const [rules, setRules] = useState<WithdrawRules>(DEFAULT_RULES);
+  const [queue, setQueue] = useState<{ active: number; pending: number; hold: number; sent: number; oldestAt: string | null } | null>(null);
+  const [queueAhead, setQueueAhead] = useState<Record<string, number>>({});
   const [kyc, setKyc] = useState<KycView>({ status: 'none' });
   const [kycBusy, setKycBusy] = useState(false);
   const [withdrawItem, setWithdrawItem] = useState<InventoryItem | null>(null);
@@ -193,11 +197,17 @@ export function Inventory() {
       return;
     }
     try {
-      const data = await api.get<{ requests: WithdrawalRequest[]; rules: WithdrawRules; kyc?: KycView }>(
-        '/api/withdrawals',
-      );
+      const data = await api.get<{
+        requests: WithdrawalRequest[];
+        rules: WithdrawRules;
+        kyc?: KycView;
+        queue?: { active: number; pending: number; hold: number; sent: number; oldestAt: string | null };
+        queueAhead?: Record<string, number>;
+      }>('/api/withdrawals');
       setRequests(data.requests);
       setRules(data.rules);
+      setQueue(data.queue ?? null);
+      setQueueAhead(data.queueAhead ?? {});
       if (data.kyc) setKyc(data.kyc);
     } catch {
       /* гость или сеть — тихо */
@@ -484,6 +494,15 @@ export function Inventory() {
 
   const activeRequests = requests.filter((entry) => entry.status === 'pending' || entry.status === 'sent');
   const noTradeUrl = !user.tradeUrl;
+  const etaFor = (request: WithdrawalRequest) =>
+    withdrawalEta({
+      status: request.status,
+      createdAt: request.createdAt,
+      updatedAt: request.updatedAt,
+      queueAhead: queueAhead[request.id] ?? 0,
+      holdHours: rules.holdHours,
+      etaHours: rules.etaHours,
+    });
 
   return (
     <div className="container page">
@@ -615,6 +634,16 @@ export function Inventory() {
             <h2 className="sectionTitle">Заявки на вывод</h2>
             <span className="historyHint">обновляются, когда бот отправляет оффер</span>
           </div>
+          {queue && queue.active > 0 && (
+            <div className="withdrawQueue" aria-label="Очередь вывода">
+              <b>{queue.pending} ждут отправки</b>
+              <span>
+                {queue.hold > 0 ? `${queue.hold} на проверке · ` : ''}
+                {queue.sent > 0 ? `${queue.sent} с оффером · ` : ''}
+                {queue.oldestAt ? `самая старая с ${when(queue.oldestAt)}` : 'очередь пуста'}
+              </span>
+            </div>
+          )}
           <ul className="withdrawList">
             {requests.map((request) => (
               <li className={`withdrawRow status-${request.status}`} key={request.id}>
@@ -630,6 +659,15 @@ export function Inventory() {
                       </em>
                     )}
                   </span>
+                  {(() => {
+                    const eta = etaFor(request);
+                    return (
+                      <span className="withdrawEtaWrap">
+                        <em className={`withdrawEta is-${eta.tone}`}>{eta.label}</em>
+                        <small>{eta.detail}</small>
+                      </span>
+                    );
+                  })()}
                 </div>
                 <span className={`statusChip status-${request.status}`}>{STATUS_LABEL[request.status]}</span>
                 {request.status === 'pending' || request.status === 'hold' ? (
