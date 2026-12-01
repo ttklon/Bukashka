@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   PARTNER_TIERS,
+  REFERRAL_HOLD_DAYS,
+  referralHoldUntil,
   normalizeReferralSource,
   partnerPercent,
   partnerTierFor,
@@ -77,4 +79,15 @@ test('партнёр: своя сессия и совпавший IP не пол
     { action: 'allow', reason: null },
   );
   assert.deepEqual(referralGuard({ inviteeIp: '', referrerRegIp: null }), { action: 'allow', reason: null });
+});
+
+
+test('партнёры: комиссия держится ровно 7 дней', () => {
+  assert.equal(REFERRAL_HOLD_DAYS, 7);
+  const created = Date.parse('2026-11-30T12:00:00.000Z');
+  assert.equal(referralHoldUntil(created), '2026-12-07T12:00:00.000Z');
+  assert.equal(
+    Date.parse(referralHoldUntil(created)) - created,
+    REFERRAL_HOLD_DAYS * 86_400_000,
+  );
 });

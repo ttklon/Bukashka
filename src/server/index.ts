@@ -19,6 +19,7 @@ import type {
   OpenResult,
   Ticket,
   SteamAsset,
+  ReferralPayout,
   UpgradeResult,
   User,
   Wear,
@@ -195,6 +196,7 @@ import { GUIDES, guideBySlug } from '../shared/guides.ts';
 import { buildOwnerDigest } from '../shared/digest.ts';
 import {
   buildPartnerReport,
+  type PartnerPayoutItem,
   type PartnerReport,
   type PartnerReportRow,
   type PartnerReviewItem,
@@ -202,11 +204,13 @@ import {
 import { freeCaseProgress, type FreeCaseRules } from '../shared/free-case.ts';
 import {
   PARTNER_TIERS,
+  REFERRAL_HOLD_DAYS,
   normalizeReferralSource,
   partnerPercent,
   partnerTierFor,
   partnerView,
   referralGuard,
+  referralHoldUntil,
 } from '../shared/partner.ts';
 import {
   vipDailyAmount,
@@ -1125,17 +1129,45 @@ function referralOverview(user: User) {
     .filter((entry) => entry.kind === 'referral' && entry.amount > 0)
     .sort((a, b) => b.at.localeCompare(a.at));
   const monthAgo = Date.now() - 30 * 86_400_000;
-  const earned30d = referrals
-    .filter((entry) => new Date(entry.at).getTime() >= monthAgo)
-    .reduce((sum, entry) => sum + entry.amount, 0);
-  const level2Earned = referrals
-    .filter((entry) => (entry.note ?? '').includes('2-го уровня'))
-    .reduce((sum, entry) => sum + entry.amount, 0);
+  const clawbacks30d = user.ledger
+    .filter(
+      (entry) =>
+        entry.kind === 'adjust' &&
+        entry.amount < 0 &&
+        (entry.note ?? '').includes('клоубэк комиссии') &&
+        new Date(entry.at).getTime() >= monthAgo,
+    )
+    .reduce((sum, entry) => sum + Math.abs(entry.amount), 0);
+  const earned30d = Math.max(
+    0,
+    referrals
+      .filter((entry) => new Date(entry.at).getTime() >= monthAgo)
+      .reduce((sum, entry) => sum + entry.amount, 0) - clawbacks30d,
+  );
+  const level2Clawed = (user.referralPayouts ?? [])
+    .filter((payout) => payout.level === 2 && payout.status === 'clawed' && payout.paidAt)
+    .reduce((sum, payout) => sum + payout.amount, 0);
+  const level2Earned = Math.max(
+    0,
+    referrals
+      .filter((entry) => (entry.note ?? '').includes('2-го уровня'))
+      .reduce((sum, entry) => sum + entry.amount, 0) - level2Clawed,
+  );
   const partner = partnerView(cfg.referralPercent, creditedUsers.length);
+  const pendingPayouts = (user.referralPayouts ?? []).filter((payout) => payout.status === 'pending');
+  const pending = pendingPayouts.reduce((sum, payout) => sum + payout.amount, 0);
+  const nextPayoutAt = pendingPayouts
+    .map((payout) => payout.availableAt)
+    .sort()
+    .at(0) ?? null;
 
   return {
     code: user.refCode,
     earned: user.referralEarned,
+    pending,
+    pendingCount: pendingPayouts.length,
+    nextPayoutAt,
+    holdDays: REFERRAL_HOLD_DAYS,
     earned30d,
     level2Earned,
     directEarned: Math.max(0, user.referralEarned - level2Earned),
@@ -1172,6 +1204,7 @@ function referralOverview(user: User) {
  * а не по «количеству регистраций»: пустые профили не должны выглядеть успехом.
  */
 function partnerProgramReport(): PartnerReport {
+  releaseReferralPayouts();
   const cfg = economy();
   const users = allUsers();
   const clicks = referralClicks();
@@ -1234,13 +1267,22 @@ function partnerProgramReport(): PartnerReport {
   const sourceByCode = new Map(users.map((user) => [user.refCode, normalizeReferralSource(user.refSource, 'direct')]));
   for (const user of users) {
     for (const entry of user.ledger) {
-      if (entry.kind !== 'referral' || entry.amount <= 0) continue;
-      const match = String(entry.note ?? '').trim().match(/([a-f0-9]{8})$/i);
+      const note = String(entry.note ?? '');
+      const match = note.trim().match(/([a-f0-9]{8})$/i);
       const source = match ? sourceByCode.get(match[1]) ?? 'direct' : 'direct';
-      addSource(source, {
-        paid: entry.amount,
-        paid30d: new Date(entry.at).getTime() >= monthAgo ? entry.amount : 0,
-      });
+      if (entry.kind === 'referral' && entry.amount > 0) {
+        addSource(source, {
+          paid: entry.amount,
+          paid30d: new Date(entry.at).getTime() >= monthAgo ? entry.amount : 0,
+        });
+      }
+      // Клоубэк — минус к деньгам канала, иначе EPC/CAC завышены.
+      if (entry.kind === 'adjust' && entry.amount < 0 && note.includes('клоубэк комиссии')) {
+        addSource(source, {
+          paid: entry.amount,
+          paid30d: new Date(entry.at).getTime() >= monthAgo ? entry.amount : 0,
+        });
+      }
     }
   }
 
@@ -1270,21 +1312,56 @@ function partnerProgramReport(): PartnerReport {
   review.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
 
   const rows: PartnerReportRow[] = [];
+  const payouts: PartnerPayoutItem[] = [];
   for (const user of users) {
+    for (const payout of user.referralPayouts ?? []) {
+      payouts.push({
+        ...payout,
+        partnerId: user.id,
+        partnerName: user.name,
+        source: normalizeReferralSource(payout.source, 'direct'),
+      });
+    }
     const invited = invitedBy.get(user.id) ?? [];
     const click = clicks[user.refCode];
     const clickCount = click?.clicks ?? 0;
     const commissions = user.ledger.filter((entry) => entry.kind === 'referral' && entry.amount > 0);
-    const paid = commissions.reduce((sum, entry) => sum + entry.amount, 0);
+    const clawed = user.ledger
+      .filter(
+        (entry) => entry.kind === 'adjust' && entry.amount < 0 && (entry.note ?? '').includes('клоубэк комиссии'),
+      )
+      .reduce((sum, entry) => sum + Math.abs(entry.amount), 0);
+    const paid = Math.max(0, commissions.reduce((sum, entry) => sum + entry.amount, 0) - clawed);
     if (invited.length === 0 && clickCount === 0 && paid === 0) continue;
 
     const credited = invited.filter((entry) => entry.referralCredited).length;
-    const paid30d = commissions
-      .filter((entry) => new Date(entry.at).getTime() >= monthAgo)
-      .reduce((sum, entry) => sum + entry.amount, 0);
-    const l2 = commissions
-      .filter((entry) => (entry.note ?? '').includes('2-го уровня'))
-      .reduce((sum, entry) => sum + entry.amount, 0);
+    const clawed30d = user.ledger
+      .filter(
+        (entry) =>
+          entry.kind === 'adjust' &&
+          entry.amount < 0 &&
+          (entry.note ?? '').includes('клоубэк комиссии') &&
+          new Date(entry.at).getTime() >= monthAgo,
+      )
+      .reduce((sum, entry) => sum + Math.abs(entry.amount), 0);
+    const paid30d = Math.max(
+      0,
+      commissions
+        .filter((entry) => new Date(entry.at).getTime() >= monthAgo)
+        .reduce((sum, entry) => sum + entry.amount, 0) - clawed30d,
+    );
+    const l2Clawed = (user.referralPayouts ?? [])
+      .filter((payout) => payout.level === 2 && payout.status === 'clawed' && payout.paidAt)
+      .reduce((sum, payout) => sum + payout.amount, 0);
+    const l2 = Math.max(
+      0,
+      commissions
+        .filter((entry) => (entry.note ?? '').includes('2-го уровня'))
+        .reduce((sum, entry) => sum + entry.amount, 0) - l2Clawed,
+    );
+    const pending = (user.referralPayouts ?? [])
+      .filter((payout) => payout.status === 'pending')
+      .reduce((sum, payout) => sum + payout.amount, 0);
     const dates = [
       click?.lastAt ?? '',
       ...invited.map((entry) => entry.createdAt ?? ''),
@@ -1311,13 +1388,14 @@ function partnerProgramReport(): PartnerReport {
       paid,
       paid30d,
       l2,
+      pending,
       lastAt,
       tier: partnerTierFor(credited).name,
       percent: partnerPercent(cfg.referralPercent, credited),
     });
   }
 
-  return buildPartnerReport({ rows, sources: [...sourceMap.values()], review, rejected });
+  return buildPartnerReport({ rows, sources: [...sourceMap.values()], review, rejected, payouts });
 }
 
 app.post('/api/referral/track', async (req, reply) => {
@@ -1371,6 +1449,7 @@ app.get('/api/me/referral', async (req, reply) => {
 app.get('/api/me/partner', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  releaseReferralPayouts();
   const overview = referralOverview(user);
   return { ...overview, tiers: PARTNER_TIERS, nextAt: overview.partner.next?.minCredited ?? null };
 });
@@ -1742,8 +1821,40 @@ function firstDepositOf(user: User) {
 }
 
 /**
- * Начисляет комиссию партнёру и L2 за первый депозит. Вынесено из `settleInvoice`,
- * чтобы владелец мог подтвердить отложенный реферал и получить тот же расчёт.
+ * Создаёт отложенную выплату: 7 дней она живёт в профиле получателя и только
+ * потом попадает в леджер. Сумма фиксируется в момент подтверждения депозита.
+ */
+function addReferralPayout(
+  owner: User,
+  invitee: User,
+  amount: number,
+  percent: number,
+  level: 1 | 2,
+): ReferralPayout {
+  const createdAt = Date.now();
+  const payout: ReferralPayout = {
+    id: randomUUID(),
+    inviteeId: invitee.id,
+    inviteeCode: invitee.refCode,
+    inviteeName: invitee.name,
+    amount: Math.max(0, Math.round(amount)),
+    percent,
+    level,
+    createdAt: new Date(createdAt).toISOString(),
+    availableAt: referralHoldUntil(createdAt),
+    status: 'pending',
+    paidAt: null,
+    clawedAt: null,
+    source: normalizeReferralSource(invitee.refSource, 'direct'),
+  };
+  owner.referralPayouts = [payout, ...(owner.referralPayouts ?? [])].slice(0, 200);
+  return payout;
+}
+
+/**
+ * Комиссия за первый депозит не падает на баланс сразу: 7 дней она висит в
+ * `referralPayouts`. За это время платёж можно оспорить, а самореферал — поймать
+ * до вывода. Уровень партнёра повышается сразу: депозит уже подтверждён.
  */
 function creditReferralForFirstDeposit(user: User, amount: number, referenceId: string): boolean {
   if (
@@ -1769,20 +1880,19 @@ function creditReferralForFirstDeposit(user: User, amount: number, referenceId: 
   if (referralPercent > 0) {
     const bonus = Math.round((amount * referralPercent) / 100);
     if (bonus > 0) {
-      applyBalance(referrer, bonus, 'referral', `реферал ${user.refCode}`, referenceId);
-      referrer.referralEarned += bonus;
-      addHistory(referrer, {
-        id: randomUUID(),
-        kind: 'bonus',
-        title: 'Реферальный бонус',
-        value: bonus,
-        at: new Date().toISOString(),
-        detail: `${referralPercent}% от первого пополнения ${user.refCode}`,
-      });
+      const payout = addReferralPayout(referrer, user, bonus, referralPercent, 1);
       notify(referrer, {
         kind: 'referral',
-        title: `Реферальный бонус +${bonus}`,
-        body: `${user.name} пополнил на ${amount} ₽ · ваша ставка ${referralPercent}%`,
+        title: `Комиссия +${bonus} в удержании`,
+        body: `${user.name} пополнил на ${amount} ₽ · ${referralPercent}% · доступно через ${REFERRAL_HOLD_DAYS} дн.`,
+      });
+      addAudit({
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        actor: 'automation',
+        action: 'referral_hold',
+        target: `${referrer.name} (${referrer.id.slice(0, 8)})`,
+        detail: `${bonus} капель от ${user.name} до ${payout.availableAt} · депозит ${referenceId.slice(0, 8)}`,
       });
     }
   }
@@ -1792,20 +1902,11 @@ function creditReferralForFirstDeposit(user: User, amount: number, referenceId: 
   if (grand && grand.id !== referrer.id && grand.id !== user.id && !grand.blocked && cfg.referralL2Percent > 0) {
     const bonus2 = Math.round((amount * cfg.referralL2Percent) / 100);
     if (bonus2 > 0) {
-      applyBalance(grand, bonus2, 'referral', `реферал 2-го уровня ${user.refCode}`, referenceId);
-      grand.referralEarned += bonus2;
-      addHistory(grand, {
-        id: randomUUID(),
-        kind: 'bonus',
-        title: 'Партнёрский бонус 2-го уровня',
-        value: bonus2,
-        at: new Date().toISOString(),
-        detail: `${cfg.referralL2Percent}% от пополнения партнёра`,
-      });
+      addReferralPayout(grand, user, bonus2, cfg.referralL2Percent, 2);
       notify(grand, {
         kind: 'referral',
-        title: `Партнёрский бонус +${bonus2}`,
-        body: `Пополнение в вашей сети на ${amount} ₽`,
+        title: `Бонус 2-го уровня +${bonus2}`,
+        body: `Пополнение в вашей сети · доступно через ${REFERRAL_HOLD_DAYS} дн.`,
       });
       updateUser(grand);
     }
@@ -1823,6 +1924,111 @@ function creditReferralForFirstDeposit(user: User, amount: number, referenceId: 
   updateUser(referrer);
   return true;
 }
+
+/**
+ * Освобождает комиссии, у которых прошло 7 дней. Вызывается по расписанию и
+ * перед отчётами, чтобы цифры в админке не отставали от реального баланса.
+ */
+function releaseReferralPayouts(now = Date.now()): { paid: number; amount: number } {
+  let paid = 0;
+  let amount = 0;
+  for (const owner of allUsers()) {
+    const payouts = owner.referralPayouts ?? [];
+    const due = payouts.filter(
+      (payout) => payout.status === 'pending' && new Date(payout.availableAt).getTime() <= now,
+    );
+    if (due.length === 0) continue;
+    for (const payout of due) {
+      payout.status = 'paid';
+      payout.paidAt = new Date(now).toISOString();
+      const note =
+        payout.level === 2
+          ? `комиссия 2-го уровня ${payout.inviteeName} · удержание ${REFERRAL_HOLD_DAYS} дн. · ${payout.inviteeCode}`
+          : `комиссия ${payout.inviteeName} · удержание ${REFERRAL_HOLD_DAYS} дн. · ${payout.inviteeCode}`;
+      applyBalance(owner, payout.amount, 'referral', note, payout.id);
+      owner.referralEarned += payout.amount;
+      addHistory(owner, {
+        id: randomUUID(),
+        kind: 'bonus',
+        title: 'Партнёрская комиссия',
+        value: payout.amount,
+        at: new Date(now).toISOString(),
+        detail:
+          payout.level === 2
+            ? `${payout.percent}% · второй уровень · ${payout.inviteeName}`
+            : `${payout.percent}% от депозита ${payout.inviteeName}`,
+      });
+      notify(owner, {
+        kind: 'referral',
+        title: `Комиссия +${payout.amount} на балансе`,
+        body: `Удержание ${REFERRAL_HOLD_DAYS} дн. закончилось · ${payout.inviteeName}`,
+      });
+      paid += 1;
+      amount += payout.amount;
+    }
+    updateUser(owner);
+  }
+  if (paid > 0) {
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: 'automation',
+      action: 'referral_release',
+      target: 'партнёрка',
+      detail: `освобождено ${paid} выплат на ${amount} капель`,
+    });
+  }
+  return { paid, amount };
+}
+
+/**
+ * Клоубэк: отменяет ещё не выплаченную комиссию и снимает уже выплаченную.
+ * Баланс может уйти в минус — это честнее, чем оставить выплату за фейковый депозит.
+ */
+function clawbackReferral(inviteeId: string, reason: string) {
+  const invitee = userById(inviteeId);
+  if (!invitee) return null;
+  const now = new Date().toISOString();
+  let pendingAmount = 0;
+  let paidAmount = 0;
+  let affected = 0;
+  for (const owner of allUsers()) {
+    const matches = (owner.referralPayouts ?? []).filter(
+      (payout) => payout.inviteeId === inviteeId && payout.status !== 'clawed',
+    );
+    if (matches.length === 0) continue;
+    affected += 1;
+    for (const payout of matches) {
+      payout.status = 'clawed';
+      payout.clawedAt = now;
+      if (payout.paidAt) {
+        applyBalance(owner, -payout.amount, 'adjust', `клоубэк комиссии · ${reason} · ${payout.inviteeCode}`, payout.id);
+        owner.referralEarned = Math.max(0, owner.referralEarned - payout.amount);
+        paidAmount += payout.amount;
+      } else {
+        pendingAmount += payout.amount;
+      }
+    }
+    notify(owner, {
+      kind: 'referral',
+      title: 'Комиссия отозвана',
+      body: `Депозит ${invitee.name} не подтвердился · причина: ${reason}`,
+    });
+    updateUser(owner);
+  }
+  invitee.referralReview = 'rejected';
+  updateUser(invitee);
+  return { pendingAmount, paidAmount, affected };
+}
+
+const referralReleaseTimer = setInterval(() => {
+  try {
+    releaseReferralPayouts();
+  } catch (error) {
+    console.warn('[partners] release', error);
+  }
+}, 15 * 60_000);
+referralReleaseTimer.unref();
 
 function settleInvoice(invoiceId: string) {
   const invoice = invoiceById(invoiceId);
@@ -5249,10 +5455,44 @@ app.post('/api/admin/partners/:userId/review', async (req, reply) => {
   });
   return {
     ok: true,
-    status: credited ? 'credited' : 'waiting_deposit',
+    status: credited ? 'held' : 'waiting_deposit',
     credited,
     amount: first?.amount ?? 0,
+    holdDays: REFERRAL_HOLD_DAYS,
   };
+});
+
+/**
+ * Клоубэк комиссии: отменяет удержание и снимает уже выплаченное. Причина
+ * сохраняется в аудите, чтобы решение можно было объяснить партнёру.
+ */
+app.post('/api/admin/partners/:userId/clawback', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { userId } = req.params as { userId: string };
+  const { reason } = (req.body ?? {}) as { reason?: string };
+  const target = userById(userId);
+  if (!target || !target.referredBy) {
+    return reply.status(404).send({ error: 'Реферал не найден', code: 'not_found' });
+  }
+  const cleanReason =
+    String(reason ?? '')
+      .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 160) || 'депозит не подтвердился';
+  const result = clawbackReferral(userId, cleanReason);
+  if (!result || (result.pendingAmount === 0 && result.paidAmount === 0)) {
+    return reply.status(409).send({ error: 'Нет активных комиссий за этого реферала', code: 'no_payouts' });
+  }
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'admin',
+    action: 'referral_clawback',
+    target: `${target.name} (${target.id.slice(0, 8)})`,
+    detail: `снято ${result.paidAmount}, отменено ${result.pendingAmount} · ${cleanReason}`,
+  });
+  return { ok: true, ...result, holdDays: REFERRAL_HOLD_DAYS };
 });
 
 app.get('/api/admin/users', async (req, reply) => {
@@ -7087,6 +7327,15 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       to: '#admin-partners',
     });
   }
+  for (const anomaly of partnerReport.anomalies) {
+    alerts.push({
+      id: `partner-channel-${anomaly.source}`,
+      level: anomaly.level,
+      title: anomaly.title,
+      detail: anomaly.detail,
+      to: '#admin-partners',
+    });
+  }
   for (const [index, text] of partnerReport.alerts
     .filter((entry) => !entry.includes('на проверке'))
     .slice(0, 2)
@@ -7124,6 +7373,7 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       cac: partnerReport.totals.cac,
       topShare: partnerReport.totals.topShare,
       review: partnerReport.totals.review,
+      pending: partnerReport.totals.pending,
     },
     queues: {
       pendingWithdrawals: pendingWithdrawals.length,

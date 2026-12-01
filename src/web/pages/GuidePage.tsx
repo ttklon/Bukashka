@@ -1,5 +1,5 @@
 import { Link, navigate, usePath } from '../lib/router.tsx';
-import { guideBySlug } from '../../shared/guides.ts';
+import { GUIDES, guideBySlug } from '../../shared/guides.ts';
 
 export function GuidePage() {
   const path = usePath();
@@ -72,26 +72,11 @@ export function GuidePage() {
           <section className="panel">
             <span className="eyebrow">Другие гайды</span>
             <ul className="guideRelated">
-              {guide.slug !== 'kak-proverit-chestnost' && (
-                <li>
-                  <Link to="/guides/kak-proverit-chestnost">Как проверить честность дропа</Link>
+              {GUIDES.filter((entry) => entry.slug !== guide.slug).map((entry) => (
+                <li key={entry.slug}>
+                  <Link to={`/guides/${entry.slug}`}>{entry.title}</Link>
                 </li>
-              )}
-              {guide.slug !== 'float-iznos-i-cena' && (
-                <li>
-                  <Link to="/guides/float-iznos-i-cena">Float, износ и цена</Link>
-                </li>
-              )}
-              {guide.slug !== 'rtp-mnozhiteli-i-marzha' && (
-                <li>
-                  <Link to="/guides/rtp-mnozhiteli-i-marzha">RTP и множители</Link>
-                </li>
-              )}
-              {guide.slug !== 'prodazha-i-vyvod' && (
-                <li>
-                  <Link to="/guides/prodazha-i-vyvod">Продажа и вывод</Link>
-                </li>
-              )}
+              ))}
             </ul>
           </section>
         </aside>

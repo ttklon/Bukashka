@@ -61,6 +61,10 @@ interface PartnerCommission {
 interface PartnerPayload {
   code: string;
   earned: number;
+  pending: number;
+  pendingCount: number;
+  nextPayoutAt: string | null;
+  holdDays: number;
   earned30d: number;
   level2Earned: number;
   directEarned: number;
@@ -226,7 +230,7 @@ export function Partners() {
           </div>
           <div className="partnerHeroMeta">
             <span>
-              <ShieldCheck size={13} aria-hidden="true" /> выплата с подтверждённого депозита
+              <ShieldCheck size={13} aria-hidden="true" /> выплата через {data?.holdDays ?? 7} дней после депозита
             </span>
             <span>
               <BadgeCheck size={13} aria-hidden="true" /> второй уровень — {economy.referralL2Percent}%
@@ -302,7 +306,11 @@ export function Partners() {
             <DropGlyph size={13} />
             {money(data?.earned ?? 0)}
           </b>
-          <small>{money(data?.earned30d ?? 0)} за 30 дней</small>
+          <small>
+            {money(data?.earned30d ?? 0)} за 30 дней
+            {(data?.pending ?? 0) > 0 ? ` · ${money(data?.pending ?? 0)} в удержании` : ''}
+            {data?.nextPayoutAt ? ` · ближайшая ${dateRu(data.nextPayoutAt)}` : ''}
+          </small>
         </div>
       </section>
 
@@ -557,8 +565,8 @@ export function Partners() {
           <h2 id="partner-how-title">Как это работает</h2>
           <p>
             Ссылка, cookie, регистрация и начисление — одна цепочка на сервере. Вам не нужно присылать
-            скриншоты и ждать ответа поддержки: комиссия появляется в леджере сразу после подтверждения
-            платежа.
+            скриншоты и ждать ответа поддержки: комиссия сразу фиксируется в удержании, а на баланс
+            выходит через 7 дней после подтверждения платежа.
           </p>
           <div className="partnerHowCta">
             {user ? (
@@ -594,7 +602,7 @@ export function Partners() {
             <span>03</span>
             <div>
               <b>Первый депозит</b>
-              <p>От 500 капель: комиссия начисляется на баланс, а сеть получает новый уровень.</p>
+              <p>От 500 капель: комиссия уходит в 7-дневное удержание, а сеть сразу получает новый уровень.</p>
             </div>
           </li>
           <li>
@@ -622,7 +630,11 @@ export function Partners() {
             <li>Комиссия — процент от первого подтверждённого пополнения приглашённого, а не от его проигрышей.</li>
             <li>Минимальная сумма для зачёта — 500 капель. Возвраты и отменённые платежи не оплачиваются.</li>
             <li>Уровень считается по числу разных приглашённых с подтверждённым депозитом; самореферал запрещён.</li>
-            <li>Начисление идёт в капли на баланс. Вывести можно скинами по общим правилам площадки.</li>
+            <li>
+              Комиссия выходит на баланс через 7 дней после депозита. Если платёж отменён или найден
+              самореферал, удержание отменяется, а выплаченное снимается клоубэком.
+            </li>
+            <li>Вывод — скинами по общим правилам площадки; баланс и история комиссий видны в профиле.</li>
             <li>Партнёрская программа не меняет шансы игр и не гарантирует доход партнёру.</li>
           </ul>
         </div>

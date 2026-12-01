@@ -157,6 +157,25 @@ export interface KycState {
   note?: string;
 }
 
+/** Комиссия партнёра, удержанная на проверку депозита и клоубэка. */
+export interface ReferralPayout {
+  id: string;
+  /** Кто пополнил: по нему можно отозвать выплату. */
+  inviteeId: string;
+  inviteeCode: string;
+  inviteeName: string;
+  amount: number;
+  percent: number;
+  /** 1 — прямая ставка, 2 — комиссия наставника. */
+  level: 1 | 2;
+  createdAt: string;
+  availableAt: string;
+  status: 'pending' | 'paid' | 'clawed';
+  paidAt?: string | null;
+  clawedAt?: string | null;
+  source?: string | null;
+}
+
 export interface User {
   id: string;
   createdAt: string | null;
@@ -191,6 +210,8 @@ export interface User {
   refSource?: string | null;
   referralEarned: number;
   referralCredited: boolean;
+  /** Выплаты комиссий: 7 дней удержания, затем освобождение или клоубэк. */
+  referralPayouts?: ReferralPayout[];
   /** Комиссия не начислена автоматически: совпал IP с партнёром. Ждёт решения владельца. */
   referralReview?: 'same_ip' | 'approved' | 'rejected' | null;
   /** Когда реферал попал на проверку — для очереди в админке. */

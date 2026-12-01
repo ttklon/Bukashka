@@ -13,6 +13,7 @@ const row = (patch: Partial<PartnerReportRow>): PartnerReportRow => ({
   paid: 0,
   paid30d: 0,
   l2: 0,
+  pending: 0,
   lastAt: null,
   tier: 'Старт',
   percent: 5,
@@ -101,4 +102,68 @@ test('партнёры: канал считается по деньгам, а н
   assert.equal(report.totals.rejected, 1);
   assert.match(report.alerts.join(' '), /на проверке/);
   assert.match(report.alerts.join(' '), /youtube: 50 кликов без единого депозита/);
+});
+
+
+test('партнёры: удержание и клоубэк видны в отчёте', () => {
+  const now = new Date('2026-11-30T12:00:00.000Z');
+  const report = buildPartnerReport(
+    {
+      rows: [row({ clicks: 10, signups: 2, credited: 2, deposits: 1_000, paid: 50, pending: 150 })],
+      sources: [{ source: 'twitch', clicks: 10, signups: 2, credited: 2, deposits: 1_000, paid: 50 }],
+      payouts: [
+        {
+          id: 'p-paid',
+          partnerId: 'p1',
+          partnerName: 'Партнёр',
+          inviteeId: 'u1',
+          inviteeCode: 'aaa11111',
+          inviteeName: 'Игрок 1',
+          amount: 50,
+          percent: 5,
+          level: 1,
+          status: 'paid',
+          createdAt: '2026-11-01T12:00:00.000Z',
+          availableAt: '2026-11-08T12:00:00.000Z',
+          paidAt: '2026-11-08T12:00:00.000Z',
+          source: 'twitch',
+        },
+        {
+          id: 'p-pending',
+          partnerId: 'p1',
+          partnerName: 'Партнёр',
+          inviteeId: 'u2',
+          inviteeCode: 'bbb22222',
+          inviteeName: 'Игрок 2',
+          amount: 150,
+          percent: 5,
+          level: 1,
+          status: 'pending',
+          createdAt: '2026-11-29T12:00:00.000Z',
+          availableAt: '2026-12-06T12:00:00.000Z',
+          source: 'twitch',
+        },
+      ],
+    },
+    now,
+  );
+  assert.equal(report.totals.pending, 150);
+  assert.equal(report.totals.pendingCount, 1);
+  assert.equal(report.payouts[0].id, 'p-pending', 'удержание показываем первым');
+  assert.match(report.alerts.at(-1) ?? '', /1 комиссий на 150 капель в удержании/);
+});
+
+test('партнёры: аномалии каналов ловят выплаты без депозитов и дорогой CAC', () => {
+  const report = buildPartnerReport({
+    rows: [row({ clicks: 80, credited: 10, deposits: 6_000, paid: 910 })],
+    sources: [
+      { source: 'fraud', clicks: 5, credited: 1, deposits: 0, paid: 900 },
+      { source: 'empty', clicks: 40, credited: 0, deposits: 0, paid: 0 },
+      { source: 'cheap', clicks: 35, credited: 9, deposits: 6_000, paid: 10 },
+    ],
+  });
+  assert.equal(report.anomalies[0].level, 'red');
+  assert.match(report.anomalies[0].title, /выплаты без депозитов/);
+  assert.ok(report.anomalies.some((entry) => entry.source === 'empty' && /сливает клики/.test(entry.title)));
+  assert.ok(report.anomalies.every((entry) => entry.detail.length > 20));
 });

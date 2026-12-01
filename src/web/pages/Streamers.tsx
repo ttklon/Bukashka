@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  BookOpen,
   Check,
   Copy,
   ExternalLink,
@@ -14,7 +15,12 @@ import {
 import { api } from '../lib/api.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
-import { OVERLAY_FORMATS, type OverlayLayout } from '../../shared/overlay.ts';
+import {
+  OVERLAY_FORMATS,
+  OVERLAY_SAFE_ZONES,
+  type OverlayLayout,
+  type OverlayMode,
+} from '../../shared/overlay.ts';
 import { referralLink } from '../../shared/partner.ts';
 
 const STEPS = [
@@ -41,6 +47,8 @@ const CHAT_SOURCES = [
 export function Streamers() {
   const { toast, user, setAuthOpen } = useApp();
   const [layout, setLayout] = useState<OverlayLayout>('wide');
+  const [mode, setMode] = useState<OverlayMode>('list');
+  const [showGuides, setShowGuides] = useState(true);
   const [min, setMin] = useState(0);
   const [limit, setLimit] = useState(3);
   const [label, setLabel] = useState('LIVE DROPS');
@@ -78,17 +86,19 @@ export function Streamers() {
   const overlayPath = useMemo(() => {
     const params = new URLSearchParams();
     params.set('layout', layout);
+    params.set('mode', mode);
     if (min > 0) params.set('min', String(min));
-    params.set('limit', String(limit));
+    params.set('limit', mode === 'last' ? '1' : String(limit));
     params.set('label', label.trim() || 'LIVE DROPS');
     if (sound) params.set('sound', '1');
     return `/overlay?${params.toString()}`;
-  }, [layout, min, limit, label, sound]);
+  }, [layout, mode, min, limit, label, sound]);
 
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
   const absoluteUrl = `${origin}${overlayPath}`;
   const referralUrl = partnerCode ? referralLink(origin, partnerCode, chatSource) : '';
   const format = OVERLAY_FORMATS[layout];
+  const zones = OVERLAY_SAFE_ZONES.vertical;
 
   const copy = async (value: string, message: string, kind: 'overlay' | 'chat') => {
     try {
@@ -129,6 +139,9 @@ export function Streamers() {
             <Link className="btn" to="/partners">
               <Link2 size={14} /> Партнёрская ссылка
             </Link>
+            <Link className="btn" to="/guides/obs-overlay-dlya-cs2">
+              <BookOpen size={14} /> Гайд по OBS
+            </Link>
           </div>
           <span className="streamHeroNote">
             <ShieldCheck size={13} /> 18+ · только настоящие открытия · звук выключен по умолчанию
@@ -138,9 +151,32 @@ export function Streamers() {
         <div className="streamPreview" aria-label="Предпросмотр оверлея">
           <div className={`streamPreviewFrame${layout === 'vertical' ? ' isVertical' : ''}`}>
             <iframe src={overlayPath} title="Предпросмотр OBS-оверлея" loading="lazy" />
+            {layout === 'vertical' && showGuides && (
+              <div className="streamSafeZones" aria-hidden="true">
+                <span className="streamSafeTop" style={{ height: `${zones.top * 100}%` }}>
+                  <em>верх UI {Math.round(zones.top * 100)}%</em>
+                </span>
+                <span className="streamSafeBottom" style={{ height: `${zones.bottom * 100}%` }}>
+                  <em>низ UI {Math.round(zones.bottom * 100)}%</em>
+                </span>
+                <span className="streamSafeSide isLeft" style={{ width: `${zones.left * 100}%` }} />
+                <span className="streamSafeSide isRight" style={{ width: `${zones.right * 100}%` }} />
+                <span
+                  className="streamSafeRail"
+                  style={{ top: `${zones.railStart * 100}%`, width: `${zones.railWidth * 100}%` }}
+                />
+              </div>
+            )}
           </div>
           <span className="streamPreviewNote">
-            <MonitorPlay size={13} /> {format.width}×{format.height} · {format.hint}
+            <span>
+              <MonitorPlay size={13} /> {format.width}×{format.height} · {format.hint}
+            </span>
+            {layout === 'vertical' && (
+              <button className="streamSafeToggle" type="button" onClick={() => setShowGuides((value) => !value)}>
+                {showGuides ? 'Скрыть зоны' : 'Показать зоны'}
+              </button>
+            )}
           </span>
         </div>
       </section>
@@ -177,6 +213,31 @@ export function Streamers() {
           </div>
 
           <div className="streamField">
+            <span>Вид плашки</span>
+            <div className="streamChips" role="group" aria-label="Вид плашки">
+              {([
+                { id: 'list', label: 'Лента' },
+                { id: 'last', label: 'Последний дроп' },
+              ] as const).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`streamChip${mode === item.id ? ' isActive' : ''}`}
+                  aria-pressed={mode === item.id}
+                  onClick={() => setMode(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <small>
+              {mode === 'last'
+                ? 'Одна крупная карточка: хорошо для вертикали и нижней плашки.'
+                : 'История из нескольких дропов: видно, что площадка живая.'}
+            </small>
+          </div>
+
+          <div className="streamField">
             <span>Минимальная цена, капель</span>
             <div className="streamChips" role="group" aria-label="Минимальная цена дропа">
               {[0, 100, 500, 1000].map((value) => (
@@ -195,14 +256,20 @@ export function Streamers() {
 
           <label className="streamField">
             <span>Строк на экране</span>
-            <select value={limit} onChange={(event) => setLimit(Number(event.target.value))}>
+            <select
+              value={mode === 'last' ? 1 : limit}
+              disabled={mode === 'last'}
+              onChange={(event) => setLimit(Number(event.target.value))}
+            >
               {[1, 2, 3, 4, 5].map((value) => (
                 <option key={value} value={value}>
                   {value}
                 </option>
               ))}
             </select>
-            <small>Больше трёх строк — только если плашка стоит отдельно от игры.</small>
+            <small>
+              {mode === 'last' ? 'В режиме последнего дропа всегда одна строка.' : 'Больше трёх строк — только если плашка стоит отдельно от игры.'}
+            </small>
           </label>
 
           <label className="streamField">

@@ -18,6 +18,8 @@ export interface PartnerReportRow {
   paid30d: number;
   /** Отдельно второй уровень — чтобы не путать с прямой ставкой. */
   l2: number;
+  /** Комиссии, ещё не вышедшие из 7-дневного удержания. */
+  pending: number;
   lastAt: string | null;
   tier: string;
   percent: number;
@@ -50,6 +52,32 @@ export interface PartnerReportSource {
   cac: number;
 }
 
+export interface PartnerPayoutItem {
+  id: string;
+  partnerId: string;
+  partnerName: string;
+  inviteeId: string;
+  inviteeCode: string;
+  inviteeName: string;
+  amount: number;
+  percent: number;
+  level: 1 | 2;
+  status: 'pending' | 'paid' | 'clawed';
+  createdAt: string;
+  availableAt: string;
+  paidAt?: string | null;
+  clawedAt?: string | null;
+  source: string;
+}
+
+/** Аномалия канала: не «кликов нет», а конкретный перекос в деньгах. */
+export interface PartnerChannelAnomaly {
+  source: string;
+  level: 'red' | 'amber' | 'info';
+  title: string;
+  detail: string;
+}
+
 /** Реферал, который сервер не оплатил автоматически и отдал владельцу. */
 export interface PartnerReviewItem {
   userId: string;
@@ -68,6 +96,7 @@ export interface PartnerReportInput {
   sources: PartnerReportSourceInput[];
   review?: PartnerReviewItem[];
   rejected?: number;
+  payouts?: PartnerPayoutItem[];
 }
 
 export interface PartnerReport {
@@ -87,6 +116,10 @@ export interface PartnerReport {
     review: number;
     /** Рефералы, отклонённые владельцем. */
     rejected: number;
+    /** Сумма комиссий в удержании, капель. */
+    pending: number;
+    /** Сколько выплат ждёт освобождения. */
+    pendingCount: number;
     /** Подтверждённые депозиты ÷ клики, %. */
     conversion: number;
     /** Комиссии ÷ клики, капель. */
@@ -101,7 +134,9 @@ export interface PartnerReport {
   rows: PartnerReportRow[];
   sources: PartnerReportSource[];
   review: PartnerReviewItem[];
+  payouts: PartnerPayoutItem[];
   alerts: string[];
+  anomalies: PartnerChannelAnomaly[];
 }
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
@@ -120,6 +155,7 @@ export function buildPartnerReport(input: PartnerReportInput, now = new Date()):
       paid: Math.round(nonNegative(row.paid)),
       paid30d: Math.round(nonNegative(row.paid30d)),
       l2: Math.round(nonNegative(row.l2)),
+      pending: Math.round(nonNegative(row.pending ?? 0)),
     }))
     .sort((a, b) => b.paid - a.paid || b.credited - a.credited || b.deposits - a.deposits || a.name.localeCompare(b.name));
 
@@ -130,6 +166,21 @@ export function buildPartnerReport(input: PartnerReportInput, now = new Date()):
   const paid = rows.reduce((sum, row) => sum + row.paid, 0);
   const paid30d = rows.reduce((sum, row) => sum + row.paid30d, 0);
   const l2 = rows.reduce((sum, row) => sum + row.l2, 0);
+  const pending = rows.reduce((sum, row) => sum + row.pending, 0);
+  const payouts: PartnerPayoutItem[] = [...(input.payouts ?? [])]
+    .map((payout) => ({
+      ...payout,
+      amount: Math.round(nonNegative(payout.amount)),
+      source: payout.source || 'direct',
+    }))
+    .filter((payout) => payout.amount > 0)
+    .sort((a, b) => {
+      const aPending = a.status === 'pending' ? 0 : 1;
+      const bPending = b.status === 'pending' ? 0 : 1;
+      return aPending - bPending || a.availableAt.localeCompare(b.availableAt) || b.createdAt.localeCompare(a.createdAt);
+    })
+    .slice(0, 40);
+  const pendingCount = payouts.filter((payout) => payout.status === 'pending').length;
   const active = rows.filter((row) => row.credited > 0).length;
   const dormant = rows.filter((row) => row.credited === 0).length;
   const topShare = share(rows[0]?.paid ?? 0, paid);
@@ -170,7 +221,7 @@ export function buildPartnerReport(input: PartnerReportInput, now = new Date()):
   if (paid > 0 && topShare >= 60) {
     alerts.push(`Топ-партнёр даёт ${topShare}% комиссий. Это удобно, но зависимость от одного канала — риск.`);
   }
-  if (active > 0 && paid30d === 0) {
+  if (active > 0 && paid30d === 0 && pendingCount === 0) {
     alerts.push('За 30 дней нет новых комиссий: приглашённые не пополняют или программа остыла.');
   }
   if (clicks >= 20 && credited > 0 && share(credited, clicks) < 2) {
@@ -180,6 +231,74 @@ export function buildPartnerReport(input: PartnerReportInput, now = new Date()):
   if (deadSource) {
     alerts.push(`Канал ${deadSource.source}: ${deadSource.clicks} кликов без единого депозита. Отключите или смените оффер, пока трафик не съел бюджет.`);
   }
+  if (pendingCount > 0) {
+    alerts.push(`${pendingCount} комиссий на ${pending} капель в удержании: выплата через 7 дней после депозита.`);
+  }
+
+  // Аномалии каналов: сравниваем не с «нулём», а со средним по программе.
+  const anomalies: PartnerChannelAnomaly[] = [];
+  const totalCac = credited > 0 ? paid / credited : 0;
+  for (const source of sources) {
+    if (source.paid > 0 && source.deposits === 0) {
+      anomalies.push({
+        source: source.source,
+        level: 'red',
+        title: `Канал ${source.source}: выплаты без депозитов`,
+        detail: `Выплачено ${source.paid} капель при нулевых подтверждённых депозитах. Проверьте атрибуцию и отвяжите канал до следующей выплаты.`,
+      });
+      continue;
+    }
+    if (source.clicks >= 30 && source.credited === 0) {
+      anomalies.push({
+        source: source.source,
+        level: 'amber',
+        title: `Канал ${source.source} сливает клики`,
+        detail: `${source.clicks} переходов и ни одного депозита. Смените оффер или отключите источник.`,
+      });
+      continue;
+    }
+    if (source.credited >= 2 && totalCac > 0 && source.cac > totalCac * 1.8) {
+      anomalies.push({
+        source: source.source,
+        level: 'amber',
+        title: `Канал ${source.source}: дорогой депозит`,
+        detail: `CAC ${source.cac} капель против среднего ${Math.round(totalCac)}. Похоже на слабый трафик или завышенную ставку.`,
+      });
+      continue;
+    }
+    if (source.clicks >= 30 && source.conversion >= 35) {
+      anomalies.push({
+        source: source.source,
+        level: 'info',
+        title: `Канал ${source.source}: подозрительно высокая конверсия`,
+        detail: `${source.conversion}% переходов в депозит. Проверьте, не накручивают ли регистрации и не совпадают ли IP.`,
+      });
+      continue;
+    }
+    if (source.paid > 0 && source.paid30d === 0 && source.credited >= 3) {
+      anomalies.push({
+        source: source.source,
+        level: 'info',
+        title: `Канал ${source.source} остыл`,
+        detail: `Раньше приносил ${source.paid} капель, за 30 дней — ноль. Стоит вернуть оффер или заменить канал.`,
+      });
+    }
+  }
+  if (sources.length >= 3 && paid > 0) {
+    const leader = sources[0];
+    if (leader.paid / paid >= 0.7) {
+      anomalies.push({
+        source: leader.source,
+        level: 'amber',
+        title: `Канал ${leader.source} — ${Math.round((leader.paid / paid) * 100)}% выплат`,
+        detail: 'Один канал кормит программу. Держите резервный источник, иначе его просадка обнулит партнёрку.',
+      });
+    }
+  }
+  anomalies.sort((a, b) => {
+    const weight = { red: 0, amber: 1, info: 2 };
+    return weight[a.level] - weight[b.level] || a.source.localeCompare(b.source);
+  });
 
   return {
     generatedAt: now.toISOString(),
@@ -196,6 +315,8 @@ export function buildPartnerReport(input: PartnerReportInput, now = new Date()):
       l2,
       review: review.length,
       rejected,
+      pending,
+      pendingCount,
       conversion: share(credited, clicks),
       epc: clicks > 0 ? round2(paid / clicks) : 0,
       cac: credited > 0 ? Math.round(paid / credited) : 0,
@@ -206,6 +327,8 @@ export function buildPartnerReport(input: PartnerReportInput, now = new Date()):
     rows,
     sources,
     review,
-    alerts: alerts.slice(0, 4),
+    payouts,
+    alerts: alerts.slice(0, 5),
+    anomalies: anomalies.slice(0, 4),
   };
 }

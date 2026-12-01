@@ -45,6 +45,17 @@ export const PARTNER_TIERS: PartnerTier[] = [
   },
 ];
 
+/**
+ * Первый депозит — самый рискованный: его можно оспорить, вернуть или провести
+ * с самореферала. Держим комиссию 7 дней и только потом выводим на баланс.
+ */
+export const REFERRAL_HOLD_DAYS = 7;
+export const REFERRAL_HOLD_MS = REFERRAL_HOLD_DAYS * 86_400_000;
+
+export function referralHoldUntil(createdAt = Date.now()): string {
+  return new Date(createdAt + REFERRAL_HOLD_MS).toISOString();
+}
+
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
 export function partnerTierFor(credited: number): PartnerTier {

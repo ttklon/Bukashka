@@ -323,8 +323,9 @@ async function main() {
       sitemap.includes('/guides/krash-mnozhitel-i-auto-keshaut') &&
       sitemap.includes('/guides/koleso-shansy-i-rtp') &&
       sitemap.includes('/guides/vip-klub-status-za-popolneniya') &&
-      sitemap.includes('/guides/partnerskaya-programma'),
-    'шесть статей и раздел',
+      sitemap.includes('/guides/partnerskaya-programma') &&
+      sitemap.includes('/guides/obs-overlay-dlya-cs2'),
+    'восемь статей и раздел',
   );
 
   const overlayPage = await fetch(`${BASE}/overlay?min=100&limit=2&layout=vertical&sound=1`);
@@ -336,6 +337,13 @@ async function main() {
       overlayHtml.includes('OBS-оверлей') &&
       !sitemap.includes('/overlay'),
     `HTTP ${overlayPage.status} · noindex`,
+  );
+  const lastOverlay = await fetch(`${BASE}/overlay?layout=vertical&mode=last&limit=6&label=LIVE`);
+  const lastOverlayHtml = await lastOverlay.text();
+  check(
+    'оверлей: режим последнего дропа отдаёт сцену',
+    lastOverlay.status === 200 && lastOverlayHtml.includes('OBS-оверлей') && lastOverlayHtml.includes('noindex'),
+    `HTTP ${lastOverlay.status} · mode=last`,
   );
   check(
     'оверлей: встраивается только в свой /stream',
@@ -616,9 +624,11 @@ async function main() {
       `${digest.data.target ?? '?'} · ${digest.data.preview?.length ?? 0} симв.`,
     );
     const partnersReport = await new Client().get<{
-      totals?: { partners?: number; clicks?: number; conversion?: number; review?: number };
+      totals?: { partners?: number; clicks?: number; conversion?: number; review?: number; pending?: number };
       sources?: { source?: string; epc?: number; cac?: number }[];
       alerts?: string[];
+      payouts?: unknown[];
+      anomalies?: unknown[];
     }>('/api/admin/partners', { 'x-admin-token': ADMIN_TOKEN });
     const firstSource = partnersReport.data.sources?.[0];
     check(
@@ -626,8 +636,11 @@ async function main() {
       partnersReport.status === 200 &&
         typeof partnersReport.data.totals?.partners === 'number' &&
         typeof partnersReport.data.totals?.review === 'number' &&
+        typeof partnersReport.data.totals?.pending === 'number' &&
+        Array.isArray(partnersReport.data.payouts) &&
+        Array.isArray(partnersReport.data.anomalies) &&
         (!firstSource || (typeof firstSource.epc === 'number' && typeof firstSource.cac === 'number')),
-      `партнёров ${partnersReport.data.totals?.partners ?? '?'} · на проверке ${partnersReport.data.totals?.review ?? 0} · EPC ${firstSource?.epc ?? 0}`,
+      `партнёров ${partnersReport.data.totals?.partners ?? '?'} · на проверке ${partnersReport.data.totals?.review ?? 0} · в удержании ${partnersReport.data.totals?.pending ?? 0}`,
     );
     const partnersAnon = await new Client().get('/api/admin/partners');
     check('партнёры: только с токеном', partnersAnon.status === 401, `код ${partnersAnon.status}`);

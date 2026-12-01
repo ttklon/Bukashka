@@ -226,6 +226,7 @@ interface Autopilot {
     cac: number;
     topShare: number;
     review: number;
+    pending: number;
   };
   queues: {
     pendingWithdrawals: number;
@@ -306,6 +307,7 @@ export function Admin() {
   const [race, setRace] = useState<AdminRace | null>(null);
   const [partners, setPartners] = useState<PartnerReport | null>(null);
   const [reviewBusy, setReviewBusy] = useState<string | null>(null);
+  const [clawbackBusy, setClawbackBusy] = useState<string | null>(null);
   const [raceDraft, setRaceDraft] = useState<AdminRace['config'] | null>(null);
   const [raceBusy, setRaceBusy] = useState<'save' | 'settle' | null>(null);
   const [ledgerBusy, setLedgerBusy] = useState<'check' | 'backfill' | null>(null);
@@ -486,6 +488,28 @@ export function Admin() {
     [fail],
   );
 
+  const clawbackReferral = async (userId: string, name: string) => {
+    const reason = window.prompt(`Почему отзываем комиссию за ${name}?`, 'депозит не подтвердился');
+    if (reason === null) return;
+    setClawbackBusy(userId);
+    try {
+      const result = await api.post<{ pendingAmount: number; paidAmount: number; affected: number }>(
+        `/api/admin/partners/${userId}/clawback`,
+        { reason: reason.trim() || 'депозит не подтвердился' },
+        adminHeaders(token),
+      );
+      toast(
+        `Клоубэк: снято ${money(result.paidAmount)}, отменено в удержании ${money(result.pendingAmount)} · партнёров ${result.affected}`,
+        'ok',
+      );
+      await load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setClawbackBusy(null);
+    }
+  };
+
   const reviewReferral = async (userId: string, decision: 'approve' | 'reject') => {
     const key = `${userId}:${decision}`;
     setReviewBusy(key);
@@ -499,7 +523,7 @@ export function Admin() {
         decision === 'reject'
           ? 'Реферал отклонён: комиссия не начисляется'
           : result.credited
-            ? `Подтверждено, комиссия начислена с ${money(result.amount)}`
+            ? `Подтверждено: ${money(result.amount)} в удержании на 7 дней`
             : 'Подтверждено: комиссия начислится после первого депозита',
         'ok',
       );
@@ -1180,7 +1204,8 @@ export function Admin() {
                 <div>
                   <h2>Партнёры</h2>
                   <span className="historyHint">
-                    воронка и деньги, а не клики · обновлено {when(partners.generatedAt)}
+                    воронка и деньги, а не клики · в удержании {money(partners.totals.pending)} · обновлено{' '}
+                    {when(partners.generatedAt)}
                   </span>
                 </div>
                 <Link className="btn btnSm" to="/partners">
@@ -1273,6 +1298,53 @@ export function Admin() {
                           >
                             {reviewBusy === `${item.userId}:approve` ? 'Начисляем…' : 'Подтвердить'}
                           </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {partners.payouts.length > 0 && (
+                <div className="partnerPayouts">
+                  <div className="partnerPayoutHead">
+                    <div>
+                      <h3>Удержание и клоубэк</h3>
+                      <span>
+                        Комиссия за первый депозит выходит на баланс через 7 дней. До этого её можно отозвать,
+                        если платёж не подтвердился.
+                      </span>
+                    </div>
+                    <b>{money(partners.totals.pending)}</b>
+                  </div>
+                  <ul>
+                    {partners.payouts.slice(0, 8).map((payout) => (
+                      <li key={payout.id}>
+                        <div>
+                          <b>
+                            {payout.partnerName} → {payout.inviteeName}
+                          </b>
+                          <span>
+                            {payout.level === 2 ? '2-й уровень' : `${payout.percent}%`} · {payout.source} ·{' '}
+                            {payout.status === 'pending'
+                              ? `в удержании до ${when(payout.availableAt)}`
+                              : payout.status === 'paid'
+                                ? `выплачено ${when(payout.paidAt ?? payout.availableAt)}`
+                                : `отозвано ${when(payout.clawedAt ?? payout.availableAt)}`}
+                          </span>
+                        </div>
+                        <div>
+                          <b>{money(payout.amount)}</b>
+                          {payout.status !== 'clawed' && (
+                            <button
+                              className="btn btnSm"
+                              type="button"
+                              disabled={clawbackBusy !== null}
+                              onClick={() => void clawbackReferral(payout.inviteeId, payout.inviteeName)}
+                            >
+                              {clawbackBusy === payout.inviteeId ? 'Отзываем…' : 'Отозвать'}
+                            </button>
+                          )}
                         </div>
                       </li>
                     ))}

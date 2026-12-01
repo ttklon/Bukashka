@@ -17101,7 +17101,7 @@ html.isStreamOverlay body {
 .streamOverlay.isVertical {
   align-items: center;
   justify-content: space-between;
-  padding: clamp(20px, 6vh, 120px) clamp(14px, 4vw, 64px) clamp(48px, 12vh, 230px);
+  padding: clamp(20px, 12.5vh, 240px) clamp(14px, 11vw, 120px) clamp(48px, 34.4vh, 660px);
 }
 
 .streamOverlay.isVertical .streamOverlayTop {
@@ -17180,12 +17180,99 @@ html.isStreamOverlay body {
   }
 
   .streamOverlay.isVertical {
-    padding: 12px 10px 28px;
+    padding: max(10px, 12.5vh) max(8px, 11vw) 34.4vh;
   }
 }
 
 .partnerSourceRow {
   grid-template-columns: minmax(0, 1.7fr) repeat(5, minmax(38px, 0.42fr));
+}
+
+.partnerPayouts {
+  margin-block: 0.8rem;
+  border: 1px solid color-mix(in oklab, var(--mint) 26%, var(--line));
+  border-left: 3px solid var(--mint);
+  background: color-mix(in oklab, var(--mint) 4%, var(--surface));
+}
+
+.partnerPayoutHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 0.9rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.partnerPayoutHead h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+  letter-spacing: -0.02em;
+}
+
+.partnerPayoutHead span {
+  display: block;
+  margin-block-start: 0.18rem;
+  color: var(--muted);
+  font-size: 0.64rem;
+  line-height: 1.45;
+}
+
+.partnerPayoutHead > b {
+  flex: 0 0 auto;
+  color: var(--mint);
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+}
+
+.partnerPayouts ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.partnerPayouts li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.58rem 0.9rem;
+  border-block-end: 1px solid var(--line-soft);
+}
+
+.partnerPayouts li:last-child {
+  border-block-end: 0;
+}
+
+.partnerPayouts li > div:first-child {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.partnerPayouts b {
+  font-size: 0.76rem;
+}
+
+.partnerPayouts span {
+  color: var(--muted);
+  font-size: 0.62rem;
+  line-height: 1.4;
+}
+
+.partnerPayouts li > div:last-child {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 0 0 auto;
+}
+
+.partnerPayouts .btn {
+  min-height: 1.85rem;
+  padding-inline: 0.5rem;
+  font-size: 0.61rem;
 }
 
 .partnerReview {
@@ -17292,6 +17379,11 @@ html.isStreamOverlay body {
     flex-direction: column;
   }
 
+  .partnerPayouts li {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
   .partnerSourceRow {
     grid-template-columns: minmax(0, 1.4fr) repeat(5, minmax(28px, 0.38fr));
     gap: 0.25rem;
@@ -17304,4 +17396,166 @@ html.isStreamOverlay body {
   border-color: color-mix(in oklab, var(--amber) 55%, var(--line));
   color: var(--amber);
   background: color-mix(in oklab, var(--amber) 7%, transparent);
+}
+
+
+/* ─────────── P13: безопасные зоны, последний дроп ─────────── */
+
+.streamPreviewFrame {
+  position: relative;
+}
+
+.streamPreviewNote {
+  width: 100%;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.streamPreviewNote > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.streamSafeToggle {
+  padding: 0.15rem 0.4rem;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-text);
+  font-size: 0.6rem;
+  cursor: pointer;
+}
+
+.streamSafeToggle:hover {
+  border-color: var(--mint);
+  color: var(--mint);
+}
+
+.streamSafeZones {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.streamSafeTop,
+.streamSafeBottom {
+  position: absolute;
+  right: 0;
+  left: 0;
+  background: rgb(8 10 7 / 0.48);
+}
+
+.streamSafeTop {
+  top: 0;
+  border-block-end: 1px dashed color-mix(in oklab, var(--pink) 75%, transparent);
+}
+
+.streamSafeBottom {
+  bottom: 0;
+  border-block-start: 1px dashed color-mix(in oklab, var(--pink) 75%, transparent);
+}
+
+.streamSafeTop em,
+.streamSafeBottom em {
+  position: absolute;
+  left: 0.35rem;
+  color: #ffd6de;
+  font-family: var(--font-text);
+  font-size: 0.52rem;
+  font-style: normal;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 2px #000;
+}
+
+.streamSafeTop em {
+  bottom: 0.25rem;
+}
+
+.streamSafeBottom em {
+  top: 0.25rem;
+}
+
+.streamSafeSide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgb(8 10 7 / 0.32);
+}
+
+.streamSafeSide.isLeft {
+  left: 0;
+  border-inline-end: 1px dashed color-mix(in oklab, var(--amber) 60%, transparent);
+}
+
+.streamSafeSide.isRight {
+  right: 0;
+  border-inline-start: 1px dashed color-mix(in oklab, var(--amber) 60%, transparent);
+}
+
+.streamSafeRail {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  border-inline-start: 1px dashed color-mix(in oklab, var(--amber) 75%, transparent);
+  background: rgb(8 10 7 / 0.28);
+}
+
+.streamOverlay.isLast .streamOverlayBoard {
+  width: min(680px, 94vw);
+}
+
+.streamOverlay.isLast .streamOverlayDrop {
+  grid-template-columns: clamp(64px, 6.5vw, 84px) minmax(0, 1fr) auto;
+  gap: 0.9rem;
+  padding: 0.85rem 1rem;
+}
+
+.streamOverlay.isLast .streamOverlayImage {
+  width: clamp(64px, 6.5vw, 84px);
+  height: clamp(52px, 5.2vw, 66px);
+}
+
+.streamOverlay.isLast .streamOverlayImage img {
+  max-height: clamp(46px, 4.8vw, 62px);
+}
+
+.streamOverlay.isLast .streamOverlayCopy b {
+  font-size: clamp(1.05rem, 1.4vw, 1.3rem);
+}
+
+.streamOverlay.isLast .streamOverlayCopy span {
+  font-size: clamp(0.7rem, 0.9vw, 0.82rem);
+}
+
+.streamOverlay.isLast .streamOverlayPrice {
+  font-size: clamp(1rem, 1.4vw, 1.25rem);
+}
+
+.streamOverlay.isLast.isVertical .streamOverlayBoard {
+  width: min(920px, 92vw);
+}
+
+.streamOverlay.isLast.isVertical .streamOverlayDrop {
+  grid-template-columns: clamp(78px, 7.5vw, 110px) minmax(0, 1fr) auto;
+  padding: clamp(0.7rem, 1vw, 0.95rem) 1.05rem;
+}
+
+.streamOverlay.isLast.isVertical .streamOverlayImage {
+  width: clamp(78px, 7.5vw, 110px);
+  height: clamp(60px, 6vw, 86px);
+}
+
+.streamOverlay.isLast.isVertical .streamOverlayImage img {
+  max-height: clamp(54px, 5.6vw, 80px);
+}
+
+.streamOverlay.isLast.isVertical .streamOverlayCopy b {
+  font-size: clamp(1.15rem, 2vw, 1.6rem);
+}
+
+.streamOverlay.isLast.isVertical .streamOverlayPrice {
+  font-size: clamp(1.1rem, 1.9vw, 1.5rem);
 }

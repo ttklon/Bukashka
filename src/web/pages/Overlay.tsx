@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { DropGlyph } from '../components/Coins.tsx';
 import { useFeed } from '../lib/feed.ts';
 import { money, shortName, RARITY_TINT } from '../lib/format.ts';
-import { overlayDrops, parseOverlayOptions } from '../../shared/overlay.ts';
+import { overlayChimeAllowed, overlayDrops, parseOverlayOptions } from '../../shared/overlay.ts';
 
 /**
  * OBS-оверлей: прозрачная страница без шапки, футера и модалок. Показывает
@@ -46,6 +46,7 @@ export function Overlay() {
   const drops = overlayDrops(feed, options);
   const seenTop = useRef<string | null>(null);
   const hasBaseline = useRef(false);
+  const lastChime = useRef(0);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -62,12 +63,23 @@ export function Overlay() {
       seenTop.current = top;
       return;
     }
-    if (top && top !== seenTop.current && options.sound) playChime();
+    if (top && top !== seenTop.current && options.sound && overlayChimeAllowed(lastChime.current)) {
+      playChime();
+      lastChime.current = Date.now();
+    }
     seenTop.current = top;
   }, [drops, options.sound]);
 
+  const classes = [
+    'streamOverlay',
+    options.layout === 'vertical' ? 'isVertical' : '',
+    options.mode === 'last' ? 'isLast' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <div className={`streamOverlay${options.layout === 'vertical' ? ' isVertical' : ''}`}>
+    <div className={classes}>
       {options.title && (
         <div className="streamOverlayTop">
           <span className="streamOverlayMark">
@@ -82,7 +94,7 @@ export function Overlay() {
       <section className="streamOverlayBoard" aria-label="Последние дропы">
         <header className="streamOverlayHead">
           <span>{options.label}</span>
-          <em>{drops.length ? `${drops.length} / ${options.limit}` : 'ожидание'}</em>
+          <em>{drops.length ? (options.mode === 'last' ? 'последний' : `${drops.length} / ${options.limit}`) : 'ожидание'}</em>
         </header>
 
         {drops.length > 0 ? (

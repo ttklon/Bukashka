@@ -99,6 +99,33 @@ function normalizeUser(raw: User): User {
     refSource: raw.refSource ?? null,
     referralEarned: raw.referralEarned ?? 0,
     referralCredited: raw.referralCredited ?? false,
+    referralPayouts: Array.isArray(raw.referralPayouts)
+      ? raw.referralPayouts
+          .filter(
+            (entry) =>
+              entry &&
+              typeof entry.id === 'string' &&
+              typeof entry.inviteeId === 'string' &&
+              typeof entry.availableAt === 'string' &&
+              Number(entry.amount) > 0,
+          )
+          .slice(0, 200)
+          .map((entry) => ({
+            id: entry.id,
+            inviteeId: entry.inviteeId,
+            inviteeCode: String(entry.inviteeCode ?? entry.inviteeId.slice(0, 8)).slice(0, 12),
+            inviteeName: String(entry.inviteeName ?? 'игрок').slice(0, 40),
+            amount: Math.max(0, Math.round(Number(entry.amount) || 0)),
+            percent: Math.max(0, Number(entry.percent) || 0),
+            level: entry.level === 2 ? 2 : 1,
+            createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : new Date().toISOString(),
+            availableAt: entry.availableAt,
+            status: entry.status === 'paid' || entry.status === 'clawed' ? entry.status : 'pending',
+            paidAt: typeof entry.paidAt === 'string' ? entry.paidAt : null,
+            clawedAt: typeof entry.clawedAt === 'string' ? entry.clawedAt : null,
+            source: typeof entry.source === 'string' ? entry.source : null,
+          }))
+      : [],
     referralReview:
       raw.referralReview === 'same_ip' || raw.referralReview === 'approved' || raw.referralReview === 'rejected'
         ? raw.referralReview
@@ -321,6 +348,7 @@ export function createUser(input: {
     refSource: input.refSource ?? null,
     referralEarned: 0,
     referralCredited: false,
+    referralPayouts: [],
     referralReview: input.referralReview ?? null,
     referralReviewAt: input.referralReview ? new Date().toISOString() : null,
     depositBonusUsed: false,
