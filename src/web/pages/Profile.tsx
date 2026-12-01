@@ -283,6 +283,29 @@ export function Profile() {
         </div>
       </section>
 
+      {facts && (
+        <section className="profileStreak" aria-label="Серия кейса дня">
+          <div className="profileStreakHead">
+            <div>
+              <span>Серия кейса дня</span>
+              <b>{facts.dailyStreak > 0 ? `${facts.dailyStreak} дн. подряд` : 'ещё не начата'}</b>
+            </div>
+            <Link className="btn btnSm" to="/daily">
+              {facts.dailyStreak > 0 ? 'Продолжить серию' : 'Забрать кейс'}
+            </Link>
+          </div>
+          <div className="profileStreakDots" aria-hidden="true">
+            {Array.from({ length: 7 }, (_, index) => (
+              <span key={index} className={index < Math.min(7, facts.dailyStreak) ? 'isOn' : ''} />
+            ))}
+          </div>
+          <p>
+            Семь дней — это ориентир привычки, а не множитель ставки. Награда за серию не повышает
+            риск: кейс дня выдаётся по тем же правилам, а при паузе или лимите серия просто ждёт.
+          </p>
+        </section>
+      )}
+
       <nav className="profileQuick" aria-label="Быстрые действия">
         <Link to="/daily">
           <CalendarCheck size={16} aria-hidden="true" />

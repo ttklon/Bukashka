@@ -20463,3 +20463,55 @@ html.isStreamOverlay body {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ── Серия кейса дня: привычка без давления на ставку ── */
+.profileStreak {
+  display: grid;
+  gap: 0.45rem;
+  margin-block: 0.7rem;
+  padding: 0.65rem 0.7rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background: var(--bg-lift);
+}
+.profileStreakHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+}
+.profileStreakHead > div {
+  display: grid;
+  gap: 0.08rem;
+}
+.profileStreakHead span {
+  color: var(--muted);
+  font-size: 0.55rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.profileStreakHead b {
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+}
+.profileStreakDots {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.3rem;
+}
+.profileStreakDots span {
+  height: 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+.profileStreakDots span.isOn {
+  border-color: color-mix(in srgb, var(--mint) 45%, var(--line));
+  background: linear-gradient(90deg, var(--mint), color-mix(in srgb, var(--mint) 55%, #65c7ff));
+}
+.profileStreak p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.58rem;
+  line-height: 1.45;
+}
