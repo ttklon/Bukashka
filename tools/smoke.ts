@@ -87,6 +87,7 @@ interface UserPayload {
     inventory: InventoryItem[];
     history: { kind: string; title: string }[];
     ageConfirmedAt?: string | null;
+    firstCaseGuaranteeUsed?: boolean;
     refSource?: string | null;
     referredBy?: string | null;
   };
@@ -207,6 +208,13 @@ async function main() {
       afterOpen.balance === aliceStart.balance - cheapest.price + (open.data.guarantee?.amount ?? 0) &&
       afterOpen.inventory.length === 1,
     `${open.data.item?.item?.name ?? '—'} · баланс ${afterOpen.balance}`,
+  );
+  check(
+    'первый кейс: гарантия отмечена только выплатой',
+    Boolean(open.data.guarantee?.amount) === Boolean(afterOpen.firstCaseGuaranteeUsed),
+    open.data.guarantee?.amount
+      ? `доплата ${open.data.guarantee.amount} · флаг выставлен`
+      : 'дроп выше порога · обещание сохранено',
   );
   const achievements = await alice.get<{
     achievements?: { id: string; unlocked: boolean }[];
