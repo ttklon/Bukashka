@@ -44,14 +44,17 @@
 - **Недельный рейкбек** (`/rewards`): процент от оборота ISO-недели, забирается одной кнопкой.
 - **Приветственный бонус** (`WELCOME_BONUS`, по умолчанию 300) и онбординг на главной: 18+ → бонус → кейс → инвентарь.
 - **Партнёрка 2 уровня**: 5% от первого пополнения приглашённого + 2% тому, кто привёл партнёра; статистика,
-  клики по ссылке и список приглашённых на `/rewards`.
+  клики по ссылке и список приглашённых на `/rewards`. Самореферал со своей сессии не считается,
+  совпадение IP с партнёром замораживает комиссию до решения владельца.
 - **Кейс дня** (`/daily`, `GET /api/bonus/free-case`): бесплатный кейс с EV ≈ 100 после депозита от 500
   и 2 000 оборота после прошлой выдачи, не чаще раза в 24 часа. Гость видит витрину и условия;
   база, пороги и кулдаун — `FREE_CASE*` в env. Выдачи и стоимость — в автопилоте и дайджесте.
 - **OBS-оверлей** (`/stream`, `/overlay`): прозрачная плашка с реальными дропами для Browser Source,
-  без плагинов и чтения игры. Конструктор URL, живой предпросмотр и инструкция; `noindex` и вне sitemap.
-- **Партнёрская сводка** (`/admin` → «Партнёры»): воронка клик → депозит, EPC, partner CAC,
-  концентрация каналов и алерты. API — `GET /api/admin/partners`, только с админ-токеном.
+  без плагинов и чтения игры. Форматы 16:9 и 9:16, опциональный звук нового дропа, живой предпросмотр
+  и своя партнёрская ссылка с `utm_source`; `noindex` и вне sitemap.
+- **Партнёрская сводка** (`/admin` → «Партнёры»): воронка клик → депозит, EPC и CAC по каждому каналу,
+  концентрация, очередь «На проверке» для совпавших IP. API — `GET /api/admin/partners` и
+  `POST /api/admin/partners/:userId/review`, только с админ-токеном.
 - Открытие кейса: серверный ролл по HMAC-SHA256, рулетка на 62 слота, тактильный звук на каждом слоте, экран результата.
 - Мультиоткрытие ×2/×3/×5 одной кнопкой: сетка дропов, суммарная стоимость, «продать всё».
 - Валюта «капли»: пополнение рублями 1:1 через ЮKassa, обратного обмена нет — вывести можно только скины.
@@ -139,7 +142,7 @@ npm run loadtest -- --play --users 24 --seconds 10   # открытия кейс
 `YOOKASSA_SHOP_ID`,`YOOKASSA_SECRET_KEY`,`ADMIN_TOKEN`,`ADMIN_NAME`,`UPGRADE_EDGE`,`WITHDRAW_MIN`,
 `WITHDRAW_MAX_ACTIVE`,`WITHDRAW_HOLD_HOURS`,`WITHDRAW_MIN_DEPOSIT`,`INGEST_PORT`,`ADMIN_TOTP_SECRET`,
 `PLINKO_EDGE`,`DICE_EDGE`,`CRASH_EDGE`,`DEPOSIT_BONUS_PERCENT`,`DEPOSIT_BONUS_MAX`,`YOOKASSA_WEBHOOK_IPS`,`YOOKASSA_WEBHOOK_UA`,`TRUST_PROXY`,`BATTLE_COUNTDOWN_MS`,`BATTLE_STEP_MS`,`COMPRESSION`,`STORE_DRIVER`,`DATABASE_URL`,`DATABASE_POOL`,`DATABASE_SSL`,`REDIS_URL`,`REDIS_CHANNEL`,`SSE_MAX_CLIENTS`,`SSE_MAX_PER_IP`,`SSE_MAX_BUFFERED`,
-`TELEGRAM_BOT_TOKEN`,`TELEGRAM_CHAT_ID`,`OWNER_WEBHOOK_URL`,`OWNER_DIGEST_HOUR`.
+`TELEGRAM_BOT_TOKEN`,`TELEGRAM_CHAT_ID`,`OWNER_WEBHOOK_URL`,`OWNER_DIGEST_HOUR`,`REFERRAL_IP_GUARD`.
 `DEV_LOGIN=on` включает тестовый вход только при `NODE_ENV!=production`.
 
 Хранилище: по умолчанию JSON-файл (`STATE_PATH`). Postgres включается `STORE_DRIVER=postgres` +

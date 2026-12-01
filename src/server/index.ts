@@ -193,7 +193,12 @@ import {
 } from '../shared/crash.ts';
 import { GUIDES, guideBySlug } from '../shared/guides.ts';
 import { buildOwnerDigest } from '../shared/digest.ts';
-import { buildPartnerReport, type PartnerReport, type PartnerReportRow } from '../shared/partner-report.ts';
+import {
+  buildPartnerReport,
+  type PartnerReport,
+  type PartnerReportRow,
+  type PartnerReviewItem,
+} from '../shared/partner-report.ts';
 import { freeCaseProgress, type FreeCaseRules } from '../shared/free-case.ts';
 import {
   PARTNER_TIERS,
@@ -201,6 +206,7 @@ import {
   partnerPercent,
   partnerTierFor,
   partnerView,
+  referralGuard,
 } from '../shared/partner.ts';
 import {
   vipDailyAmount,
@@ -521,7 +527,9 @@ app.addHook('onSend', async (req, reply, payload) => {
     reply.header('Cache-Control', 'no-cache');
   }
   reply.header('X-Content-Type-Options', 'nosniff');
-  reply.header('X-Frame-Options', 'DENY');
+  // /overlay встраивается только в наш же /stream; чужие сайты кадр не получат.
+  const overlayFrame = req.url.startsWith('/overlay');
+  reply.header('X-Frame-Options', overlayFrame ? 'SAMEORIGIN' : 'DENY');
   reply.header('Cross-Origin-Opener-Policy', 'same-origin');
   reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
   reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(self)');
@@ -539,7 +547,7 @@ app.addHook('onSend', async (req, reply, payload) => {
       "connect-src 'self'",
       "base-uri 'self'",
       "form-action 'self' https://steamcommunity.com",
-      "frame-ancestors 'none'",
+      `frame-ancestors ${overlayFrame ? "'self'" : "'none'"}`,
       "object-src 'none'",
       "manifest-src 'self'",
       "worker-src 'self'",
@@ -619,6 +627,8 @@ function publicUser(user: User) {
  * роут отвечает 404, если NODE_ENV=production или DEV_LOGIN не включён.
  */
 const DEV_LOGIN = process.env.NODE_ENV !== 'production' && process.env.DEV_LOGIN === 'on';
+/** Совпадение IP с партнёром — на ручную проверку. `off` оставляет только self-click. */
+const REFERRAL_IP_GUARD = process.env.REFERRAL_IP_GUARD !== 'off';
 
 app.get('/api/auth/dev/available', async () => ({ available: DEV_LOGIN }));
 
@@ -629,16 +639,37 @@ app.post('/api/auth/dev', async (req, reply) => {
     return reply.status(429).send({ error: 'Слишком много dev-профилей с одного адреса', code: 'rate_limited' });
   }
   const body = (req.body ?? {}) as { name?: string };
-  const referrer = userByRefCode(String(req.cookies[REF_COOKIE] ?? ''));
+  const viewer = currentUser(req);
+  const candidate = userByRefCode(String(req.cookies[REF_COOKIE] ?? ''));
+  const guard = referralGuard({
+    sessionUserId: viewer?.id,
+    referrerId: candidate?.id,
+    inviteeIp: req.ip,
+    referrerRegIp: candidate?.regIp,
+    referrerLastIp: candidate?.lastIp,
+  });
+  const referrer = guard.action === 'ignore' ? null : candidate;
+  const review = guard.action === 'hold' && REFERRAL_IP_GUARD ? 'same_ip' : null;
   const user = createUser({
     name: typeof body.name === 'string' ? body.name : undefined,
     balance: Number(process.env.DEV_LOGIN_BALANCE ?? 5000),
     referredBy: referrer?.id ?? null,
     refSource: referrer ? normalizeReferralSource(req.cookies[REF_SOURCE_COOKIE], 'direct') : null,
+    referralReview: review,
     regIp: req.ip,
   });
   user.lastIp = req.ip;
   updateUser(user);
+  if (review) {
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: 'system',
+      action: 'referral_hold',
+      target: `${user.name} (${user.id.slice(0, 8)})`,
+      detail: `совпал IP с партнёром ${referrer?.refCode ?? '—'} · комиссия ждёт проверки`,
+    });
+  }
   grantWelcomeBonus(user);
   const token = createSession(user.id);
   // Сессия должна лежать в общей БД до ответа: на неё может прийти запрос на другую реплику.
@@ -737,22 +768,35 @@ app.get('/auth/steam/callback', async (req, reply) => {
   counters.logins += 1;
   let user = userBySteamId(steamId);
   if (!user) {
-    const referrer = userByRefCode(String(req.cookies[REF_COOKIE] ?? ''));
+    const viewer = currentUser(req);
+    const candidate = userByRefCode(String(req.cookies[REF_COOKIE] ?? ''));
+    const guard = referralGuard({
+      sessionUserId: viewer?.id,
+      referrerId: candidate?.id,
+      inviteeIp: req.ip,
+      referrerRegIp: candidate?.regIp,
+      referrerLastIp: candidate?.lastIp,
+    });
+    const referrer = guard.action === 'ignore' ? null : candidate;
+    const review = guard.action === 'hold' && REFERRAL_IP_GUARD ? 'same_ip' : null;
     user = createUser({
       steamId,
       name: `Steam ${steamId.slice(-4)}`,
       balance: 0,
       referredBy: referrer?.id ?? null,
       refSource: referrer ? normalizeReferralSource(req.cookies[REF_SOURCE_COOKIE], 'direct') : null,
+      referralReview: review,
       regIp: req.ip,
     });
     addAudit({
       id: randomUUID(),
       at: new Date().toISOString(),
       actor: 'system',
-      action: 'user_created',
+      action: review ? 'referral_hold' : 'user_created',
       target: `${user.name} (${steamId})`,
-      detail: 'вход через Steam OpenID',
+      detail: review
+        ? `вход через Steam · совпал IP с партнёром ${referrer?.refCode ?? '—'} · комиссия ждёт проверки`
+        : 'вход через Steam OpenID',
     });
     grantWelcomeBonus(user);
   }
@@ -1117,6 +1161,7 @@ function referralOverview(user: User) {
       source: normalizeReferralSource(entry.refSource, 'direct'),
       deposited: entry.depositedTotal,
       credited: entry.referralCredited,
+      review: entry.referralReview === 'same_ip',
       level: levelProgress(entry.xp).level,
     })),
   };
@@ -1140,13 +1185,33 @@ function partnerProgramReport(): PartnerReport {
     invitedBy.set(user.referredBy, list);
   }
 
-  const sourceMap = new Map<string, { source: string; clicks: number; signups: number; credited: number }>();
-  const addSource = (source: string, patch: Partial<{ clicks: number; signups: number; credited: number }>) => {
+  type SourceAgg = {
+    source: string;
+    clicks: number;
+    signups: number;
+    credited: number;
+    deposits: number;
+    paid: number;
+    paid30d: number;
+  };
+  const sourceMap = new Map<string, SourceAgg>();
+  const addSource = (source: string, patch: Partial<Omit<SourceAgg, 'source'>>) => {
     const key = normalizeReferralSource(source, 'direct');
-    const row = sourceMap.get(key) ?? { source: key, clicks: 0, signups: 0, credited: 0 };
+    const row = sourceMap.get(key) ?? {
+      source: key,
+      clicks: 0,
+      signups: 0,
+      credited: 0,
+      deposits: 0,
+      paid: 0,
+      paid30d: 0,
+    };
     row.clicks += patch.clicks ?? 0;
     row.signups += patch.signups ?? 0;
     row.credited += patch.credited ?? 0;
+    row.deposits += patch.deposits ?? 0;
+    row.paid += patch.paid ?? 0;
+    row.paid30d += patch.paid30d ?? 0;
     sourceMap.set(key, row);
   };
 
@@ -1163,6 +1228,46 @@ function partnerProgramReport(): PartnerReport {
   }
   // Клики до появления UTM-разбивки не теряем: остаток уходит в direct.
   if (totalClicks > groupedClicks) addSource('direct', { clicks: totalClicks - groupedClicks });
+
+  // Комиссия в леджере подписана кодом приглашённого. По нему и находим канал:
+  // прямой процент и L2 относятся к источнику, откуда пришёл этот игрок.
+  const sourceByCode = new Map(users.map((user) => [user.refCode, normalizeReferralSource(user.refSource, 'direct')]));
+  for (const user of users) {
+    for (const entry of user.ledger) {
+      if (entry.kind !== 'referral' || entry.amount <= 0) continue;
+      const match = String(entry.note ?? '').trim().match(/([a-f0-9]{8})$/i);
+      const source = match ? sourceByCode.get(match[1]) ?? 'direct' : 'direct';
+      addSource(source, {
+        paid: entry.amount,
+        paid30d: new Date(entry.at).getTime() >= monthAgo ? entry.amount : 0,
+      });
+    }
+  }
+
+  const review: PartnerReviewItem[] = [];
+  let rejected = 0;
+  for (const user of users) {
+    if (!user.referredBy) continue;
+    if (user.referralReview === 'rejected') {
+      rejected += 1;
+      continue;
+    }
+    if (user.referralReview !== 'same_ip') continue;
+    const partner = userById(user.referredBy);
+    if (!partner) continue;
+    review.push({
+      userId: user.id,
+      partnerId: partner.id,
+      partnerName: partner.name,
+      inviteeName: user.name,
+      code: user.refCode,
+      source: normalizeReferralSource(user.refSource, 'direct'),
+      deposited: user.depositedTotal,
+      at: user.referralReviewAt ?? user.createdAt,
+      reason: 'same_ip',
+    });
+  }
+  review.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
 
   const rows: PartnerReportRow[] = [];
   for (const user of users) {
@@ -1191,6 +1296,7 @@ function partnerProgramReport(): PartnerReport {
       addSource(invitedUser.refSource ?? 'direct', {
         signups: 1,
         credited: invitedUser.referralCredited ? 1 : 0,
+        deposits: invitedUser.depositedTotal,
       });
     }
 
@@ -1211,7 +1317,7 @@ function partnerProgramReport(): PartnerReport {
     });
   }
 
-  return buildPartnerReport({ rows, sources: [...sourceMap.values()] });
+  return buildPartnerReport({ rows, sources: [...sourceMap.values()], review, rejected });
 }
 
 app.post('/api/referral/track', async (req, reply) => {
@@ -1222,6 +1328,10 @@ app.post('/api/referral/track', async (req, reply) => {
   if (!code) return reply.status(400).send({ error: 'Нужен код', code: 'bad_code' });
   const referrer = userByRefCode(code);
   if (!referrer) return reply.status(404).send({ error: 'Код не найден', code: 'unknown_code' });
+  // Своя же ссылка в своей сессии не должна накручивать клики и ставить cookie.
+  if (currentUser(req)?.id === referrer.id) {
+    return { ok: true, ignored: 'self_click', source: null };
+  }
   const cleanSource = normalizeReferralSource(source, 'direct');
   const nowIso = new Date().toISOString();
   const clicks = referralClicks();
@@ -1622,6 +1732,98 @@ function preferredProvider(): PaymentProvider {
   return 'cryptopay';
 }
 
+/** Первый депозит приглашённого: комиссия платится один раз и только после проверки. */
+function firstDepositOf(user: User) {
+  return (
+    user.ledger
+      .filter((entry) => entry.kind === 'deposit' && entry.amount >= 500)
+      .sort((a, b) => a.at.localeCompare(b.at))[0] ?? null
+  );
+}
+
+/**
+ * Начисляет комиссию партнёру и L2 за первый депозит. Вынесено из `settleInvoice`,
+ * чтобы владелец мог подтвердить отложенный реферал и получить тот же расчёт.
+ */
+function creditReferralForFirstDeposit(user: User, amount: number, referenceId: string): boolean {
+  if (
+    user.referralCredited ||
+    !user.referredBy ||
+    amount < 500 ||
+    user.referralReview === 'same_ip' ||
+    user.referralReview === 'rejected'
+  ) {
+    return false;
+  }
+  const referrer = userById(user.referredBy);
+  if (!referrer || referrer.id === user.id || referrer.blocked) return false;
+  const cfg = economy();
+  // Уровень считаем до credited этого пользователя: он станет следующим в счёте.
+  const creditedBefore = allUsers().filter(
+    (entry) => entry.referredBy === referrer.id && entry.referralCredited,
+  ).length;
+  user.referralCredited = true;
+  const referralPercent = partnerPercent(cfg.referralPercent, creditedBefore);
+  const tierBefore = partnerTierFor(creditedBefore);
+
+  if (referralPercent > 0) {
+    const bonus = Math.round((amount * referralPercent) / 100);
+    if (bonus > 0) {
+      applyBalance(referrer, bonus, 'referral', `реферал ${user.refCode}`, referenceId);
+      referrer.referralEarned += bonus;
+      addHistory(referrer, {
+        id: randomUUID(),
+        kind: 'bonus',
+        title: 'Реферальный бонус',
+        value: bonus,
+        at: new Date().toISOString(),
+        detail: `${referralPercent}% от первого пополнения ${user.refCode}`,
+      });
+      notify(referrer, {
+        kind: 'referral',
+        title: `Реферальный бонус +${bonus}`,
+        body: `${user.name} пополнил на ${amount} ₽ · ваша ставка ${referralPercent}%`,
+      });
+    }
+  }
+
+  // Второй уровень: небольшой процент тому, кто привёл самого партнёра.
+  const grand = referrer.referredBy ? userById(referrer.referredBy) : null;
+  if (grand && grand.id !== referrer.id && grand.id !== user.id && !grand.blocked && cfg.referralL2Percent > 0) {
+    const bonus2 = Math.round((amount * cfg.referralL2Percent) / 100);
+    if (bonus2 > 0) {
+      applyBalance(grand, bonus2, 'referral', `реферал 2-го уровня ${user.refCode}`, referenceId);
+      grand.referralEarned += bonus2;
+      addHistory(grand, {
+        id: randomUUID(),
+        kind: 'bonus',
+        title: 'Партнёрский бонус 2-го уровня',
+        value: bonus2,
+        at: new Date().toISOString(),
+        detail: `${cfg.referralL2Percent}% от пополнения партнёра`,
+      });
+      notify(grand, {
+        kind: 'referral',
+        title: `Партнёрский бонус +${bonus2}`,
+        body: `Пополнение в вашей сети на ${amount} ₽`,
+      });
+      updateUser(grand);
+    }
+  }
+
+  // Переход на новый уровень — отдельное уведомление, чтобы партнёр увидел рост.
+  const tierAfter = partnerTierFor(creditedBefore + 1);
+  if (tierAfter.id !== tierBefore.id) {
+    notify(referrer, {
+      kind: 'referral',
+      title: `Новый уровень: ${tierAfter.name}`,
+      body: `Подтверждённых партнёров: ${creditedBefore + 1}. Новая ставка — ${partnerPercent(cfg.referralPercent, creditedBefore + 1)}%`,
+    });
+  }
+  updateUser(referrer);
+  return true;
+}
+
 function settleInvoice(invoiceId: string) {
   const invoice = invoiceById(invoiceId);
   if (!invoice) return { ok: false as const, code: 'not_found' };
@@ -1660,72 +1862,29 @@ function settleInvoice(invoiceId: string) {
     user.depositBonusUsed = true;
   }
   if (!user.referralCredited && user.referredBy && invoice.amount >= 500) {
-    const referrer = userById(user.referredBy);
-    user.referralCredited = true;
-    if (referrer && referrer.id !== user.id) {
-      // Уровень считаем до credited этого пользователя: он станет следующим в счёте.
-      const creditedBefore = allUsers().filter(
-        (entry) => entry.referredBy === referrer.id && entry.referralCredited,
-      ).length;
-      const referralPercent = partnerPercent(cfg.referralPercent, creditedBefore);
-      const tierBefore = partnerTierFor(creditedBefore);
-
-      if (referralPercent > 0) {
-        const bonus = Math.round((invoice.amount * referralPercent) / 100);
-        if (bonus > 0) {
-          applyBalance(referrer, bonus, 'referral', `реферал ${user.refCode}`, invoice.id);
-          referrer.referralEarned += bonus;
-          addHistory(referrer, {
-            id: randomUUID(),
-            kind: 'bonus',
-            title: 'Реферальный бонус',
-            value: bonus,
-            at: new Date().toISOString(),
-            detail: `${referralPercent}% от первого пополнения ${user.refCode}`,
-          });
-          notify(referrer, {
-            kind: 'referral',
-            title: `Реферальный бонус +${bonus}`,
-            body: `${user.name} пополнил на ${invoice.amount} ₽ · ваша ставка ${referralPercent}%`,
-          });
-        }
-      }
-
-      // Второй уровень: небольшой процент тому, кто привёл самого партнёра.
-      const grand = referrer.referredBy ? userById(referrer.referredBy) : null;
-      if (grand && grand.id !== referrer.id && grand.id !== user.id && cfg.referralL2Percent > 0) {
-        const bonus2 = Math.round((invoice.amount * cfg.referralL2Percent) / 100);
-        if (bonus2 > 0) {
-          applyBalance(grand, bonus2, 'referral', `реферал 2-го уровня ${user.refCode}`, invoice.id);
-          grand.referralEarned += bonus2;
-          addHistory(grand, {
-            id: randomUUID(),
-            kind: 'bonus',
-            title: 'Партнёрский бонус 2-го уровня',
-            value: bonus2,
-            at: new Date().toISOString(),
-            detail: `${cfg.referralL2Percent}% от пополнения партнёра`,
-          });
-          notify(grand, {
-            kind: 'referral',
-            title: `Партнёрский бонус +${bonus2}`,
-            body: `Пополнение в вашей сети на ${invoice.amount} ₽`,
-          });
-          updateUser(grand);
-        }
-      }
-
-      // Переход на новый уровень — отдельное уведомление, чтобы партнёр увидел рост.
-      const tierAfter = partnerTierFor(creditedBefore + 1);
-      if (tierAfter.id !== tierBefore.id) {
-        notify(referrer, {
-          kind: 'referral',
-          title: `Новый уровень: ${tierAfter.name}`,
-          body: `Подтверждённых партнёров: ${creditedBefore + 1}. Новая ставка — ${partnerPercent(cfg.referralPercent, creditedBefore + 1)}%`,
+    // Если реферал не был отмечен при регистрации, проверяем совпадение IP сейчас.
+    if (!user.referralReview && REFERRAL_IP_GUARD) {
+      const referrer = userById(user.referredBy);
+      const guard = referralGuard({
+        inviteeIp: user.regIp,
+        referrerId: referrer?.id,
+        referrerRegIp: referrer?.regIp,
+        referrerLastIp: referrer?.lastIp,
+      });
+      if (guard.action === 'hold') {
+        user.referralReview = 'same_ip';
+        user.referralReviewAt = new Date().toISOString();
+        addAudit({
+          id: randomUUID(),
+          at: user.referralReviewAt,
+          actor: 'system',
+          action: 'referral_hold',
+          target: `${user.name} (${user.id.slice(0, 8)})`,
+          detail: `первый депозит совпал по IP с партнёром ${referrer?.refCode ?? '—'} · комиссия ждёт проверки`,
         });
       }
-      updateUser(referrer);
     }
+    creditReferralForFirstDeposit(user, invoice.amount, invoice.id);
   }
   notify(user, {
     kind: 'deposit',
@@ -5042,6 +5201,60 @@ app.get('/api/admin/partners', async (req, reply) => {
   return partnerProgramReport();
 });
 
+/**
+ * Ручное решение по рефералу с совпавшим IP. Подтверждение начисляет комиссию
+ * за первый депозит и только после этого повышает уровень партнёра.
+ */
+app.post('/api/admin/partners/:userId/review', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const { userId } = req.params as { userId: string };
+  const { decision } = (req.body ?? {}) as { decision?: string };
+  if (decision !== 'approve' && decision !== 'reject') {
+    return reply.status(400).send({ error: 'Нужно решение approve или reject', code: 'bad_decision' });
+  }
+  const target = userById(userId);
+  if (!target || !target.referredBy) {
+    return reply.status(404).send({ error: 'Реферал не найден', code: 'not_found' });
+  }
+  if (target.referralReview !== 'same_ip') {
+    return reply.status(409).send({ error: 'Реферал уже не на проверке', code: 'already_reviewed' });
+  }
+  if (decision === 'reject') {
+    target.referralReview = 'rejected';
+    updateUser(target);
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: 'admin',
+      action: 'referral_rejected',
+      target: `${target.name} (${target.id.slice(0, 8)})`,
+      detail: `совпадение IP · комиссия партнёру ${target.referredBy.slice(0, 8)} не начисляется`,
+    });
+    return { ok: true, status: 'rejected', credited: false, amount: 0 };
+  }
+
+  target.referralReview = 'approved';
+  const first = firstDepositOf(target);
+  const credited = first ? creditReferralForFirstDeposit(target, first.amount, first.id) : false;
+  updateUser(target);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'admin',
+    action: 'referral_approved',
+    target: `${target.name} (${target.id.slice(0, 8)})`,
+    detail: first
+      ? `первый депозит ${first.amount} · комиссия ${credited ? 'начислена' : 'уже была начислена'}`
+      : 'депозита ещё нет · комиссия будет начислена после первого пополнения',
+  });
+  return {
+    ok: true,
+    status: credited ? 'credited' : 'waiting_deposit',
+    credited,
+    amount: first?.amount ?? 0,
+  };
+});
+
 app.get('/api/admin/users', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const { q, limit } = req.query as { q?: string; limit?: string };
@@ -6160,6 +6373,28 @@ function ownerDigestText(): string {
         .reduce((inner, entry) => inner + entry.amount, 0),
     0,
   );
+  const weekStart = now.getTime() - 7 * 86_400_000;
+  const weekInvited = everyone.filter(
+    (user) => user.referredBy && user.createdAt && new Date(user.createdAt).getTime() >= weekStart,
+  );
+  const weekCredited = weekInvited.filter((user) => user.referralCredited).length;
+  const weekPaid = everyone.reduce(
+    (sum, user) =>
+      sum +
+      user.ledger
+        .filter(
+          (entry) =>
+            entry.kind === 'referral' && entry.amount > 0 && new Date(entry.at).getTime() >= weekStart,
+        )
+        .reduce((inner, entry) => inner + entry.amount, 0),
+    0,
+  );
+  const weekSourceCounts = new Map<string, number>();
+  for (const user of weekInvited) {
+    const source = normalizeReferralSource(user.refSource, 'direct');
+    weekSourceCounts.set(source, (weekSourceCounts.get(source) ?? 0) + 1);
+  }
+  const weekSource = [...weekSourceCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
   const freeToday = freeCaseWindow(start.getTime());
   const alerts: string[] = [];
   if (!anyPaymentsConfigured()) alerts.push('Оплата не настроена — касса не принимает деньги');
@@ -6176,6 +6411,10 @@ function ownerDigestText(): string {
     newUsers: today.newUsers,
     active: today.active,
     partnerPayout,
+    partnerWeekInvited: weekInvited.length,
+    partnerWeekCredited: weekCredited,
+    partnerWeekPaid: weekPaid,
+    partnerWeekSource: weekSource,
     freeCaseClaims: freeToday.claims,
     freeCaseValue: freeToday.value,
     pendingWithdrawals: pending.length,
@@ -6839,7 +7078,19 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       detail: 'Без STEAM_REALM и ключей Steam игроки не смогут войти через Steam.',
     });
   }
-  for (const [index, text] of partnerReport.alerts.slice(0, 2).entries()) {
+  if (partnerReport.totals.review > 0) {
+    alerts.push({
+      id: 'partners-review',
+      level: 'amber',
+      title: `Рефералов на проверке: ${partnerReport.totals.review}`,
+      detail: 'Совпал IP приглашённого и партнёра. Комиссия не начислена — подтвердите или отклоните в блоке «Партнёры».',
+      to: '#admin-partners',
+    });
+  }
+  for (const [index, text] of partnerReport.alerts
+    .filter((entry) => !entry.includes('на проверке'))
+    .slice(0, 2)
+    .entries()) {
     alerts.push({
       id: `partners-${index}`,
       level: 'info',
@@ -6872,6 +7123,7 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       paid30d: partnerReport.totals.paid30d,
       cac: partnerReport.totals.cac,
       topShare: partnerReport.totals.topShare,
+      review: partnerReport.totals.review,
     },
     queues: {
       pendingWithdrawals: pendingWithdrawals.length,

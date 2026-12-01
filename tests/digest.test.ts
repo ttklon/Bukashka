@@ -68,3 +68,15 @@ test('дайджест: нули и отрицательный GGR не дают
   assert.doesNotMatch(text, /NaN|undefined/);
   assert.match(text, /https:\/\/bubsdrop\.fan\/admin/);
 });
+
+test('дайджест: партнёрская неделя показывает деньги и лучший канал', () => {
+  const text = buildOwnerDigest({
+    ...base,
+    partnerWeekInvited: 4,
+    partnerWeekCredited: 2,
+    partnerWeekPaid: 180,
+    partnerWeekSource: 'twitch',
+  });
+  assert.match(text, /партнёрка 7 дн: \+4 · 2 с депозитом · выплаты 180 · канал twitch/);
+  assert.doesNotMatch(buildOwnerDigest(base), /партнёрка 7 дн/);
+});

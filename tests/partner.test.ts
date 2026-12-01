@@ -6,6 +6,7 @@ import {
   partnerPercent,
   partnerTierFor,
   partnerView,
+  referralGuard,
   referralLink,
 } from '../src/shared/partner.ts';
 
@@ -50,4 +51,30 @@ test('UTM-метка нормализуется и не ломает ссылк�
 
   assert.equal(referralLink('https://bubsdrop.fan/', 'ABC123', 'youtube'), 'https://bubsdrop.fan/?ref=ABC123&utm_source=youtube');
   assert.equal(referralLink('https://bubsdrop.fan', 'ABC123', 'direct'), 'https://bubsdrop.fan/?ref=ABC123');
+});
+
+test('партнёр: своя сессия и совпавший IP не получают комиссию молча', () => {
+  assert.deepEqual(
+    referralGuard({ sessionUserId: 'partner-1', referrerId: 'partner-1' }),
+    { action: 'ignore', reason: 'self_click' },
+  );
+  assert.deepEqual(
+    referralGuard({
+      sessionUserId: 'buyer-2',
+      referrerId: 'partner-1',
+      inviteeIp: '::ffff:203.0.113.9',
+      referrerRegIp: '203.0.113.9',
+    }),
+    { action: 'hold', reason: 'same_ip' },
+  );
+  assert.deepEqual(
+    referralGuard({
+      inviteeIp: '198.51.100.7',
+      referrerId: 'partner-1',
+      referrerRegIp: '203.0.113.9',
+      referrerLastIp: '203.0.113.10',
+    }),
+    { action: 'allow', reason: null },
+  );
+  assert.deepEqual(referralGuard({ inviteeIp: '', referrerRegIp: null }), { action: 'allow', reason: null });
 });

@@ -225,6 +225,7 @@ interface Autopilot {
     paid30d: number;
     cac: number;
     topShare: number;
+    review: number;
   };
   queues: {
     pendingWithdrawals: number;
@@ -304,6 +305,7 @@ export function Admin() {
   const [autoBusy, setAutoBusy] = useState<'ledger' | 'battles' | 'retention' | 'digest' | null>(null);
   const [race, setRace] = useState<AdminRace | null>(null);
   const [partners, setPartners] = useState<PartnerReport | null>(null);
+  const [reviewBusy, setReviewBusy] = useState<string | null>(null);
   const [raceDraft, setRaceDraft] = useState<AdminRace['config'] | null>(null);
   const [raceBusy, setRaceBusy] = useState<'save' | 'settle' | null>(null);
   const [ledgerBusy, setLedgerBusy] = useState<'check' | 'backfill' | null>(null);
@@ -483,6 +485,31 @@ export function Admin() {
     },
     [fail],
   );
+
+  const reviewReferral = async (userId: string, decision: 'approve' | 'reject') => {
+    const key = `${userId}:${decision}`;
+    setReviewBusy(key);
+    try {
+      const result = await api.post<{ status: string; credited: boolean; amount: number }>(
+        `/api/admin/partners/${userId}/review`,
+        { decision },
+        adminHeaders(token),
+      );
+      toast(
+        decision === 'reject'
+          ? 'Реферал отклонён: комиссия не начисляется'
+          : result.credited
+            ? `Подтверждено, комиссия начислена с ${money(result.amount)}`
+            : 'Подтверждено: комиссия начислится после первого депозита',
+        'ok',
+      );
+      await load(token, query);
+    } catch (error) {
+      fail(error);
+    } finally {
+      setReviewBusy(null);
+    }
+  };
 
   useEffect(() => {
     if (token) void load(token, query);
@@ -1165,7 +1192,10 @@ export function Admin() {
                 <div>
                   <span>Партнёров</span>
                   <b>{partners.totals.partners}</b>
-                  <em>{partners.totals.active} с подтверждённым депозитом</em>
+                  <em>
+                    {partners.totals.active} с подтверждённым депозитом
+                    {partners.totals.review > 0 ? ` · ${partners.totals.review} на проверке` : ''}
+                  </em>
                 </div>
                 <div>
                   <span>Клики → депозит</span>
@@ -1202,6 +1232,52 @@ export function Admin() {
                     <li key={alert}>{alert}</li>
                   ))}
                 </ul>
+              )}
+
+              {partners.review.length > 0 && (
+                <div className="partnerReview">
+                  <div className="partnerReviewHead">
+                    <div>
+                      <h3>На проверке</h3>
+                      <span>
+                        Совпал IP приглашённого и партнёра. Комиссия не начислена, пока вы не решите.
+                        {partners.totals.rejected > 0 ? ` Ранее отклонено: ${partners.totals.rejected}.` : ''}
+                      </span>
+                    </div>
+                    <b>{partners.review.length}</b>
+                  </div>
+                  <ul className="partnerReviewList">
+                    {partners.review.map((item) => (
+                      <li key={item.userId}>
+                        <div>
+                          <b>{item.inviteeName}</b>
+                          <span>
+                            партнёр {item.partnerName} · {item.source} · депозит {money(item.deposited)}
+                            {item.at ? ` · ${when(item.at)}` : ''}
+                          </span>
+                        </div>
+                        <div className="partnerReviewActions">
+                          <button
+                            className="btn btnSm"
+                            type="button"
+                            disabled={reviewBusy !== null}
+                            onClick={() => void reviewReferral(item.userId, 'reject')}
+                          >
+                            {reviewBusy === `${item.userId}:reject` ? 'Отклоняем…' : 'Отклонить'}
+                          </button>
+                          <button
+                            className="btn btnGreen btnSm"
+                            type="button"
+                            disabled={reviewBusy !== null}
+                            onClick={() => void reviewReferral(item.userId, 'approve')}
+                          >
+                            {reviewBusy === `${item.userId}:approve` ? 'Начисляем…' : 'Подтвердить'}
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
 
               <div className="partnerColumns">
@@ -1254,22 +1330,40 @@ export function Admin() {
                 <div className="partnerSources">
                   <h3>Каналы</h3>
                   <div className="partnerSourceList">
+                    <div className="partnerSourceRow isHead">
+                      <span className="partnerSourceName">Канал</span>
+                      <span>Клики</span>
+                      <span>Деп.</span>
+                      <span>Выплаты</span>
+                      <span>EPC</span>
+                      <span>CAC</span>
+                    </div>
                     {partners.sources.slice(0, 6).map((source) => (
-                      <div className="partnerSourceRow" key={source.source}>
-                        <b>{source.source}</b>
-                        <span>
-                          {source.clicks} кликов · {source.credited} депозитов
+                      <div
+                        className="partnerSourceRow"
+                        key={source.source}
+                        title={`${source.source}: ${source.clicks} кликов, ${source.signups} регистраций, ${source.credited} подтверждённых депозитов на ${money(source.deposits)}, выплаты ${money(source.paid)}`}
+                      >
+                        <span className="partnerSourceName">
+                          <b>{source.source}</b>
+                          <i
+                            style={{
+                              width: `${Math.max(2, Math.round((source.clicks / Math.max(1, ...partners.sources.map((row) => row.clicks))) * 100))}%`,
+                            }}
+                          />
                         </span>
-                        <em>
-                          {source.clicks > 0 ? Math.round((source.credited / source.clicks) * 1000) / 10 : 0}%
-                        </em>
+                        <span>{source.clicks}</span>
+                        <span>{source.credited}</span>
+                        <span>{money(source.paid)}</span>
+                        <span>{source.epc.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</span>
+                        <span>{money(source.cac)}</span>
                       </div>
                     ))}
                     {partners.sources.length === 0 && <p className="adminHint">UTM-кликов пока нет.</p>}
                   </div>
                   <p className="adminHint">
-                    CAC = все комиссии ÷ подтверждённые депозиты. Это стоимость привлечения через партнёров, а не
-                    бухгалтерский CAC: реклама и время менеджера сюда не входят.
+                    EPC = выплаты ÷ клики, CAC = выплаты ÷ подтверждённые депозиты. Смотрите не на «дешёвый клик»,
+                    а на канал, который приносит депозит и не требует выплат без денег.
                   </p>
                 </div>
               </div>

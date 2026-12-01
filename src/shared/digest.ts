@@ -12,6 +12,11 @@ export interface OwnerDigestInput {
   newUsers: number;
   active: number;
   partnerPayout: number;
+  /** Партнёрская неделя: регистрации, подтверждённые депозиты и выплаты. */
+  partnerWeekInvited?: number;
+  partnerWeekCredited?: number;
+  partnerWeekPaid?: number;
+  partnerWeekSource?: string;
   freeCaseClaims?: number;
   freeCaseValue?: number;
   pendingWithdrawals: number;
@@ -46,6 +51,12 @@ export function buildOwnerDigest(input: OwnerDigestInput): string {
     `бонусы ${n(input.bonuses)} · партнёрам ${n(input.partnerPayout)}`,
     `депозиты ${n(input.deposits)} · новые ${n(input.newUsers)} · активные ${n(input.active)}`,
   ];
+  if ((input.partnerWeekInvited ?? 0) > 0 || (input.partnerWeekCredited ?? 0) > 0 || (input.partnerWeekPaid ?? 0) > 0) {
+    const source = String(input.partnerWeekSource ?? '').trim();
+    lines.push(
+      `партнёрка 7 дн: +${n(input.partnerWeekInvited ?? 0)} · ${n(input.partnerWeekCredited ?? 0)} с депозитом · выплаты ${n(input.partnerWeekPaid ?? 0)}${source ? ` · канал ${source}` : ''}`,
+    );
+  }
   if ((input.freeCaseClaims ?? 0) > 0) {
     lines.push(`кейс дня ${n(input.freeCaseClaims ?? 0)} · выдано ${n(input.freeCaseValue ?? 0)}`);
   }

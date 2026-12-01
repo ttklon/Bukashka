@@ -226,6 +226,30 @@
 - [x] Тесты: `tests/overlay.test.ts` 2/2, `tests/partner-report.test.ts` 3/3. Итог `npm test` — 119,
       смоук — 50/50; сборка 301 кБ (94 кБ gzip), Admin 52,6 кБ.
 
+## P12. Форматы оверлея, звук и защита партнёрки
+
+- [x] Исследование: материалы по affiliate attribution fraud (same-IP, self-referral, hold вместо
+      автобана; `track360.io`, `trackrev.io`, `refgrow.com`) и OBS-шаблоны с отдельными 16:9 и 9:16
+      сценами (`seagomezar/obs_assets`, `mrlynn/obs-stuff`). Идея: сигнал фрода — повод для проверки,
+      а не автоматический бан.
+- [x] `src/shared/partner.ts`: `normalizeIp`, `referralGuard` — `ignore` для своей сессии,
+      `hold` при совпадении IP; порог и причина отделены от расчёта комиссии.
+- [x] Регистрация (dev и Steam): своя ссылка игнорируется, совпавший IP ставит `referralReview=same_ip`;
+      первый депозит повторно проверяет IP. `creditReferralForFirstDeposit` вынесен из `settleInvoice`,
+      исправлен подсчёт уровня до кредитования (был off-by-one).
+- [x] `POST /api/admin/partners/:userId/review`: подтвердить (начислить за первый депозит) или
+      отклонить; оба решения в аудите. Очередь «На проверке» в админке.
+- [x] `src/shared/partner-report.ts`: деньги по каналам — `deposits`, `paid`, `paid30d`, `EPC`, `CAC`,
+      конверсия; выплаты относятся к источнику по коду в заметке леджера; алерт «20+ кликов без депозита».
+- [x] `/overlay`: `layout=vertical` (9:16), `sound=1` — короткий Web Audio-сигнал без файлов, только
+      на новый дроп, не на снапшот. `/overlay` теперь `X-Frame-Options: SAMEORIGIN` и
+      `frame-ancestors 'self'`, иначе предпросмотр на `/stream` был заблокирован.
+- [x] `/stream`: пресеты 16:9/9:16, переключатель звука, живой предпросмотр и партнёрская ссылка
+      с `utm_source` для Twitch/Kick/YouTube.
+- [x] Дайджест: строка `партнёрка 7 дн` — приглашённые, депозиты, выплаты, частый канал.
+- [x] Тесты: `npm test` — 122, смоук — 52/52, `npm run verify` — ок. Сборка: index 301,5 кБ
+      (94,4 gzip), Admin 54,9 кБ.
+
 ## Что нужно от владельца, чтобы включить «настоящее»
 
 | Что | Куда | Без этого |

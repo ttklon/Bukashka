@@ -11,6 +11,7 @@ import {
   Megaphone,
   Percent,
   ScanLine,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   TrendingUp,
@@ -46,6 +47,7 @@ interface PartnerInvitee {
   source: string;
   deposited: number;
   credited: boolean;
+  review: boolean;
   level: number;
 }
 
@@ -164,6 +166,7 @@ export function Partners() {
   );
   const maxClicks = Math.max(1, ...(data?.sources.map((row) => row.clicks) ?? [0]));
   const conversion = data && data.clicks > 0 ? Math.round((data.credited / data.clicks) * 1000) / 10 : 0;
+  const reviewCount = data?.invitees.filter((entry) => entry.review).length ?? 0;
   const currentId = partner?.tier.id;
 
   const copy = async (value: string, message: string) => {
@@ -463,7 +466,9 @@ export function Partners() {
               <span className="eyebrow">Ваша сеть</span>
               <h2 id="partner-invitees-title">Приглашённые</h2>
             </div>
-            <span className="partnerPanelHint">{data?.credited ?? 0} с депозитом</span>
+            <span className="partnerPanelHint">
+              {data?.credited ?? 0} с депозитом{reviewCount > 0 ? ` · ${reviewCount} на проверке` : ''}
+            </span>
           </div>
           {data && data.invitees.length > 0 ? (
             <ul className="partnerInvitees">
@@ -482,10 +487,17 @@ export function Partners() {
                     <DropGlyph size={10} />
                     {money(entry.deposited)}
                   </span>
-                  <span className={`partnerCreditChip${entry.credited ? ' isOn' : ''}`}>
-                    {entry.credited ? <BadgeCheck size={11} /> : null}
-                    {entry.credited ? 'депозит' : 'ждём'}
-                  </span>
+                  {entry.review && !entry.credited ? (
+                    <span className="partnerCreditChip isReview" title="Совпал IP с партнёром: комиссия ждёт проверки владельцем">
+                      <ShieldAlert size={11} />
+                      проверка
+                    </span>
+                  ) : (
+                    <span className={`partnerCreditChip${entry.credited ? ' isOn' : ''}`}>
+                      {entry.credited ? <BadgeCheck size={11} /> : null}
+                      {entry.credited ? 'депозит' : 'ждём'}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>

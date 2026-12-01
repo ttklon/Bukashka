@@ -22,13 +22,26 @@ const drop = (id: string, price: number): DropEvent => ({
 });
 
 test('оверлей: параметры ограничены и не ломают подпись', () => {
-  assert.deepEqual(parseOverlayOptions(''), { min: 0, limit: 3, label: 'BUBS DROP', title: true });
+  assert.deepEqual(parseOverlayOptions(''), {
+    min: 0,
+    limit: 3,
+    label: 'BUBS DROP',
+    title: true,
+    layout: 'wide',
+    sound: false,
+  });
   assert.deepEqual(parseOverlayOptions('?min=250&limit=99&label=%D0%9B%D0%98%D0%92%D0%95&title=0'), {
     min: 250,
     limit: 6,
     label: 'ЛИВЕ',
     title: false,
+    layout: 'wide',
+    sound: false,
   });
+  assert.equal(parseOverlayOptions('?layout=9%3A16').layout, 'vertical');
+  assert.equal(parseOverlayOptions('?layout=vertical&sound=1').sound, true);
+  assert.equal(parseOverlayOptions('?layout=shorts&sound=true').layout, 'vertical');
+  assert.equal(parseOverlayOptions('?sound=off').sound, false);
   assert.equal(parseOverlayOptions('?min=-5&limit=0').min, 0);
   assert.equal(parseOverlayOptions('?limit=0').limit, 3);
   assert.equal(parseOverlayOptions('?label=' + 'x'.repeat(60)).label.length, 28);

@@ -126,3 +126,37 @@ export function referralLink(origin: string, code: string, source?: string): str
   const utm = cleanSource === 'direct' ? '' : `&utm_source=${encodeURIComponent(cleanSource)}`;
   return `${base}/?ref=${cleanCode}${utm}`;
 }
+
+/** IP приходит в разных видах: `::ffff:127.0.0.1` и `127.0.0.1` — один адрес. */
+export function normalizeIp(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^::ffff:/, '');
+}
+
+export type ReferralGuardReason = 'self_click' | 'same_ip';
+
+/**
+ * Первая линия защиты партнёрки. Не пытаемся «поймать всё»: отсекаем самый
+ * дешёвый самореферал (своя же сессия) и ставим на проверку совпадение IP.
+ * Совпадение IP — не приговор: NAT, общий Wi-Fi и семья дают ложные срабатывания,
+ * поэтому комиссия не начисляется сразу, а ждёт решения владельца.
+ */
+export function referralGuard(input: {
+  sessionUserId?: string | null;
+  referrerId?: string | null;
+  inviteeIp?: string | null;
+  referrerRegIp?: string | null;
+  referrerLastIp?: string | null;
+}): { action: 'allow' | 'ignore' | 'hold'; reason: ReferralGuardReason | null } {
+  if (input.sessionUserId && input.referrerId && input.sessionUserId === input.referrerId) {
+    return { action: 'ignore', reason: 'self_click' };
+  }
+  const invitee = normalizeIp(input.inviteeIp);
+  if (invitee) {
+    const known = new Set([normalizeIp(input.referrerRegIp), normalizeIp(input.referrerLastIp)].filter(Boolean));
+    if (known.has(invitee)) return { action: 'hold', reason: 'same_ip' };
+  }
+  return { action: 'allow', reason: null };
+}

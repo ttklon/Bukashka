@@ -28,6 +28,7 @@
   --pink-dim: rgb(255 61 110 / 0.13);
   --mint: #86df5a;
   --gold: #f2c14e;
+  --amber: #f2c14e;
   --danger: #ff6b5d;
 
   --r-xs: 3px;
@@ -16973,4 +16974,334 @@ html.isStreamOverlay body {
   .partnerMetrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* ─────────── P12: форматы оверлея, звук и ссылка стримера ─────────── */
+
+.streamPreviewFrame.isVertical {
+  width: 100%;
+  max-width: 264px;
+  margin-inline: auto;
+  aspect-ratio: 9 / 16;
+}
+
+.streamBuilderGrid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.streamFormatChip {
+  display: grid;
+  gap: 0.08rem;
+  text-align: left;
+}
+
+.streamFormatChip b {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+}
+
+.streamFormatChip small {
+  font-size: 0.56rem;
+  letter-spacing: 0.02em;
+}
+
+.streamSoundField {
+  align-content: start;
+}
+
+.streamSoundToggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.2rem;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.streamSoundToggle input {
+  width: 0.95rem;
+  min-height: 0;
+  height: 0.95rem;
+  margin: 0;
+  accent-color: var(--mint);
+}
+
+.streamSoundToggle svg {
+  color: var(--mint);
+  flex: 0 0 auto;
+}
+
+.streamSoundToggle b {
+  font-weight: 500;
+}
+
+.streamRef {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 1rem;
+  align-items: center;
+  margin-block-start: 0.8rem;
+  padding: 0.9rem;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--mint);
+  background:
+    repeating-linear-gradient(90deg, transparent 0 42px, color-mix(in oklab, var(--mint) 2.8%, transparent) 42px 43px),
+    var(--surface);
+}
+
+.streamRefCopy h3 {
+  margin-block: 0.22rem 0.35rem;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  letter-spacing: -0.03em;
+}
+
+.streamRefCopy p {
+  max-width: 52ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.7rem;
+  line-height: 1.55;
+}
+
+.streamRefCopy code {
+  color: var(--mint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.66rem;
+}
+
+.streamRefAction {
+  display: grid;
+  justify-items: start;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.streamRefAction small {
+  color: var(--muted);
+  font-size: 0.62rem;
+  line-height: 1.45;
+}
+
+.streamUrlRowCompact {
+  width: 100%;
+  margin-block-start: 0;
+}
+
+.streamUrlRowCompact code {
+  flex-basis: 180px;
+  font-size: 0.62rem;
+}
+
+.streamOverlay.isVertical {
+  align-items: center;
+  justify-content: space-between;
+  padding: clamp(20px, 6vh, 120px) clamp(14px, 4vw, 64px) clamp(48px, 12vh, 230px);
+}
+
+.streamOverlay.isVertical .streamOverlayTop {
+  align-self: stretch;
+  justify-content: space-between;
+}
+
+.streamOverlay.isVertical .streamOverlayBoard {
+  width: min(880px, 92vw);
+}
+
+.streamOverlay.isVertical .streamOverlayHead {
+  padding: 0.8rem 1.05rem 0.7rem;
+}
+
+.streamOverlay.isVertical .streamOverlayHead > span {
+  font-size: clamp(0.72rem, 1.3vw, 0.9rem);
+}
+
+.streamOverlay.isVertical .streamOverlayDrop {
+  grid-template-columns: clamp(58px, 7.2vw, 92px) minmax(0, 1fr) auto;
+  gap: clamp(0.6rem, 1.2vw, 1rem);
+  padding: clamp(0.55rem, 0.9vw, 0.75rem) 1.05rem;
+}
+
+.streamOverlay.isVertical .streamOverlayImage {
+  width: clamp(58px, 7.2vw, 92px);
+  height: clamp(46px, 5.8vw, 72px);
+}
+
+.streamOverlay.isVertical .streamOverlayImage img {
+  max-height: clamp(42px, 5.4vw, 68px);
+}
+
+.streamOverlay.isVertical .streamOverlayCopy b {
+  font-size: clamp(1rem, 1.85vw, 1.45rem);
+}
+
+.streamOverlay.isVertical .streamOverlayCopy span {
+  font-size: clamp(0.66rem, 1vw, 0.82rem);
+}
+
+.streamOverlay.isVertical .streamOverlayPrice {
+  font-size: clamp(0.95rem, 1.7vw, 1.3rem);
+}
+
+.streamOverlay.isVertical .streamOverlayIdle {
+  padding: 1.2rem 1.05rem;
+}
+
+.streamOverlay.isVertical .streamOverlayIdle b {
+  font-size: 0.95rem;
+}
+
+.streamOverlay.isVertical .streamOverlayIdle p {
+  font-size: 0.72rem;
+}
+
+.streamOverlay.isVertical .streamOverlayFoot {
+  padding: 0.55rem 1.05rem;
+}
+
+@media (max-width: 980px) {
+  .streamBuilderGrid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .streamRef {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .streamBuilderGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .streamOverlay.isVertical {
+    padding: 12px 10px 28px;
+  }
+}
+
+.partnerSourceRow {
+  grid-template-columns: minmax(0, 1.7fr) repeat(5, minmax(38px, 0.42fr));
+}
+
+.partnerReview {
+  margin-block: 0.8rem;
+  border: 1px solid color-mix(in oklab, var(--amber) 36%, var(--line));
+  border-left: 3px solid var(--amber);
+  background: color-mix(in oklab, var(--amber) 5%, var(--surface));
+}
+
+.partnerReviewHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 0.9rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.partnerReviewHead h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+  letter-spacing: -0.02em;
+}
+
+.partnerReviewHead span {
+  display: block;
+  margin-block-start: 0.18rem;
+  color: var(--muted);
+  font-size: 0.64rem;
+  line-height: 1.45;
+}
+
+.partnerReviewHead > b {
+  display: grid;
+  place-items: center;
+  min-width: 1.8rem;
+  height: 1.8rem;
+  border: 1px solid color-mix(in oklab, var(--amber) 50%, var(--line));
+  color: var(--amber);
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+}
+
+.partnerReviewList {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.partnerReviewList li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.6rem 0.9rem;
+  border-block-end: 1px solid var(--line-soft);
+}
+
+.partnerReviewList li:last-child {
+  border-block-end: 0;
+}
+
+.partnerReviewList li > div:first-child {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.partnerReviewList b {
+  font-size: 0.78rem;
+}
+
+.partnerReviewList span {
+  color: var(--muted);
+  font-size: 0.62rem;
+  line-height: 1.4;
+}
+
+.partnerReviewActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  flex: 0 0 auto;
+}
+
+.partnerReviewActions .btn {
+  min-height: 1.9rem;
+  padding-inline: 0.55rem;
+  font-size: 0.62rem;
+}
+
+@media (max-width: 1180px) {
+  .partnerSourceRow {
+    grid-template-columns: minmax(0, 1.5fr) repeat(5, minmax(32px, 0.4fr));
+    font-size: 0.66rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .partnerReviewList li {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .partnerSourceRow {
+    grid-template-columns: minmax(0, 1.4fr) repeat(5, minmax(28px, 0.38fr));
+    gap: 0.25rem;
+    padding-inline: 0.6rem;
+    font-size: 0.6rem;
+  }
+}
+
+.partnerCreditChip.isReview {
+  border-color: color-mix(in oklab, var(--amber) 55%, var(--line));
+  color: var(--amber);
+  background: color-mix(in oklab, var(--amber) 7%, transparent);
 }

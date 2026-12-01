@@ -191,6 +191,10 @@ export interface User {
   refSource?: string | null;
   referralEarned: number;
   referralCredited: boolean;
+  /** Комиссия не начислена автоматически: совпал IP с партнёром. Ждёт решения владельца. */
+  referralReview?: 'same_ip' | 'approved' | 'rejected' | null;
+  /** Когда реферал попал на проверку — для очереди в админке. */
+  referralReviewAt?: string | null;
   depositBonusUsed: boolean;
   regIp: string | null;
   lastIp: string | null;

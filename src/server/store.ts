@@ -99,6 +99,11 @@ function normalizeUser(raw: User): User {
     refSource: raw.refSource ?? null,
     referralEarned: raw.referralEarned ?? 0,
     referralCredited: raw.referralCredited ?? false,
+    referralReview:
+      raw.referralReview === 'same_ip' || raw.referralReview === 'approved' || raw.referralReview === 'rejected'
+        ? raw.referralReview
+        : null,
+    referralReviewAt: typeof raw.referralReviewAt === 'string' ? raw.referralReviewAt : null,
     depositBonusUsed: raw.depositBonusUsed ?? false,
     regIp: raw.regIp ?? null,
     lastIp: raw.lastIp ?? raw.regIp ?? null,
@@ -281,6 +286,7 @@ export function createUser(input: {
   balance?: number;
   referredBy?: string | null;
   refSource?: string | null;
+  referralReview?: 'same_ip' | 'approved' | 'rejected' | null;
   regIp?: string | null;
 }): User {
   const id = randomUUID();
@@ -315,6 +321,8 @@ export function createUser(input: {
     refSource: input.refSource ?? null,
     referralEarned: 0,
     referralCredited: false,
+    referralReview: input.referralReview ?? null,
+    referralReviewAt: input.referralReview ? new Date().toISOString() : null,
     depositBonusUsed: false,
     regIp: input.regIp ?? null,
     lastIp: input.regIp ?? null,

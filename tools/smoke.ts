@@ -327,7 +327,7 @@ async function main() {
     'шесть статей и раздел',
   );
 
-  const overlayPage = await fetch(`${BASE}/overlay?min=100&limit=2`);
+  const overlayPage = await fetch(`${BASE}/overlay?min=100&limit=2&layout=vertical&sound=1`);
   const overlayHtml = await overlayPage.text();
   check(
     'оверлей: сцена OBS без индексации',
@@ -336,6 +336,12 @@ async function main() {
       overlayHtml.includes('OBS-оверлей') &&
       !sitemap.includes('/overlay'),
     `HTTP ${overlayPage.status} · noindex`,
+  );
+  check(
+    'оверлей: встраивается только в свой /stream',
+    overlayPage.headers.get('x-frame-options') === 'SAMEORIGIN' &&
+      (overlayPage.headers.get('content-security-policy') ?? '').includes("frame-ancestors 'self'"),
+    overlayPage.headers.get('x-frame-options') ?? 'нет X-Frame-Options',
   );
 
   const homeHtml = await (await fetch(`${BASE}/`)).text();
@@ -610,16 +616,23 @@ async function main() {
       `${digest.data.target ?? '?'} · ${digest.data.preview?.length ?? 0} симв.`,
     );
     const partnersReport = await new Client().get<{
-      totals?: { partners?: number; clicks?: number; conversion?: number };
+      totals?: { partners?: number; clicks?: number; conversion?: number; review?: number };
+      sources?: { source?: string; epc?: number; cac?: number }[];
       alerts?: string[];
     }>('/api/admin/partners', { 'x-admin-token': ADMIN_TOKEN });
+    const firstSource = partnersReport.data.sources?.[0];
     check(
       'админка: партнёры',
-      partnersReport.status === 200 && typeof partnersReport.data.totals?.partners === 'number',
-      `партнёров ${partnersReport.data.totals?.partners ?? '?'} · кликов ${partnersReport.data.totals?.clicks ?? '?'}`,
+      partnersReport.status === 200 &&
+        typeof partnersReport.data.totals?.partners === 'number' &&
+        typeof partnersReport.data.totals?.review === 'number' &&
+        (!firstSource || (typeof firstSource.epc === 'number' && typeof firstSource.cac === 'number')),
+      `партнёров ${partnersReport.data.totals?.partners ?? '?'} · на проверке ${partnersReport.data.totals?.review ?? 0} · EPC ${firstSource?.epc ?? 0}`,
     );
     const partnersAnon = await new Client().get('/api/admin/partners');
     check('партнёры: только с токеном', partnersAnon.status === 401, `код ${partnersAnon.status}`);
+    const reviewAnon = await new Client().post('/api/admin/partners/00000000/review', { decision: 'approve' });
+    check('партнёры: проверка только с токеном', reviewAnon.status === 401, `код ${reviewAnon.status}`);
     const digestAnon = await new Client().get('/api/admin/digest');
     check('дайджест: только с токеном', digestAnon.status === 401, `код ${digestAnon.status}`);
   } else {

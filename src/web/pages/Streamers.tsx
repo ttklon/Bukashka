@@ -1,46 +1,106 @@
-import { useMemo, useState } from 'react';
-import { ArrowRight, Check, Copy, ExternalLink, Link2, MonitorPlay, Radio, ShieldCheck, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  ExternalLink,
+  Link2,
+  MonitorPlay,
+  Radio,
+  ShieldCheck,
+  Sparkles,
+  Volume2,
+} from 'lucide-react';
+import { api } from '../lib/api.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
+import { OVERLAY_FORMATS, type OverlayLayout } from '../../shared/overlay.ts';
+import { referralLink } from '../../shared/partner.ts';
 
 const STEPS = [
   {
     title: 'Скопируйте URL',
-    body: 'Выберите минимальную цену дропа и количество строк. Подпись можно заменить на название канала.',
+    body: 'Выберите формат кадра, минимальную цену дропа и количество строк. Подпись можно заменить на название канала.',
   },
   {
     title: 'Добавьте Browser Source',
-    body: 'OBS → Источники → «+» → «Браузер». Ширина 1920, высота 1080, фон прозрачный. Для нижней плашки хватит 700×360.',
+    body: 'OBS → Источники → «+» → «Браузер». Для 16:9 — 1920×1080, для 9:16 — 1080×1920. Страница сама отдаёт прозрачный фон.',
   },
   {
     title: 'Проверьте до эфира',
-    body: 'Запишите 30 секунд: текст должен читаться на 1080p и 720p, а плашка — не закрывать интерфейс игры.',
+    body: 'Запишите 30 секунд: текст должен читаться на 1080p и 720p, а плашка — не закрывать интерфейс игры или субтитры.',
   },
 ];
 
+const CHAT_SOURCES = [
+  { id: 'twitch', label: 'Twitch' },
+  { id: 'kick', label: 'Kick' },
+  { id: 'youtube', label: 'YouTube' },
+];
+
 export function Streamers() {
-  const { toast } = useApp();
+  const { toast, user, setAuthOpen } = useApp();
+  const [layout, setLayout] = useState<OverlayLayout>('wide');
   const [min, setMin] = useState(0);
   const [limit, setLimit] = useState(3);
   const [label, setLabel] = useState('LIVE DROPS');
-  const [copied, setCopied] = useState(false);
+  const [sound, setSound] = useState(false);
+  const [copiedOverlay, setCopiedOverlay] = useState(false);
+  const [copiedChat, setCopiedChat] = useState(false);
+  const [chatSource, setChatSource] = useState('twitch');
+  const [partnerCode, setPartnerCode] = useState<string | null>(null);
+  const [partnerLoading, setPartnerLoading] = useState(Boolean(user));
+
+  useEffect(() => {
+    if (!user) {
+      setPartnerCode(null);
+      setPartnerLoading(false);
+      return;
+    }
+    let alive = true;
+    setPartnerLoading(true);
+    void api
+      .get<{ code: string }>('/api/me/partner')
+      .then((payload) => {
+        if (alive) setPartnerCode(payload.code);
+      })
+      .catch(() => {
+        if (alive) setPartnerCode(null);
+      })
+      .finally(() => {
+        if (alive) setPartnerLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [user]);
 
   const overlayPath = useMemo(() => {
     const params = new URLSearchParams();
+    params.set('layout', layout);
     if (min > 0) params.set('min', String(min));
     params.set('limit', String(limit));
     params.set('label', label.trim() || 'LIVE DROPS');
+    if (sound) params.set('sound', '1');
     return `/overlay?${params.toString()}`;
-  }, [min, limit, label]);
+  }, [layout, min, limit, label, sound]);
 
-  const absoluteUrl = typeof window === 'undefined' ? overlayPath : `${window.location.origin}${overlayPath}`;
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  const absoluteUrl = `${origin}${overlayPath}`;
+  const referralUrl = partnerCode ? referralLink(origin, partnerCode, chatSource) : '';
+  const format = OVERLAY_FORMATS[layout];
 
-  const copy = async () => {
+  const copy = async (value: string, message: string, kind: 'overlay' | 'chat') => {
     try {
-      await navigator.clipboard.writeText(absoluteUrl);
-      setCopied(true);
-      toast('URL оверлея скопирован', 'ok');
-      window.setTimeout(() => setCopied(false), 2000);
+      await navigator.clipboard.writeText(value);
+      if (kind === 'overlay') {
+        setCopiedOverlay(true);
+        window.setTimeout(() => setCopiedOverlay(false), 2000);
+      } else {
+        setCopiedChat(true);
+        window.setTimeout(() => setCopiedChat(false), 2000);
+      }
+      toast(message, 'ok');
     } catch {
       toast('Браузер не дал доступ к буферу — скопируйте ссылку вручную', 'error');
     }
@@ -71,16 +131,16 @@ export function Streamers() {
             </Link>
           </div>
           <span className="streamHeroNote">
-            <ShieldCheck size={13} /> 18+ · показываем только настоящие открытия · оверлей не управляет аккаунтом
+            <ShieldCheck size={13} /> 18+ · только настоящие открытия · звук выключен по умолчанию
           </span>
         </div>
 
         <div className="streamPreview" aria-label="Предпросмотр оверлея">
-          <div className="streamPreviewFrame">
+          <div className={`streamPreviewFrame${layout === 'vertical' ? ' isVertical' : ''}`}>
             <iframe src={overlayPath} title="Предпросмотр OBS-оверлея" loading="lazy" />
           </div>
           <span className="streamPreviewNote">
-            <MonitorPlay size={13} /> предпросмотр в реальном времени
+            <MonitorPlay size={13} /> {format.width}×{format.height} · {format.hint}
           </span>
         </div>
       </section>
@@ -89,12 +149,33 @@ export function Streamers() {
         <div className="streamBuilderHead">
           <div>
             <span className="eyebrow">Конструктор</span>
-            <h2 id="stream-builder-title">Три параметра — и в эфир</h2>
+            <h2 id="stream-builder-title">Пульт под ваш кадр</h2>
           </div>
           <span className="streamBuilderHint">изменения применяются сразу в предпросмотре</span>
         </div>
 
         <div className="streamBuilderGrid">
+          <div className="streamField">
+            <span>Формат кадра</span>
+            <div className="streamChips" role="group" aria-label="Формат кадра">
+              {(Object.keys(OVERLAY_FORMATS) as OverlayLayout[]).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`streamChip streamFormatChip${layout === id ? ' isActive' : ''}`}
+                  aria-pressed={layout === id}
+                  onClick={() => setLayout(id)}
+                >
+                  <b>{OVERLAY_FORMATS[id].label}</b>
+                  <small>
+                    {OVERLAY_FORMATS[id].width}×{OVERLAY_FORMATS[id].height}
+                  </small>
+                </button>
+              ))}
+            </div>
+            <small>{layout === 'wide' ? 'Нижняя плашка не мешает игре.' : 'Вертикаль для Shorts, Reels и мобильного эфира.'}</small>
+          </div>
+
           <div className="streamField">
             <span>Минимальная цена, капель</span>
             <div className="streamChips" role="group" aria-label="Минимальная цена дропа">
@@ -134,16 +215,85 @@ export function Streamers() {
             />
             <small>Название канала или акции. До 28 символов.</small>
           </label>
+
+          <div className="streamField streamSoundField">
+            <span>Звук</span>
+            <label className="streamSoundToggle">
+              <input type="checkbox" checked={sound} onChange={(event) => setSound(event.target.checked)} />
+              <Volume2 size={15} aria-hidden="true" />
+              <b>Сигнал на новый дроп</b>
+            </label>
+            <small>
+              Короткий сигнал без файлов и внешних сервисов. В OBS включите звук у Browser Source, иначе его не будет
+              слышно.
+            </small>
+          </div>
         </div>
 
         <div className="streamUrlRow">
           <code>{absoluteUrl}</code>
-          <button className="btn btnGreen" type="button" onClick={() => void copy()}>
-            {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Скопировано' : 'Скопировать'}
+          <button className="btn btnGreen" type="button" onClick={() => void copy(absoluteUrl, 'URL оверлея скопирован', 'overlay')}>
+            {copiedOverlay ? <Check size={14} /> : <Copy size={14} />} {copiedOverlay ? 'Скопировано' : 'Скопировать'}
           </button>
           <a className="btn" href={overlayPath} target="_blank" rel="noreferrer">
             <ExternalLink size={14} /> Открыть
           </a>
+        </div>
+
+        <div className="streamRef">
+          <div className="streamRefCopy">
+            <span className="eyebrow">Для описания и чата</span>
+            <h3>Ссылка с вашим кодом</h3>
+            <p>
+              Ведите зрителя на главную с вашим кодом и <code>utm_source</code>. В партнёрском кабинете будет видно,
+              какой канал дал клик и депозит, а не просто «пришло 100 человек».
+            </p>
+          </div>
+
+          {!user && (
+            <div className="streamRefAction">
+              <button className="btn btnGreen" type="button" onClick={() => setAuthOpen(true)}>
+                Войти и получить ссылку <ArrowRight size={14} />
+              </button>
+              <small>Код выдаётся после входа через Steam. Начисление — только за подтверждённый депозит от 500 капель.</small>
+            </div>
+          )}
+
+          {user && (partnerLoading || partnerCode) && (
+            <div className="streamRefAction">
+              <div className="streamChips" role="group" aria-label="Источник ссылки">
+                {CHAT_SOURCES.map((source) => (
+                  <button
+                    key={source.id}
+                    type="button"
+                    className={`streamChip${chatSource === source.id ? ' isActive' : ''}`}
+                    onClick={() => setChatSource(source.id)}
+                  >
+                    {source.label}
+                  </button>
+                ))}
+              </div>
+              {partnerCode ? (
+                <div className="streamUrlRow streamUrlRowCompact">
+                  <code>{referralUrl}</code>
+                  <button className="btn" type="button" onClick={() => void copy(referralUrl, 'Партнёрская ссылка скопирована', 'chat')}>
+                    {copiedChat ? <Check size={14} /> : <Copy size={14} />} {copiedChat ? 'Скопировано' : 'Копировать'}
+                  </button>
+                </div>
+              ) : (
+                <small>Загружаем ваш код…</small>
+              )}
+            </div>
+          )}
+
+          {user && !partnerLoading && !partnerCode && (
+            <div className="streamRefAction">
+              <Link className="btn" to="/partners">
+                Открыть кабинет партнёра <ArrowRight size={14} />
+              </Link>
+              <small>Ссылка и статистика каналов — в партнёрском дашборде.</small>
+            </div>
+          )}
         </div>
       </section>
 

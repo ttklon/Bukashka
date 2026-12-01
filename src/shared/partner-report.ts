@@ -23,16 +23,51 @@ export interface PartnerReportRow {
   percent: number;
 }
 
+/** Что отдаёт сервер до расчёта: деньги по каналу могут быть ещё не собраны. */
+export interface PartnerReportSourceInput {
+  source: string;
+  clicks: number;
+  signups: number;
+  credited: number;
+  deposits?: number;
+  paid?: number;
+  paid30d?: number;
+}
+
 export interface PartnerReportSource {
   source: string;
   clicks: number;
   signups: number;
   credited: number;
+  deposits: number;
+  paid: number;
+  paid30d: number;
+  /** Подтверждённые депозиты ÷ клики, %. */
+  conversion: number;
+  /** Комиссии ÷ клики, капель. */
+  epc: number;
+  /** Комиссии ÷ подтверждённые депозиты, капель. */
+  cac: number;
+}
+
+/** Реферал, который сервер не оплатил автоматически и отдал владельцу. */
+export interface PartnerReviewItem {
+  userId: string;
+  partnerId: string;
+  partnerName: string;
+  inviteeName: string;
+  code: string;
+  source: string;
+  deposited: number;
+  at: string | null;
+  reason: 'same_ip' | string;
 }
 
 export interface PartnerReportInput {
   rows: PartnerReportRow[];
-  sources: PartnerReportSource[];
+  sources: PartnerReportSourceInput[];
+  review?: PartnerReviewItem[];
+  rejected?: number;
 }
 
 export interface PartnerReport {
@@ -48,6 +83,10 @@ export interface PartnerReport {
     paid: number;
     paid30d: number;
     l2: number;
+    /** Рефералы, ожидающие ручного решения. */
+    review: number;
+    /** Рефералы, отклонённые владельцем. */
+    rejected: number;
     /** Подтверждённые депозиты ÷ клики, %. */
     conversion: number;
     /** Комиссии ÷ клики, капель. */
@@ -61,6 +100,7 @@ export interface PartnerReport {
   };
   rows: PartnerReportRow[];
   sources: PartnerReportSource[];
+  review: PartnerReviewItem[];
   alerts: string[];
 }
 
@@ -94,6 +134,28 @@ export function buildPartnerReport(input: PartnerReportInput, now = new Date()):
   const dormant = rows.filter((row) => row.credited === 0).length;
   const topShare = share(rows[0]?.paid ?? 0, paid);
   const top3Share = share(rows.slice(0, 3).reduce((sum, row) => sum + row.paid, 0), paid);
+  const review = (input.review ?? []).slice(0, 50);
+  const rejected = Math.max(0, Math.round(nonNegative(input.rejected ?? 0)));
+
+  const sources: PartnerReportSource[] = [...input.sources]
+    .map((source) => {
+      const sourceClicks = Math.round(nonNegative(source.clicks));
+      const sourceCredited = Math.round(nonNegative(source.credited));
+      const sourcePaid = Math.round(nonNegative(source.paid ?? 0));
+      return {
+        source: source.source,
+        clicks: sourceClicks,
+        signups: Math.round(nonNegative(source.signups)),
+        credited: sourceCredited,
+        deposits: Math.round(nonNegative(source.deposits ?? 0)),
+        paid: sourcePaid,
+        paid30d: Math.round(nonNegative(source.paid30d ?? 0)),
+        conversion: share(sourceCredited, sourceClicks),
+        epc: sourceClicks > 0 ? round2(sourcePaid / sourceClicks) : 0,
+        cac: sourceCredited > 0 ? Math.round(sourcePaid / sourceCredited) : 0,
+      };
+    })
+    .sort((a, b) => b.paid - a.paid || b.clicks - a.clicks || a.source.localeCompare(b.source));
 
   const alerts: string[] = [];
   const clickedNoCredit = rows.filter((row) => row.clicks > 0 && row.credited === 0).length;
@@ -101,6 +163,9 @@ export function buildPartnerReport(input: PartnerReportInput, now = new Date()):
     alerts.push(`${clickedNoCredit} партнёров кликали, но ни один приглашённый не подтвердил депозит — проверьте лендинг и оффер.`);
   } else if (clickedNoCredit > 0) {
     alerts.push(`${clickedNoCredit} партнёров без подтверждённого депозита: клики есть, денег нет. Начните с разбора их каналов.`);
+  }
+  if (review.length > 0) {
+    alerts.push(`${review.length} реферал(ов) на проверке: совпал IP с партнёром. Комиссия не начислена, нужно решение владельца.`);
   }
   if (paid > 0 && topShare >= 60) {
     alerts.push(`Топ-партнёр даёт ${topShare}% комиссий. Это удобно, но зависимость от одного канала — риск.`);
@@ -110,6 +175,10 @@ export function buildPartnerReport(input: PartnerReportInput, now = new Date()):
   }
   if (clicks >= 20 && credited > 0 && share(credited, clicks) < 2) {
     alerts.push(`Конверсия клик → депозит ${share(credited, clicks)}%. Для платного канала это ниже рабочего порога.`);
+  }
+  const deadSource = sources.find((source) => source.clicks >= 20 && source.credited === 0);
+  if (deadSource) {
+    alerts.push(`Канал ${deadSource.source}: ${deadSource.clicks} кликов без единого депозита. Отключите или смените оффер, пока трафик не съел бюджет.`);
   }
 
   return {
@@ -125,6 +194,8 @@ export function buildPartnerReport(input: PartnerReportInput, now = new Date()):
       paid,
       paid30d,
       l2,
+      review: review.length,
+      rejected,
       conversion: share(credited, clicks),
       epc: clicks > 0 ? round2(paid / clicks) : 0,
       cac: credited > 0 ? Math.round(paid / credited) : 0,
@@ -133,9 +204,8 @@ export function buildPartnerReport(input: PartnerReportInput, now = new Date()):
       top3Share,
     },
     rows,
-    sources: [...input.sources].sort(
-      (a, b) => b.clicks - a.clicks || b.credited - a.credited || a.source.localeCompare(b.source),
-    ),
-    alerts: alerts.slice(0, 3),
+    sources,
+    review,
+    alerts: alerts.slice(0, 4),
   };
 }

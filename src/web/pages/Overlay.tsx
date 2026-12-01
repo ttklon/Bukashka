@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { DropGlyph } from '../components/Coins.tsx';
 import { useFeed } from '../lib/feed.ts';
 import { money, shortName, RARITY_TINT } from '../lib/format.ts';
@@ -9,11 +9,43 @@ import { overlayDrops, parseOverlayOptions } from '../../shared/overlay.ts';
  * только реальные дропы из общей ленты — без ботов, демо-записей и «почти
  * выиграл». Всё управление — несколько query-параметров, чтобы стример не путался.
  */
+
+let audio: AudioContext | null = null;
+
+/** Короткий двухнотный сигнал без внешнего файла: OBS не должен тянуть лишнее. */
+function playChime() {
+  try {
+    const Ctor = window.AudioContext;
+    if (!Ctor) return;
+    audio ??= new Ctor();
+    const ctx = audio;
+    void ctx.resume().catch(() => undefined);
+    const at = ctx.currentTime;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.045, at + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.24);
+    gain.connect(ctx.destination);
+    for (const [frequency, offset] of [[880, 0], [1174.7, 0.07]] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(frequency, at + offset);
+      osc.connect(gain);
+      osc.start(at + offset);
+      osc.stop(at + offset + 0.2);
+    }
+  } catch {
+    /* Автовоспроизведение может быть запрещено — оверлей остаётся беззвучным. */
+  }
+}
+
 export function Overlay() {
   const options = useMemo(() => parseOverlayOptions(window.location.search), []);
   const host = window.location.hostname.replace(/^www\./, '');
   const feed = useFeed(24);
   const drops = overlayDrops(feed, options);
+  const seenTop = useRef<string | null>(null);
+  const hasBaseline = useRef(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -21,8 +53,21 @@ export function Overlay() {
     return () => root.classList.remove('isStreamOverlay');
   }, []);
 
+  useEffect(() => {
+    const top = drops[0]?.id ?? null;
+    if (!hasBaseline.current) {
+      // Первый снапшот — не событие: звук только на реально новый дроп.
+      if (!top) return;
+      hasBaseline.current = true;
+      seenTop.current = top;
+      return;
+    }
+    if (top && top !== seenTop.current && options.sound) playChime();
+    seenTop.current = top;
+  }, [drops, options.sound]);
+
   return (
-    <div className="streamOverlay">
+    <div className={`streamOverlay${options.layout === 'vertical' ? ' isVertical' : ''}`}>
       {options.title && (
         <div className="streamOverlayTop">
           <span className="streamOverlayMark">

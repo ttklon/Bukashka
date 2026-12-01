@@ -94,13 +94,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (ref) {
       const source = params.get('utm_source') ?? params.get('source') ?? 'direct';
       void api
-        .post<{ referrer: string; source: string }>('/api/referral/track', { code: ref, source })
-        .then((data) =>
+        .post<{ referrer?: string; source?: string | null; ignored?: string }>('/api/referral/track', { code: ref, source })
+        .then((data) => {
+          if (!data.referrer) return;
           toast(
             `Вас пригласил ${data.referrer}. Партнёр получает процент с вашего первого пополнения — вам это ничего не стоит`,
             'info',
-          ),
-        )
+          );
+        })
         .catch(() => undefined)
         .finally(() => {
           params.delete('ref');

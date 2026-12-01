@@ -67,3 +67,38 @@ test('партнёры: клики без депозита и остывшая �
   });
   assert.match(stale.alerts.join(' '), /30 дней/);
 });
+
+test('партнёры: канал считается по деньгам, а не только по кликам', () => {
+  const report = buildPartnerReport(
+    {
+      rows: [row({ clicks: 100, signups: 10, credited: 5, deposits: 2_000, paid: 300 })],
+      sources: [
+        { source: 'twitch', clicks: 50, signups: 8, credited: 5, deposits: 2_000, paid: 250, paid30d: 200 },
+        { source: 'youtube', clicks: 50, signups: 2, credited: 0, deposits: 0, paid: 0 },
+      ],
+      review: [
+        {
+          userId: 'u1',
+          partnerId: 'p1',
+          partnerName: 'Партнёр',
+          inviteeName: 'Игрок',
+          code: 'abc12345',
+          source: 'twitch',
+          deposited: 1_000,
+          at: '2026-11-30T10:00:00.000Z',
+          reason: 'same_ip',
+        },
+      ],
+      rejected: 1,
+    },
+    new Date('2026-11-30T12:00:00.000Z'),
+  );
+  const twitch = report.sources.find((source) => source.source === 'twitch')!;
+  assert.equal(twitch.epc, 5);
+  assert.equal(twitch.cac, 50);
+  assert.equal(twitch.conversion, 10);
+  assert.equal(report.totals.review, 1);
+  assert.equal(report.totals.rejected, 1);
+  assert.match(report.alerts.join(' '), /на проверке/);
+  assert.match(report.alerts.join(' '), /youtube: 50 кликов без единого депозита/);
+});
