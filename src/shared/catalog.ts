@@ -37,6 +37,25 @@ export const priceSource = {
   source: priceSnapshot.source ?? 'оценка по редкости',
 };
 
+/**
+ * Свои обложки для ключевых кейсов. Steam-рендеры остаются запасным вариантом:
+ * если картинки нет или она не загрузилась, каталог продолжает работать.
+ * Файлы — 900×900, сжаты в JPEG q86, без текста и чужих логотипов.
+ */
+export const CASE_ART_OVERRIDES: Record<string, string> = {
+  'crate-4089': '/art/cases/chroma-2.jpg',
+  'crate-4288': '/art/cases/glove-case.jpg',
+  'crate-4880': '/art/cases/revolution.jpg',
+  'crate-4747': '/art/cases/snakebite.jpg',
+};
+
+/** Риск кейса: кратность топ-дропа к цене, а не «на глаз». */
+export function caseRiskOf(price: number, topPrice: number): { multiplier: number; level: 'low' | 'mid' | 'high' } {
+  const multiplier = price > 0 ? Math.round((topPrice / price) * 10) / 10 : 0;
+  const level = multiplier <= 60 ? 'low' : multiplier <= 120 ? 'mid' : 'high';
+  return { multiplier, level };
+}
+
 export const RARITY_COLOR: Record<Rarity, string> = {
   'Consumer Grade': '#b0c3d9',
   'Industrial Grade': '#5e98d9',
@@ -555,16 +574,18 @@ function priceWith(resolver: CasePriceResolver | undefined, c: CaseRecord): numb
 
 export function toSummary(c: CaseRecord, resolver?: CasePriceResolver): CaseSummary {
   const topChance = c.contents.reduce((best, item) => (item.price > best.price ? item : best), c.contents[0])?.chance;
+  const price = priceWith(resolver, c);
   return {
     id: c.id,
     name: c.name,
-    image: c.image,
-    price: priceWith(resolver, c),
+    image: CASE_ART_OVERRIDES[c.id] ?? c.image,
+    price,
     items: c.contents.length,
     released: c.released,
     accent: c.accent,
     topItem: c.topItem,
     topChance,
+    risk: caseRiskOf(price, c.topItem.price),
     tags: caseTagIds(c.contents),
   };
 }

@@ -23930,3 +23930,204 @@ tbody tr:hover {
 .caseCard:hover .caseTopChance {
   color: var(--ink-dim);
 }
+
+/* риск кейса: та же метка, но с кратностью топ-дропа */
+.caseTopChance em {
+  margin-inline-start: 5px;
+  font-style: normal;
+  font-weight: 800;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.riskRail {
+  gap: 4px;
+  padding: 6px 10px;
+  border-color: rgb(242 193 78 / 0.14);
+  background: rgb(242 193 78 / 0.03);
+}
+
+.riskRail .collectionRailLabel { color: var(--gold); }
+
+.riskChip.is-low { color: #9fe7a8; }
+.riskChip.is-mid { color: #f2c14e; }
+.riskChip.is-high { color: #ff8d82; }
+
+.riskChip.is-low.isOn {
+  border-color: rgb(134 223 90 / 0.5);
+  background: rgb(134 223 90 / 0.1);
+  color: var(--mint);
+}
+
+.riskChip.is-mid.isOn {
+  border-color: rgb(242 193 78 / 0.5);
+  background: rgb(242 193 78 / 0.1);
+  color: var(--gold);
+}
+
+.riskChip.is-high.isOn {
+  border-color: rgb(255 107 93 / 0.5);
+  background: rgb(255 107 93 / 0.1);
+  color: var(--danger);
+}
+
+.riskRail .collectionClear { color: var(--muted); }
+
+/* разбор одного открытия: билет → дроп → баланс → итог */
+.moneyTrail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 10px 0 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: rgb(255 255 255 / 0.015);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.moneyTrail span { white-space: nowrap; }
+.moneyTrail b { font-weight: 750; color: var(--ink-dim); }
+.moneyTrail .isUp b { color: var(--mint); }
+.moneyTrail .isDown b { color: var(--danger); }
+.moneyTrail .moneyMinus,
+.moneyTrail .moneyPlus { font-weight: 700; }
+
+@media (max-width: 560px) {
+  .moneyTrail { gap: 3px 9px; font-size: 0.68rem; }
+}
+
+/* P29: мост «оборот → NET» и сценарий оборота в пульте владельца */
+.pnlFlow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(250px, 0.7fr);
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.pnlBridge,
+.pnlScenario {
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.pnlBridgeRows {
+  display: grid;
+  gap: 0.46rem;
+}
+
+.pnlBridgeRow {
+  display: grid;
+  grid-template-columns: minmax(108px, 0.9fr) minmax(60px, 1.4fr) minmax(72px, auto);
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.76rem;
+}
+
+.pnlBridgeRow > span {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pnlBridgeRow > b {
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.pnlBridgeBar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.06);
+}
+
+.pnlBridgeBar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--muted-2);
+}
+
+.pnlBridgeRow.is-base > b { color: var(--ink); }
+.pnlBridgeRow.is-base .pnlBridgeBar i { background: var(--ink-dim); }
+.pnlBridgeRow.is-in > b { color: var(--mint); }
+.pnlBridgeRow.is-in .pnlBridgeBar i { background: var(--mint); }
+.pnlBridgeRow.is-out > b { color: var(--danger); }
+.pnlBridgeRow.is-out .pnlBridgeBar i { background: var(--danger); }
+.pnlBridgeRow.is-netGood > b { color: var(--mint); }
+.pnlBridgeRow.is-netGood .pnlBridgeBar i { background: var(--mint); }
+.pnlBridgeRow.is-netBad > b { color: var(--danger); }
+.pnlBridgeRow.is-netBad .pnlBridgeBar i { background: var(--danger); }
+
+.pnlBridgeRow.is-netGood,
+.pnlBridgeRow.is-netBad {
+  margin-top: 0.2rem;
+  padding-top: 0.55rem;
+  border-top: 1px dashed var(--line);
+}
+
+.pnlScenarioRange {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 0.2rem 0.5rem;
+  margin-bottom: 0.65rem;
+}
+
+.pnlScenarioRange > span { color: var(--muted); font-size: 0.74rem; }
+.pnlScenarioRange > b { font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.pnlScenarioRange > input {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin-top: 0.35rem;
+  accent-color: var(--mint);
+}
+
+.pnlScenarioOut {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.pnlScenarioOut > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  padding: 0.55rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: rgb(255 255 255 / 0.015);
+}
+
+.pnlScenarioOut span { color: var(--muted); font-size: 0.68rem; }
+.pnlScenarioOut b { font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+
+.pnlScenario > small {
+  display: block;
+  margin-top: 0.55rem;
+  color: var(--muted);
+  font-size: 0.68rem;
+  line-height: 1.45;
+}
+
+@media (max-width: 980px) {
+  .pnlFlow { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 560px) {
+  .pnlBridgeRow {
+    grid-template-columns: minmax(96px, 1fr) minmax(44px, 0.8fr) minmax(68px, auto);
+    font-size: 0.7rem;
+  }
+  .pnlScenarioOut { grid-template-columns: 1fr; }
+}
+
+.gameHubRtp { color: var(--mint); }

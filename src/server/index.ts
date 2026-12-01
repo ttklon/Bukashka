@@ -80,7 +80,7 @@ import {
 } from '../shared/withdraw-bundle.ts';
 import { caseMastery } from '../shared/case-mastery.ts';
 import { buildDepositFunnel } from '../shared/deposit-funnel.ts';
-import { buildOwnerPnl, type OwnerPnlAccount } from '../shared/owner-pl.ts';
+import { buildOwnerPnl, pnlCsv, type OwnerPnlAccount, type OwnerPnlReport } from '../shared/owner-pl.ts';
 import { depositTimeline, depositReviewHours } from '../shared/deposit-status.ts';
 import { depositRiskScore } from '../shared/deposit-risk.ts';
 import { maskIp } from '../shared/sessions.ts';
@@ -6696,9 +6696,10 @@ function adminView(user: User, everyone: User[] = allUsers(), ipIndex = sameIpIn
  * sellback и бонусы вычитаются отдельно, обязательства считаются по балансу,
  * инвентарю и незавершённым выводам.
  */
-app.get('/api/admin/pnl', async (req, reply) => {
-  if (adminDenied(req, reply)) return;
-  const query = (req.query ?? {}) as { days?: string; tests?: string };
+type OwnerPnlQuery = { days?: string; tests?: string };
+
+/** Один сборщик P&L для JSON и CSV: цифры не должны расходиться между экспортами. */
+function ownerPnlReport(query: OwnerPnlQuery): OwnerPnlReport {
   const accounts: OwnerPnlAccount[] = allUsers().map((user) => {
     const ledgerBonus = user.ledger
       .filter((entry) => entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс' && entry.note !== 'пополнение предпросмотра')
@@ -6731,6 +6732,23 @@ app.get('/api/admin/pnl', async (req, reply) => {
     days: Number(query.days) || 14,
     includeTest: query.tests === '1',
   });
+}
+
+app.get('/api/admin/pnl', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return ownerPnlReport((req.query ?? {}) as OwnerPnlQuery);
+});
+
+/** CSV отдаём JSON-ом: прокси предпросмотра режет нестандартные заголовки. */
+app.get('/api/admin/pnl/export', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const query = (req.query ?? {}) as OwnerPnlQuery;
+  const report = ownerPnlReport(query);
+  return {
+    filename: `bubs-pnl-${report.days}d-${query.tests === '1' ? 'test' : 'real'}.csv`,
+    csv: `\ufeff${pnlCsv(report)}`,
+    generatedAt: report.generatedAt,
+  };
 });
 
 app.get('/api/admin/overview', async (req, reply) => {

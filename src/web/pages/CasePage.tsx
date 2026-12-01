@@ -111,6 +111,32 @@ function Reel({
 
 /* ─────────────────────────── окно открытия ─────────────────────────── */
 
+/**
+ * Честная арифметика одного открытия: сколько списали, сколько стоит дроп и
+ * сколько вернётся на баланс при мгновенной продаже. Это снимает главный
+ * вопрос «куда ушли деньги» без ещё одного экрана.
+ */
+function MoneyTrail({ spent, gross, sellbackRate }: { spent: number; gross: number; sellbackRate: number }) {
+  const sell = Math.round(gross * sellbackRate);
+  const net = sell - spent;
+  return (
+    <div className="moneyTrail" aria-label="Разбор открытия">
+      <span>
+        билет <b className="moneyMinus">−{money(spent)}</b>
+      </span>
+      <span>
+        дроп <b className="moneyPlus">+{money(gross)}</b>
+      </span>
+      <span>
+        на баланс <b>+{money(sell)}</b>
+      </span>
+      <span className={net >= 0 ? 'isUp' : 'isDown'}>
+        итог <b>{net >= 0 ? '+' : '−'}{money(Math.abs(net))}</b>
+      </span>
+    </div>
+  );
+}
+
 function OpeningOverlay({
   data,
   fast,
@@ -333,7 +359,11 @@ function OpeningOverlay({
                 <b>
                   <Coins value={batch.items.reduce((sum, entry) => sum + entry.item.item.price, 0)} size={14} />
                 </b>
-                <span className="batchSpent">потрачено {money(batch.spent)}</span>
+                <MoneyTrail
+                  spent={batch.spent}
+                  gross={batch.items.reduce((sum, entry) => sum + entry.item.item.price, 0)}
+                  sellbackRate={economy.sellbackRate}
+                />
               </div>
               <div className="resultActions">
                 <button className="btn btnGreen btnSm" onClick={() => void sellBatch()} disabled={busy}>
@@ -374,6 +404,7 @@ function OpeningOverlay({
                     Гарантия первого кейса: +{money(result.guarantee.amount)} капель на баланс
                   </p>
                 )}
+                <MoneyTrail spent={data.price} gross={result.item.item.price} sellbackRate={economy.sellbackRate} />
                 <div className="resultActions">
                   <button className="btn btnGreen btnSm" onClick={() => void sell()} disabled={busy}>
                     Продать за {money(Math.round(result.item.item.price * economy.sellbackRate))}

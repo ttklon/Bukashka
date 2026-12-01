@@ -312,3 +312,52 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
     generatedAt: new Date(now).toISOString(),
   };
 }
+
+const csvNumber = (value: number | null): string =>
+  value === null || !Number.isFinite(value) ? '' : String(Math.round(value * 100) / 100).replace('.', ',');
+
+const csvText = (value: string): string => `"${value.replace(/"/g, '""')}"`;
+
+/**
+ * Выгрузка для бухгалтерии: `;` и BOM ставит вызывающий endpoint, здесь — только
+ * строки. Дневной ряд помечен как приблизительный, потому что леджер обрезан.
+ */
+export function pnlCsv(report: OwnerPnlReport): string {
+  const rows: string[] = [
+    'BUBS DROP — P&L владельца',
+    `Окно;${report.days} дн.`,
+    `Сформировано;${report.generatedAt}`,
+    `Реальных аккаунтов;${report.accounts}`,
+    `Скрыто тестовых;${report.excludedAccounts}`,
+    '',
+    'Показатель;Значение',
+    `Оборот;${csvNumber(report.turnover)}`,
+    `Выплаты игрокам;${csvNumber(report.turnover - report.grossGgr)}`,
+    `GGR;${csvNumber(report.grossGgr)}`,
+    `Sellback;${csvNumber(report.sellbackProfit)}`,
+    `Бонусы;${csvNumber(-report.bonusCost)}`,
+    `Кейс дня;${csvNumber(-report.freeCaseCost)}`,
+    `Рефералы;${csvNumber(-report.referralCost)}`,
+    `NET;${csvNumber(report.netRevenue)}`,
+    `Маржа;${csvNumber(report.ownerMargin === null ? null : report.ownerMargin * 100)}`,
+    `RTP факт;${csvNumber(report.nominalRtp === null ? null : report.nominalRtp * 100)}`,
+    `RTP после sellback;${csvNumber(report.realizedRtp === null ? null : report.realizedRtp * 100)}`,
+    `Обязательства;${csvNumber(report.liability)}`,
+    `Касса;${csvNumber(report.cash)}`,
+    `Капитал;${csvNumber(report.equity)}`,
+    `Цель RTP;${csvNumber(report.targetRtp * 100)}`,
+    `Sellback ставка;${csvNumber(report.sellbackRate * 100)}`,
+    '',
+    'День;Депозиты;Оборот;Бонусы;Продажи (приблизительно)',
+    ...report.series.map(
+      (point) => `${point.date};${csvNumber(point.deposits)};${csvNumber(point.turnover)};${csvNumber(point.bonus)};${csvNumber(point.sales)}`,
+    ),
+    '',
+    'Игрок;Вклад;Депозиты;Выводы;Обязательства;Оборот;Выигрыши',
+    ...[...report.topContributors, ...report.topWinners].map(
+      (player) =>
+        `${csvText(player.name)};${csvNumber(player.contribution)};${csvNumber(player.deposits)};${csvNumber(player.withdrawals)};${csvNumber(player.liability)};${csvNumber(player.spent)};${csvNumber(player.won)}`,
+    ),
+  ];
+  return rows.join('\r\n');
+}

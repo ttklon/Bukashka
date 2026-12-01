@@ -675,6 +675,25 @@ export function Admin() {
     await loadPnl(pnlDays, next);
   };
 
+  const exportPnl = async () => {
+    if (!token) return;
+    try {
+      const query = `/api/admin/pnl/export?days=${pnlDays}${pnlTests ? '&tests=1' : ''}`;
+      const data = await api.get<{ filename: string; csv: string }>(query, adminHeaders(token));
+      const url = URL.createObjectURL(new Blob([data.csv], { type: 'text/csv;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = data.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('CSV P&L скачан', 'ok');
+    } catch (error) {
+      fail(error);
+    }
+  };
+
   // На стенде реальных игроков нет: вместо нулей сразу показываем тестовые
   // профили с явной пометкой. На боевом сервере условие не срабатывает.
   useEffect(() => {
@@ -1245,6 +1264,7 @@ export function Admin() {
           includeTest={pnlTests}
           onDays={(days) => void changePnlDays(days)}
           onIncludeTest={() => void togglePnlTests()}
+          onExport={() => void exportPnl()}
         />
       )}
 

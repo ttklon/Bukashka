@@ -13,6 +13,13 @@ import { CASE_TAGS } from '../../shared/case-tags.ts';
 import { readLocal, writeLocal } from '../lib/storage.ts';
 
 type Sort = 'popular' | 'cheap' | 'rich' | 'new';
+type RiskLevel = 'low' | 'mid' | 'high';
+
+const RISK_FILTERS: { id: RiskLevel; label: string; hint: string }[] = [
+  { id: 'low', label: 'ровный', hint: 'топ-дроп до ×60' },
+  { id: 'mid', label: 'средний', hint: 'топ-дроп ×60–120' },
+  { id: 'high', label: 'хайролл', hint: 'топ-дроп выше ×120' },
+];
 
 interface FairStats {
   opens: number;
@@ -55,7 +62,12 @@ function CaseCard({
           <img src={item.image} alt={item.name} loading={wide ? 'eager' : 'lazy'} decoding="async" referrerPolicy="no-referrer" />
         </span>
         <span className="caseName">{item.name}</span>
-        {item.topChance ? <span className="caseTopChance">топ-дроп {percent(item.topChance)}</span> : null}
+        {item.topChance ? (
+          <span className="caseTopChance">
+            топ-дроп {percent(item.topChance)}
+            {item.risk ? <em>×{item.risk.multiplier.toLocaleString('ru-RU')}</em> : null}
+          </span>
+        ) : null}
         <span className="casePricePill">
           <DropGlyph size={11} />
           {money(item.price)}
@@ -89,12 +101,14 @@ function stateFromUrl() {
   const params = new URLSearchParams(window.location.search);
   const sort = params.get('sort');
   const tag = params.get('tag');
+  const risk = params.get('risk');
   return {
     query: params.get('q') ?? '',
     sort: (SORTS.some((item) => item.key === sort) ? sort : 'popular') as Sort,
     minPrice: params.get('min') ?? '',
     maxPrice: params.get('max') ?? '',
     tag: CASE_TAGS.some((item) => item.id === tag) ? tag! : '',
+    risk: (RISK_FILTERS.some((item) => item.id === risk) ? risk : '') as RiskLevel | '',
   };
 }
 
@@ -165,12 +179,13 @@ export function Home() {
   const [favorites, setFavorites] = useState<string[]>(readFavorites);
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [filters, setFilters] = useState(stateFromUrl);
-  const { query, sort, minPrice, maxPrice, tag } = filters;
+  const { query, sort, minPrice, maxPrice, tag, risk } = filters;
   const setQuery = (value: string) => setFilters((prev) => ({ ...prev, query: value }));
   const setSort = (value: Sort) => setFilters((prev) => ({ ...prev, sort: value }));
   const setMinPrice = (value: string) => setFilters((prev) => ({ ...prev, minPrice: value }));
   const setMaxPrice = (value: string) => setFilters((prev) => ({ ...prev, maxPrice: value }));
   const setTag = (value: string) => setFilters((prev) => ({ ...prev, tag: value }));
+  const setRisk = (value: RiskLevel | '') => setFilters((prev) => ({ ...prev, risk: value }));
 
   const toggleFavorite = (id: string) => {
     setFavorites((current) => {
@@ -188,12 +203,13 @@ export function Home() {
     if (minPrice) params.set('min', minPrice);
     if (maxPrice) params.set('max', maxPrice);
     if (tag) params.set('tag', tag);
+    if (risk) params.set('risk', risk);
     const search = params.toString();
     if (window.location.pathname !== '/') return;
     if (window.location.search !== (search ? `?${search}` : '')) {
       window.history.replaceState({}, '', `/${search ? `?${search}` : ''}`);
     }
-  }, [query, sort, minPrice, maxPrice, tag]);
+  }, [query, sort, minPrice, maxPrice, tag, risk]);
 
   useEffect(() => {
     const onPop = () => setFilters(stateFromUrl());
@@ -236,18 +252,19 @@ export function Home() {
     const to = Number(maxPrice) || Number.POSITIVE_INFINITY;
     let list = cases.filter((item) => item.price >= from && item.price <= to);
     if (tag) list = list.filter((item) => item.tags?.includes(tag));
+    if (risk) list = list.filter((item) => item.risk?.level === risk);
     if (onlyFavorites) list = list.filter((item) => favorites.includes(item.id));
     if (needle) list = list.filter((item) => item.name.toLowerCase().includes(needle));
     if (sort === 'cheap') list = [...list].sort((a, b) => a.price - b.price);
     if (sort === 'rich') list = [...list].sort((a, b) => b.topItem.price - a.topItem.price);
     if (sort === 'new') list = [...list].sort((a, b) => b.released.localeCompare(a.released));
     return list;
-  }, [cases, query, sort, minPrice, maxPrice, tag, onlyFavorites, favorites]);
+  }, [cases, query, sort, minPrice, maxPrice, tag, risk, onlyFavorites, favorites]);
 
   const totalItems = cases.reduce((sum, item) => sum + item.items, 0);
   const featured = cases.find((item) => item.price <= 60) ?? cases[0] ?? null;
   const reset = () => {
-    setFilters({ query: '', sort: 'popular', minPrice: '', maxPrice: '', tag: '' });
+    setFilters({ query: '', sort: 'popular', minPrice: '', maxPrice: '', tag: '', risk: '' });
     setOnlyFavorites(false);
   };
 
@@ -465,6 +482,30 @@ export function Home() {
           })}
           {tag && (
             <button className="collectionClear" onClick={() => setTag('')}>
+              Сбросить
+            </button>
+          )}
+        </div>
+
+        <div className="collectionRail riskRail" role="group" aria-label="Фильтр по риску">
+          <span className="collectionRailLabel">Риск</span>
+          {RISK_FILTERS.map((entry) => {
+            const count = cases.filter((item) => item.risk?.level === entry.id).length;
+            if (!count) return null;
+            return (
+              <button
+                key={entry.id}
+                className={`collectionChip riskChip is-${entry.id}${risk === entry.id ? ' isOn' : ''}`}
+                aria-pressed={risk === entry.id}
+                title={entry.hint}
+                onClick={() => setRisk(risk === entry.id ? '' : entry.id)}
+              >
+                {entry.label} <span>{count}</span>
+              </button>
+            );
+          })}
+          {risk && (
+            <button className="collectionClear" onClick={() => setRisk('')}>
               Сбросить
             </button>
           )}

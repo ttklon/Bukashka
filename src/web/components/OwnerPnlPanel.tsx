@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { OwnerPnlReport } from '../../shared/owner-pl.ts';
 import { money } from '../lib/format.ts';
 
@@ -26,13 +27,16 @@ export function OwnerPnlPanel({
   includeTest,
   onDays,
   onIncludeTest,
+  onExport,
 }: {
   report: OwnerPnlReport | null;
   days: number;
   includeTest: boolean;
   onDays: (days: number) => void;
   onIncludeTest: () => void;
+  onExport: () => void;
 }) {
+  const [scenario, setScenario] = useState(100_000);
   if (!report) {
     return (
       <section className="panel adminPnl" id="admin-pnl" aria-label="P&L владельца">
@@ -48,6 +52,21 @@ export function OwnerPnlPanel({
   }
 
   const peak = Math.max(1, ...report.series.flatMap((point) => [point.deposits, point.turnover]));
+  const paidPrize = report.turnover - report.grossGgr;
+  const deductions = report.bonusCost + report.freeCaseCost + report.referralCost;
+  const flow = [
+    { label: 'Оборот', value: report.turnover, tone: 'base' },
+    { label: 'Выплаты игрокам', value: -paidPrize, tone: 'out' },
+    { label: 'GGR после выплат', value: report.grossGgr, tone: report.grossGgr >= 0 ? 'in' : 'out' },
+    { label: 'Sellback', value: report.sellbackProfit, tone: 'in' },
+    { label: 'Бонусы и акции', value: -deductions, tone: 'out' },
+    { label: 'NET владельца', value: report.netRevenue, tone: report.netRevenue >= 0 ? 'netGood' : 'netBad' },
+  ];
+  const flowPeak = Math.max(1, ...flow.map((row) => Math.abs(row.value)));
+  const scenarioBefore = Math.round(scenario * report.expectedMarginAllSold);
+  const scenarioBonus = report.bonusShare ?? 0;
+  const scenarioAfter = Math.round(scenarioBefore - scenario * scenarioBonus);
+  const signed = (value: number) => `${value >= 0 ? '+' : '−'}${money(Math.abs(value))}`;
 
   return (
     <section className="panel adminPnl" id="admin-pnl" aria-label="P&L владельца">
@@ -78,6 +97,9 @@ export function OwnerPnlPanel({
             title="Показать смоук и QA-профили стенда"
           >
             тестовые
+          </button>
+          <button className="btn btnSm" onClick={onExport} type="button" title="Скачать P&L для бухгалтерии">
+            CSV
           </button>
           <span className={`pnlStatus is-${report.status.level}`}>{levelLabel[report.status.level]}</span>
         </div>
@@ -117,6 +139,64 @@ export function OwnerPnlPanel({
         <div><span>Рефералы</span><b className="moneyMinus">−{money(report.referralCost)}</b></div>
         <div><span>Касса</span><b>{money(report.cash)}</b></div>
         <div><span>Капитал</span><b className={report.equity >= 0 ? 'moneyPlus' : 'moneyMinus'}>{money(report.equity)}</b></div>
+      </div>
+
+      <div className="pnlFlow">
+        <div className="pnlBridge">
+          <div className="pnlBlockHead">
+            <div>
+              <h3>Куда уходят деньги</h3>
+              <span>от оборота до чистых, без скрытых строк</span>
+            </div>
+          </div>
+          <div className="pnlBridgeRows">
+            {flow.map((row) => (
+              <div className={`pnlBridgeRow is-${row.tone}`} key={row.label}>
+                <span>{row.label}</span>
+                <div className="pnlBridgeBar" aria-hidden="true">
+                  <i style={{ width: `${Math.max(1, (Math.abs(row.value) / flowPeak) * 100)}%` }} />
+                </div>
+                <b>{signed(row.value)}</b>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="pnlScenario">
+          <div className="pnlBlockHead">
+            <div>
+              <h3>Сценарий оборота</h3>
+              <span>что останется при текущей доле бонусов</span>
+            </div>
+          </div>
+          <label className="pnlScenarioRange">
+            <span>Оборот за период</span>
+            <b>{money(scenario)}</b>
+            <input
+              type="range"
+              min={10_000}
+              max={1_000_000}
+              step={10_000}
+              value={scenario}
+              onChange={(event) => setScenario(Number(event.target.value))}
+              aria-label="Оборот для сценария"
+            />
+          </label>
+          <div className="pnlScenarioOut">
+            <div>
+              <span>до бонусов</span>
+              <b className="moneyPlus">+{money(scenarioBefore)}</b>
+            </div>
+            <div>
+              <span>после бонусов</span>
+              <b className={scenarioAfter >= 0 ? 'moneyPlus' : 'moneyMinus'}>{signed(scenarioAfter)}</b>
+            </div>
+          </div>
+          <small>
+            Расчёт: цена при цели {pct(report.targetRtp, 0)} и продаже {pct(report.sellbackRate, 0)}; бонусы —{' '}
+            {pct(scenarioBonus)} оборота по текущему окну. Это ориентир, а не гарантия: дисперсия может дать минус.
+          </small>
+        </div>
       </div>
 
       <div className="pnlColumns">

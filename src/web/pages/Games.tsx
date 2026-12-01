@@ -16,11 +16,11 @@ import { api } from '../lib/api.ts';
 import { useApp } from '../state.tsx';
 
 interface GameStats {
-  mines?: { minStake?: number; maxStake?: number };
-  plinko?: { minStake?: number; maxStake?: number };
-  dice?: { minStake?: number; maxStake?: number };
-  crash?: { minStake?: number; maxStake?: number };
-  wheel?: { minStake?: number; maxStake?: number };
+  mines?: { minStake?: number; maxStake?: number; rtp?: number };
+  plinko?: { minStake?: number; maxStake?: number; rtp?: number };
+  dice?: { minStake?: number; maxStake?: number; rtp?: number };
+  crash?: { minStake?: number; maxStake?: number; rtp?: number };
+  wheel?: { minStake?: number; maxStake?: number; rtp?: number };
   upgrade?: { edge?: number };
 }
 
@@ -32,6 +32,7 @@ interface GameCard {
   icon: typeof Rocket;
   accent: string;
   limits?: (stats: GameStats) => string;
+  returnPct?: (stats: GameStats) => number | undefined;
 }
 
 const GAMES: GameCard[] = [
@@ -43,6 +44,7 @@ const GAMES: GameCard[] = [
     icon: RotateCw,
     accent: '#ff3d6e',
     limits: (stats) => `${stats.wheel?.minStake ?? 10}–${stats.wheel?.maxStake ?? 20_000}`,
+    returnPct: (stats) => stats.wheel?.rtp,
   },
   {
     to: '/crash',
@@ -52,6 +54,7 @@ const GAMES: GameCard[] = [
     icon: Rocket,
     accent: '#ff7a45',
     limits: (stats) => `${stats.crash?.minStake ?? 10}–${stats.crash?.maxStake ?? 20_000}`,
+    returnPct: (stats) => stats.crash?.rtp,
   },
   {
     to: '/mines',
@@ -61,6 +64,7 @@ const GAMES: GameCard[] = [
     icon: Bomb,
     accent: '#86df5a',
     limits: (stats) => `${stats.mines?.minStake ?? 10}–${stats.mines?.maxStake ?? 20_000}`,
+    returnPct: (stats) => stats.mines?.rtp,
   },
   {
     to: '/plinko',
@@ -70,6 +74,7 @@ const GAMES: GameCard[] = [
     icon: Sparkles,
     accent: '#f2c14e',
     limits: (stats) => `${stats.plinko?.minStake ?? 10}–${stats.plinko?.maxStake ?? 20_000}`,
+    returnPct: (stats) => stats.plinko?.rtp,
   },
   {
     to: '/dice',
@@ -79,6 +84,7 @@ const GAMES: GameCard[] = [
     icon: Dices,
     accent: '#74c0fc',
     limits: (stats) => `${stats.dice?.minStake ?? 10}–${stats.dice?.maxStake ?? 20_000}`,
+    returnPct: (stats) => stats.dice?.rtp,
   },
   {
     to: '/upgrade',
@@ -87,6 +93,7 @@ const GAMES: GameCard[] = [
     text: 'Обменяйте несколько скинов на один дорогой. Шанс считается от стоимости, а не «на глаз».',
     icon: ArrowLeftRight,
     accent: '#c77dff',
+    returnPct: (stats) => (stats.upgrade?.edge === undefined ? undefined : 1 - stats.upgrade.edge),
   },
   {
     to: '/battles',
@@ -165,6 +172,10 @@ export function Games() {
               <p>{game.text}</p>
               <span className="gameHubMeta">
                 {game.limits && <em>{game.limits(stats)} капель</em>}
+                {(() => {
+                  const value = game.returnPct?.(stats);
+                  return value === undefined ? null : <em className="gameHubRtp">возврат {Math.round(value * 100)}%</em>;
+                })()}
                 <i>Играть →</i>
               </span>
             </Link>

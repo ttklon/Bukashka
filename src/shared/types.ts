@@ -55,6 +55,8 @@ export interface CaseSummary {
   topItem: { name: string; image: string; price: number };
   /** Шанс самого дорогого предмета — для метки «топ-дроп» на витрине. */
   topChance?: number;
+  /** Во сколько раз топ-дроп дороже кейса: понятная мера риска для фильтра. */
+  risk?: { multiplier: number; level: 'low' | 'mid' | 'high' };
   /** Подборки по оружию: считаются по содержимому на сервере. */
   tags?: string[];
 }

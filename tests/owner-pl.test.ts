@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildOwnerPnl, type OwnerPnlAccount } from '../src/shared/owner-pl.ts';
+import { buildOwnerPnl, pnlCsv, type OwnerPnlAccount } from '../src/shared/owner-pl.ts';
 
 const now = Date.UTC(2026, 11, 2, 12);
 const at = (daysAgo: number) => new Date(now - daysAgo * 86_400_000).toISOString();
@@ -121,4 +121,14 @@ test('P&L: игроки делятся на принёсших и забравш
   assert.equal(report.topWinners[0].name, 'Забрал');
   assert.ok(report.topContributors[0].contribution > 0);
   assert.ok(report.topWinners[0].contribution < 0);
+});
+
+test('P&L: CSV для бухгалтерии содержит NET и дневной ряд', () => {
+  const report = buildOwnerPnl([account()], { now, days: 7 });
+  const csv = pnlCsv(report);
+  assert.match(csv, /NET;72/);
+  assert.match(csv, /Оборот;1000/);
+  assert.match(csv, /День;Депозиты;Оборот/);
+  assert.ok(csv.includes(new Date(at(1)).toISOString().slice(0, 10)));
+  assert.ok(csv.includes('Игрок'));
 });

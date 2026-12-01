@@ -72,8 +72,10 @@ class Client {
 interface CaseSummary {
   id: string;
   name: string;
+  image: string;
   price: number;
   tags?: string[];
+  risk?: { multiplier: number; level: 'low' | 'mid' | 'high' };
 }
 interface InventoryItem {
   uid: string;
@@ -166,6 +168,17 @@ async function main() {
   const catalog = await new Client().get<{ cases: CaseSummary[] }>('/api/cases');
   const cases = catalog.data.cases ?? [];
   check('каталог', catalog.status === 200 && cases.length >= 40, `${cases.length} кейсов`);
+  check(
+    'каталог: риск кейса считается из топ-дропа',
+    cases.length > 0 &&
+      cases.every((entry) => ['low', 'mid', 'high'].includes(entry.risk?.level ?? '') && (entry.risk?.multiplier ?? 0) > 0),
+    `${cases.filter((entry) => entry.risk?.level === 'low').length} ровных · ${cases.filter((entry) => entry.risk?.level === 'mid').length} средних · ${cases.filter((entry) => entry.risk?.level === 'high').length} хайролл`,
+  );
+  check(
+    'каталог: свои обложки поверх Steam',
+    cases.filter((entry) => entry.image.startsWith('/art/cases/')).length >= 4,
+    `${cases.filter((entry) => entry.image.startsWith('/art/cases/')).length} обложек`,
+  );
   check(
     'каталог: подборки по оружию',
     cases.some((entry) => entry.tags?.includes('gloves')) && cases.some((entry) => entry.tags?.includes('ak')),
@@ -846,6 +859,18 @@ async function main() {
         typeof pnlReal.data.excludedAccounts === 'number' &&
         (pnlReal.data.accounts ?? 0) + (pnlReal.data.excludedAccounts ?? 0) > 0,
       `реальных ${pnlReal.data.accounts ?? '?'} · скрыто тестовых ${pnlReal.data.excludedAccounts ?? '?'}`,
+    );
+    const pnlExport = await new Client().get<{ filename?: string; csv?: string }>(
+      '/api/admin/pnl/export?days=14&tests=1',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'админка: CSV P&L',
+      pnlExport.status === 200 &&
+        (pnlExport.data.filename ?? '').endsWith('.csv') &&
+        (pnlExport.data.csv ?? '').includes('NET;') &&
+        (pnlExport.data.csv ?? '').includes('День;Депозиты;Оборот'),
+      `${pnlExport.data.filename ?? '—'} · ${pnlExport.data.csv?.length ?? 0} симв.`,
     );
     const pnlAnon = await new Client().get('/api/admin/pnl');
     check('P&L: только с токеном', pnlAnon.status === 401, `код ${pnlAnon.status}`);
