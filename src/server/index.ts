@@ -1,4 +1,4 @@
-import Fastify, { type FastifyReply } from 'fastify';
+import Fastify, { type FastifyReply, type FastifyServerOptions } from 'fastify';
 import fastifyHelmet from '@fastify/helmet';
 import fastifyStatic from '@fastify/static';
 import fastifyCookie from '@fastify/cookie';
@@ -499,12 +499,34 @@ function grantWelcomeBonus(user: User) {
 
 
 const app = Fastify({
-  logger: { level: process.env.LOG_LEVEL ?? 'info' },
+  logger: {
+    level: process.env.LOG_LEVEL ?? 'info',
+    // Токен dev-предпросмотра может прийти query-параметром: в логи он попадать не должен.
+    serializers: {
+      req(request: unknown) {
+        const raw = request as {
+          method?: string;
+          url?: string;
+          hostname?: string;
+          headers?: Record<string, unknown>;
+          ip?: string;
+          socket?: { remotePort?: number };
+        };
+        return {
+          method: raw.method,
+          url: String(raw.url ?? '').replace(/([?&](?:token|t)=)[^&]*/gi, '$1***'),
+          host: raw.headers?.host ?? raw.hostname,
+          remoteAddress: raw.ip,
+          remotePort: raw.socket?.remotePort,
+        };
+      },
+    },
+  },
   // Доверяем X-Forwarded-For только от Caddy/локальной сети, иначе клиент подделает свой IP
   // и обойдёт allowlist вебхука и rate-limit. Переопределяется через TRUST_PROXY (hops | CIDR-список).
   trustProxy: process.env.TRUST_PROXY ?? '127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16',
   bodyLimit: 64 * 1024,
-});
+} as FastifyServerOptions);
 
 /**
  * Шина SSE: с `REDIS_URL` события общие для всех реплик, без него — память
@@ -795,15 +817,23 @@ function secureEqual(leftValue: string, rightValue: string): boolean {
 function requestSessionToken(req: {
   cookies?: Record<string, string | undefined>;
   headers?: Record<string, unknown>;
+  query?: unknown;
 }): string | undefined {
   const header = String(req.headers?.authorization ?? '');
   const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  return bearer || req.cookies?.[SESSION_COOKIE];
+  // Превью-прокси может срезать Authorization и произвольные заголовки, поэтому
+  // dev-предпросмотр умеет передать токен ещё и query-параметром. В проде
+  // (DEV_LOGIN выключен) query-токен не принимается вовсе.
+  const previewToken = String(req.headers?.['x-bubs-token'] ?? '').trim();
+  const query = req.query && typeof req.query === 'object' ? (req.query as Record<string, unknown>) : {};
+  const queryToken = DEV_LOGIN ? String(query.token ?? '').trim() : '';
+  return bearer || previewToken || queryToken || req.cookies?.[SESSION_COOKIE];
 }
 
 function currentUser(req: {
   cookies: Record<string, string | undefined>;
   headers?: Record<string, unknown>;
+  query?: unknown;
 }): User | null {
   return userBySession(requestSessionToken(req));
 }

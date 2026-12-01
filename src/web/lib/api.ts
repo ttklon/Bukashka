@@ -1,3 +1,5 @@
+import { readLocal, removeLocal, writeLocal } from './storage.ts';
+
 export class ApiError extends Error {
   code: string;
   status: number;
@@ -15,31 +17,40 @@ let memoryDevToken = '';
 /** Dev-предпросмотр: bearer-токен работает даже там, где iframe блокирует cookie. */
 export function setDevToken(token: string | null) {
   memoryDevToken = token ?? '';
-  try {
-    if (token) localStorage.setItem(DEV_TOKEN_KEY, token);
-    else localStorage.removeItem(DEV_TOKEN_KEY);
-  } catch {
-    /* localStorage может быть недоступен в приватном режиме или sandbox-iframe */
-  }
+  if (token) writeLocal(DEV_TOKEN_KEY, token);
+  else removeLocal(DEV_TOKEN_KEY);
 }
 
 function devToken(): string {
   if (memoryDevToken) return memoryDevToken;
+  return readLocal(DEV_TOKEN_KEY) ?? '';
+}
+
+function inPreviewFrame(): boolean {
   try {
-    return localStorage.getItem(DEV_TOKEN_KEY) ?? '';
+    return window.top !== window.self;
   } catch {
-    return '';
+    // Доступ к window.top запрещён — значит, мы точно во фрейме.
+    return true;
   }
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = devToken();
-  const response = await fetch(path, {
+  // Заголовки в чужом iframe может срезать прокси, а query он пропускает.
+  // Токен добавляем только для dev-профиля и только внутри фрейма.
+  const url =
+    token && inPreviewFrame()
+      ? `${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+      : path;
+  const response = await fetch(url, {
     credentials: 'same-origin',
     ...init,
     headers: {
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      // Authorization могут срезать прокси предпросмотра, поэтому дублируем
+      // токен отдельным заголовком; сервер принимает любой из двух.
+      ...(token ? { Authorization: `Bearer ${token}`, 'X-Bubs-Token': token } : {}),
       ...(init.headers ?? {}),
     },
   });

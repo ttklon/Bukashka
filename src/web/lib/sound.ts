@@ -1,8 +1,10 @@
 /** Звук рулетки — синтез на месте, без аудиофайлов. 12 КБ вместо 300. */
 
+import { readLocal, writeLocal } from './storage.ts';
+
 let context: AudioContext | null = null;
-let muted = localStorage.getItem('bubs:muted') === '1';
-const storedVolume = Number(localStorage.getItem('bubs:volume'));
+let muted = readLocal('bubs:muted') === '1';
+const storedVolume = Number(readLocal('bubs:volume'));
 let volume = Number.isFinite(storedVolume) && storedVolume > 0 ? Math.min(1, storedVolume) : 0.8;
 
 function audio(): AudioContext | null {
@@ -20,12 +22,12 @@ export const isMuted = () => muted;
 export const getVolume = () => volume;
 export function setVolume(value: number) {
   volume = Math.min(1, Math.max(0, value));
-  localStorage.setItem('bubs:volume', volume.toFixed(2));
+  writeLocal('bubs:volume', volume.toFixed(2));
 }
 
 export function setMuted(value: boolean) {
   muted = value;
-  localStorage.setItem('bubs:muted', value ? '1' : '0');
+  writeLocal('bubs:muted', value ? '1' : '0');
 }
 
 export function tick(strength = 1) {

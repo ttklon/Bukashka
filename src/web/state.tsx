@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { User } from '../shared/types.ts';
 import { api, ApiError, setDevToken } from './lib/api.ts';
 import { isMuted, setMuted } from './lib/sound.ts';
+import { readLocal, readSession, writeLocal, writeSession } from './lib/storage.ts';
 
 type ToastKind = 'info' | 'ok' | 'error';
 interface Toast {
@@ -44,13 +45,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [depositOpen, setDepositOpen] = useState(false);
   const [muted, setMutedState] = useState(isMuted);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [reduceMotion, setReduceMotion] = useState(() => localStorage.getItem('bubs:motion') === 'reduced');
+  const [reduceMotion, setReduceMotion] = useState(() => readLocal('bubs:motion') === 'reduced');
   const [devLoginAvailable, setDevLoginAvailable] = useState(false);
   const counter = useRef(0);
 
   useEffect(() => {
     document.documentElement.dataset.motion = reduceMotion ? 'reduced' : 'auto';
-    localStorage.setItem('bubs:motion', reduceMotion ? 'reduced' : 'auto');
+    writeLocal('bubs:motion', reduceMotion ? 'reduced' : 'auto');
   }, [reduceMotion]);
 
   const dismissToast = useCallback((id: number) => {
@@ -78,8 +79,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const startedAt = Number(sessionStorage.getItem('bubs:session-start') ?? 0) || Date.now();
-    sessionStorage.setItem('bubs:session-start', String(startedAt));
+    const startedAt = Number(readSession('bubs:session-start') ?? 0) || Date.now();
+    writeSession('bubs:session-start', String(startedAt));
     const elapsed = Date.now() - startedAt;
     const remind = window.setTimeout(
       () => toast('Вы с нами уже час. Сделайте паузу, если это перестало быть развлечением.', 'info'),

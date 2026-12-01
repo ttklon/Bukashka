@@ -9,6 +9,7 @@ import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
 import { Coins, DropGlyph } from '../components/Coins.tsx';
 import { addRecent, readRecent, writeRecent, type RecentDrop } from '../lib/recent.ts';
+import { readLocal, writeLocal } from '../lib/storage.ts';
 
 const TIER_ORDER: Rarity[] = ['Extraordinary', 'Covert', 'Classified', 'Restricted', 'Mil-Spec Grade'];
 
@@ -427,11 +428,11 @@ export function CasePage({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const [count, setCount] = useState(1);
-  const [fast, setFast] = useState(() => localStorage.getItem('bubs:fast') === '1');
+  const [fast, setFast] = useState(() => readLocal('bubs:fast') === '1');
   const [recent, setRecent] = useState<RecentDrop[]>([]);
 
   useEffect(() => {
-    localStorage.setItem('bubs:fast', fast ? '1' : '0');
+    writeLocal('bubs:fast', fast ? '1' : '0');
   }, [fast]);
 
   useEffect(() => {

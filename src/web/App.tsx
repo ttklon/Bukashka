@@ -9,6 +9,7 @@ import { Coins, DropGlyph } from './components/Coins.tsx';
 import type { CaseSummary, Item, NotificationItem } from '../shared/types.ts';
 import { useCountUp } from './lib/useCountUp.ts';
 import { getVolume, setVolume } from './lib/sound.ts';
+import { readLocal, readSession, writeLocal, writeSession } from './lib/storage.ts';
 import { Sidebar } from './components/Sidebar.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { Home } from './pages/Home.tsx';
@@ -845,9 +846,9 @@ function SettingsModal() {
             {[30, 60, 120].map((value) => (
               <button
                 key={value}
-                className={`chip${(Number(localStorage.getItem(REALITY_KEY) ?? 60) || 60) === value ? ' isOn' : ''}`}
+                className={`chip${(Number(readLocal(REALITY_KEY) ?? 60) || 60) === value ? ' isOn' : ''}`}
                 onClick={() => {
-                  localStorage.setItem(REALITY_KEY, String(value));
+                  writeLocal(REALITY_KEY, String(value));
                   window.dispatchEvent(new Event('bubs:reality'));
                 }}
               >
@@ -887,11 +888,11 @@ function RealityCheck() {
   const [cycle, setCycle] = useState(0);
   const [stats, setStats] = useState<{ spent: number; loss: number } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [minutes, setMinutes] = useState(() => Number(localStorage.getItem(REALITY_KEY) ?? 60) || 60);
+  const [minutes, setMinutes] = useState(() => Number(readLocal(REALITY_KEY) ?? 60) || 60);
   const [sessionMinutes, setSessionMinutes] = useState(0);
 
   useEffect(() => {
-    const sync = () => setMinutes(Number(localStorage.getItem(REALITY_KEY) ?? 60) || 60);
+    const sync = () => setMinutes(Number(readLocal(REALITY_KEY) ?? 60) || 60);
     window.addEventListener('bubs:reality', sync);
     return () => window.removeEventListener('bubs:reality', sync);
   }, []);
@@ -901,8 +902,8 @@ function RealityCheck() {
       setOpen(false);
       return;
     }
-    const startedAt = Number(sessionStorage.getItem('bubs:session-start') ?? 0) || Date.now();
-    sessionStorage.setItem('bubs:session-start', String(startedAt));
+    const startedAt = Number(readSession('bubs:session-start') ?? 0) || Date.now();
+    writeSession('bubs:session-start', String(startedAt));
     const elapsed = Date.now() - startedAt;
     const timer = window.setTimeout(
       () => setOpen(true),
@@ -913,7 +914,7 @@ function RealityCheck() {
 
   useEffect(() => {
     if (!open) return;
-    const startedAt = Number(sessionStorage.getItem('bubs:session-start') ?? 0) || Date.now();
+    const startedAt = Number(readSession('bubs:session-start') ?? 0) || Date.now();
     setSessionMinutes(Math.max(1, Math.round((Date.now() - startedAt) / 60_000)));
     void api
       .get<{ spentToday: number; lossToday: number }>('/api/me/limits')
@@ -922,7 +923,7 @@ function RealityCheck() {
   }, [open]);
 
   const resume = () => {
-    sessionStorage.setItem('bubs:session-start', String(Date.now()));
+    writeSession('bubs:session-start', String(Date.now()));
     setOpen(false);
     setCycle((value) => value + 1);
   };
@@ -1069,11 +1070,13 @@ function Routes() {
 function AgeGate() {
   const { user, refresh, setUser, toast } = useApp();
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   if (!user || user.ageConfirmedAt) return null;
 
   const answer = async (adult: boolean) => {
     if (busy) return;
     setBusy(true);
+    setError('');
     try {
       const data = await api.post<{ ok: boolean; adult: boolean; ageConfirmedAt?: string }>('/api/me/age', { adult });
       if (adult) {
@@ -1082,7 +1085,9 @@ function AgeGate() {
       }
       await refresh();
       if (!adult) toast('Вход закрыт: играть и пополнять можно только с 18 лет', 'info');
-    } catch {
+    } catch (failure) {
+      // Тост может оказаться под оверлеем, поэтому ошибку показываем прямо в карточке.
+      setError(failure instanceof ApiError ? failure.message : 'Не получилось сохранить ответ — попробуйте ещё раз');
       toast('Не получилось сохранить ответ — попробуйте ещё раз', 'error');
     } finally {
       setBusy(false);
@@ -1108,6 +1113,11 @@ function AgeGate() {
             Нет, мне меньше
           </button>
         </div>
+        {error && (
+          <p className="modalNote ageGateError" role="alert">
+            {error}
+          </p>
+        )}
         <p className="modalNote">
           Если вам нет 18 — закройте сайт и поговорите с близкими. Телефон доверия и правила — в{' '}
           <Link to="/legal">правовой информации</Link>.

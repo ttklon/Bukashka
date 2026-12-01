@@ -185,6 +185,9 @@ npm run loadtest -- --play --users 24 --seconds 10   # открытия кейс
 `DEV_LOGIN=on` включает тестовый вход только при `NODE_ENV!=production`. Для предпросмотра владельца —
 `DEV_AUTO_LOGIN=on`: первый заход создаёт профиль `bubs_preview` с подтверждённым 18+, балансом
 `DEV_AUTO_LOGIN_BALANCE` (по умолчанию 1 000 000 капель) и историей пополнений `DEV_AUTO_LOGIN_DEPOSITS`.
+В iframe токен передаётся ещё и заголовком `X-Bubs-Token`/query `?token=`, если прокси срезает
+`Authorization`; в production query-токен не принимается. Доступ к `localStorage` в песочнице
+может быть запрещён — интерфейс это переживает и просто не сохраняет локальные настройки.
 Cookie в iframe может блокироваться, поэтому предпросмотр дополнительно использует bearer-токен в localStorage.
 
 Хранилище: по умолчанию JSON-файл (`STATE_PATH`). Postgres включается `STORE_DRIVER=postgres` +

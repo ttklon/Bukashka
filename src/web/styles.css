@@ -4866,6 +4866,11 @@ h3 {
   line-height: 1.55;
 }
 
+.ageGateCard .ageGateError {
+  color: var(--pink);
+  font-weight: 600;
+}
+
 .ageGateActions {
   display: flex;
   flex-wrap: wrap;

@@ -10,6 +10,7 @@ import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
 import { partnerPercent } from '../../shared/partner.ts';
 import { CASE_TAGS } from '../../shared/case-tags.ts';
+import { readLocal, writeLocal } from '../lib/storage.ts';
 
 type Sort = 'popular' | 'cheap' | 'rich' | 'new';
 
@@ -70,7 +71,7 @@ const FAV_KEY = 'bubs:favorites';
 
 function readFavorites(): string[] {
   try {
-    const raw = JSON.parse(localStorage.getItem(FAV_KEY) ?? '[]');
+    const raw = JSON.parse(readLocal(FAV_KEY) ?? '[]');
     return Array.isArray(raw) ? raw.filter((value) => typeof value === 'string') : [];
   } catch {
     return [];
@@ -99,7 +100,7 @@ function Onboarding() {
   const { user } = useApp();
   const economy = useEconomy();
   const [hidden, setHidden] = useState(() =>
-    Boolean(user && localStorage.getItem(`bubs:onboarding:${user.id}`) === 'done'),
+    Boolean(user && readLocal(`bubs:onboarding:${user.id}`) === 'done'),
   );
   if (!user || hidden) return null;
 
@@ -113,7 +114,7 @@ function Onboarding() {
   if (done === steps.length) return null;
 
   const dismiss = () => {
-    localStorage.setItem(`bubs:onboarding:${user.id}`, 'done');
+    writeLocal(`bubs:onboarding:${user.id}`, 'done');
     setHidden(true);
   };
 
@@ -165,7 +166,7 @@ export function Home() {
   const toggleFavorite = (id: string) => {
     setFavorites((current) => {
       const next = current.includes(id) ? current.filter((value) => value !== id) : [...current, id];
-      localStorage.setItem(FAV_KEY, JSON.stringify(next));
+      writeLocal(FAV_KEY, JSON.stringify(next));
       return next;
     });
   };

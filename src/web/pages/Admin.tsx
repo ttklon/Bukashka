@@ -7,6 +7,7 @@ import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { SupportMacros } from './SupportMacros.tsx';
 import { ErrorBoundary } from '../components/ErrorBoundary.tsx';
+import { readSession, removeSession, writeSession } from '../lib/storage.ts';
 
 /**
  * Тяжёлые секции админки грузим отдельными чанками. Это не «лениво по клику»,
@@ -39,7 +40,7 @@ const TOKEN_KEY = 'bubs:admin-token';
 const CODE_KEY = 'bubs:admin-code';
 
 /** Код 2FA читается заголовком при каждом запросе; пустая строка — сервер просит код. */
-let adminCodeValue = sessionStorage.getItem(CODE_KEY) ?? '';
+let adminCodeValue = readSession(CODE_KEY) ?? '';
 function adminHeaders(token: string): Record<string, string> {
   return { 'x-admin-token': token, ...(adminCodeValue ? { 'x-admin-code': adminCodeValue } : {}) };
 }
@@ -393,7 +394,7 @@ const ADMIN_SECTIONS = [
 
 export function Admin() {
   const { toast } = useApp();
-  const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? '');
+  const [token, setToken] = useState(() => readSession(TOKEN_KEY) ?? '');
   const [activeSection, setActiveSection] = useState<string>('admin-autopilot');
   const [input, setInput] = useState('');
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -447,7 +448,7 @@ export function Admin() {
     (error: unknown) => {
       const message = error instanceof ApiError ? error.message : 'Запрос не прошёл';
       if (error instanceof ApiError && (error.status === 401 || error.status === 503)) {
-        sessionStorage.removeItem(TOKEN_KEY);
+        removeSession(TOKEN_KEY);
         setToken('');
         setOverview(null);
       }
@@ -822,9 +823,9 @@ export function Admin() {
     const key = input.trim();
     if (!key) return;
     adminCodeValue = code.trim();
-    sessionStorage.setItem(TOKEN_KEY, key);
-    if (adminCodeValue) sessionStorage.setItem(CODE_KEY, adminCodeValue);
-    else sessionStorage.removeItem(CODE_KEY);
+    writeSession(TOKEN_KEY, key);
+    if (adminCodeValue) writeSession(CODE_KEY, adminCodeValue);
+    else removeSession(CODE_KEY);
     try {
       await api.post('/api/admin/session', { token: key, code: adminCodeValue });
     } catch (error) {
@@ -1079,7 +1080,7 @@ export function Admin() {
           <button
             className="btn btnSm"
             onClick={() => {
-              sessionStorage.removeItem(TOKEN_KEY);
+              removeSession(TOKEN_KEY);
               setToken('');
               setOverview(null);
               setUsers([]);
