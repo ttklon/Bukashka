@@ -17,8 +17,11 @@ interface Funnel {
   withdrawUsers: number;
   requestTotal: number;
   requests: Record<string, number>;
+  bundleRequests: number;
+  bundleItems: number;
+  bundleValue: number;
   conversion: number;
-  last30: { requests: number; done: number; failed: number; saleCount: number; saleValue: number };
+  last30: { requests: number; done: number; failed: number; saleCount: number; saleValue: number; bundleRequests: number };
   eta?: {
     sample: number;
     medianHours: number | null;
@@ -128,6 +131,13 @@ export function AdminWithdrawFunnel({ token }: { token: string }) {
                 {data.last30.saleCount} шт. · заявок {data.last30.requests}
               </em>
             </div>
+            <div>
+              <span>наборы на вывод</span>
+              <b>{data.bundleRequests}</b>
+              <em>
+                {data.bundleItems} предметов · {money(data.bundleValue)} · за 30 дней {data.last30.bundleRequests}
+              </em>
+            </div>
           </div>
           <div className="withdrawFunnelBuckets">
             {data.buckets.map((bucket) => (
@@ -144,7 +154,8 @@ export function AdminWithdrawFunnel({ token }: { token: string }) {
           <p className="adminHint">
             Заявок всего {data.requestTotal}: ждут {data.requests.pending ?? 0} · на проверке {data.requests.hold ?? 0} ·
             отправлено {data.requests.sent ?? 0} · выдано {data.requests.done ?? 0} · отказов {data.requests.failed ?? 0}.
-            Если доля «ниже минимума» растёт, а продажи нет — чинить текст, а не снижать минимум.
+            Наборы снимают порог без бонусов: игрок складывает дешёвые дропы в одну заявку, оценка предметов не меняется.
+            Если доля «ниже минимума» растёт, а продажи и наборы не растут — чинить текст, а не снижать минимум.
             Срок в карточке игрока берётся из медианы только после 10 выдач: на трёх заявках это случайность.
           </p>
         </>

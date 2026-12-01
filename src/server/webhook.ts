@@ -13,6 +13,8 @@
  * Пусто = проверка User-Agent выключена.
  */
 
+import { timingSafeEqual } from 'node:crypto';
+
 interface Cidr {
   version: 4 | 6;
   base: bigint;
@@ -131,4 +133,23 @@ export function checkWebhookSource(input: WebhookCheckInput): { ok: true } | { o
   }
   if (!agent) return { ok: false, reason: 'user_agent_missing' };
   return agent.toLowerCase().includes(needle) ? { ok: true } : { ok: false, reason: 'user_agent_mismatch' };
+}
+
+/**
+ * Секрет Crypto Pay нельзя держать в пути URL: прокси и журналы сохраняют путь
+ * целиком. Сравниваем заголовок `X-Crypto-Pay-Secret` за постоянное время.
+ * Пустой ожидаемый секрет = приём выключен: не превращаем забытую настройку в «пускает всех».
+ */
+export function checkWebhookSecret(
+  receivedRaw: string | undefined,
+  expectedRaw: string,
+): { ok: true } | { ok: false; reason: 'secret_not_configured' | 'secret_missing' | 'secret_mismatch' } {
+  const expected = (expectedRaw ?? '').trim();
+  if (!expected) return { ok: false, reason: 'secret_not_configured' };
+  const received = (receivedRaw ?? '').trim();
+  if (!received) return { ok: false, reason: 'secret_missing' };
+  const a = Buffer.from(received);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return { ok: false, reason: 'secret_mismatch' };
+  return timingSafeEqual(a, b) ? { ok: true } : { ok: false, reason: 'secret_mismatch' };
 }

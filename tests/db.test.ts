@@ -96,6 +96,8 @@ test('postgres-бэкенд сохраняет только изменённые
   snapshot.sessions['tok-1'] = {
     userId: user.id,
     createdAt: new Date().toISOString(),
+    ip: '85.12.*.*',
+    userAgent: 'Chrome · Windows',
     lastSeenAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
   };
@@ -115,6 +117,8 @@ test('postgres-бэкенд сохраняет только изменённые
   assert.equal(loaded.users[0].name, 'Аня');
   assert.equal(loaded.users[0].balance, 1000);
   assert.equal(loaded.sessions['tok-1']?.userId, 'u-1');
+  assert.equal(loaded.sessions['tok-1']?.ip, '85.12.*.*');
+  assert.equal(loaded.sessions['tok-1']?.userAgent, 'Chrome · Windows');
   assert.ok(loaded.sessions['tok-1']?.expiresAt);
   assert.equal(loaded.seeds['u-1'], 'seed-1');
   assert.equal(await backend.ping?.(), true);

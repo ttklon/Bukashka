@@ -10,6 +10,8 @@ export interface FunnelItem {
 export interface FunnelWithdrawal {
   status: 'pending' | 'hold' | 'sent' | 'done' | 'cancelled' | 'failed';
   value: number;
+  /** Сколько предметов в заявке; старые заявки без поля считаются одним. */
+  items?: number;
   createdAt: string;
 }
 
@@ -37,8 +39,19 @@ export interface WithdrawFunnel {
   withdrawUsers: number;
   requestTotal: number;
   requests: Record<string, number>;
+  /** Заявки-наборы: сколько их, сколько предметов и какая стоимость выведена. */
+  bundleRequests: number;
+  bundleItems: number;
+  bundleValue: number;
   conversion: number;
-  last30: { requests: number; done: number; failed: number; saleCount: number; saleValue: number };
+  last30: {
+    requests: number;
+    done: number;
+    failed: number;
+    saleCount: number;
+    saleValue: number;
+    bundleRequests: number;
+  };
   minValue: number;
   sellbackRate: number;
 }
@@ -67,10 +80,14 @@ export function buildWithdrawFunnel(
   let stuckGross = 0;
   let withdrawUsers = 0;
   let requestTotal = 0;
+  let bundleRequests = 0;
+  let bundleItems = 0;
+  let bundleValue = 0;
   const requests: Record<string, number> = { pending: 0, hold: 0, sent: 0, done: 0, cancelled: 0, failed: 0 };
   let last30Requests = 0;
   let last30Done = 0;
   let last30Failed = 0;
+  let last30Bundles = 0;
   let saleCount = 0;
   let saleValue = 0;
   for (const user of users) {
@@ -101,9 +118,16 @@ export function buildWithdrawFunnel(
     for (const request of withdrawals) {
       requestTotal += 1;
       requests[request.status] = (requests[request.status] ?? 0) + 1;
+      const items = Math.max(1, Math.round(Number(request.items) || 1));
+      if (items > 1) {
+        bundleRequests += 1;
+        bundleItems += items;
+        bundleValue += Math.max(0, Number(request.value) || 0);
+      }
       const at = new Date(request.createdAt).getTime();
       if (Number.isFinite(at) && at >= from) {
         last30Requests += 1;
+        if (items > 1) last30Bundles += 1;
         if (request.status === 'done') last30Done += 1;
         if (request.status === 'failed') last30Failed += 1;
       }
@@ -128,6 +152,9 @@ export function buildWithdrawFunnel(
     withdrawUsers,
     requestTotal,
     requests,
+    bundleRequests,
+    bundleItems,
+    bundleValue: Math.round(bundleValue),
     conversion: usersWithInventory ? Math.round((withdrawUsers / usersWithInventory) * 1000) / 10 : 0,
     last30: {
       requests: last30Requests,
@@ -135,6 +162,7 @@ export function buildWithdrawFunnel(
       failed: last30Failed,
       saleCount,
       saleValue: Math.round(saleValue),
+      bundleRequests: last30Bundles,
     },
     minValue,
     sellbackRate,

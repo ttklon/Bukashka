@@ -31,6 +31,12 @@ function AdminLazy({ label, children }: { label: string; children: React.ReactNo
 }
 import { insertSupportMacro } from '../../shared/support.ts';
 import { HOLD_REASONS, holdReasonView, withdrawalStatusRu } from '../../shared/withdrawals.ts';
+import {
+  withdrawalItemCount,
+  withdrawalItems,
+  withdrawalTitle,
+  withdrawalValue,
+} from '../../shared/withdraw-bundle.ts';
 import type { HoldReason } from '../../shared/types.ts';
 import { publicEconomy, type EconomyConfig } from '../../shared/economy-config.ts';
 import { resetEconomyCache } from '../lib/economy.ts';
@@ -2620,7 +2626,10 @@ export function Admin() {
                       <img src={request.item.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
                       <div className="withdrawBody">
                         <b>
-                          {request.item.item.name}
+                          {withdrawalTitle(request)}
+                          {withdrawalItemCount(request) > 1 && (
+                            <span className="badgeBundle">набор</span>
+                          )}
                           {request.vipName && request.vipTier !== 'starter' && (
                             <span className="badgeVip adminWithdrawVip" style={{ ['--vip-accent' as string]: request.vipColor }}>
                               VIP {request.vipName}
@@ -2628,8 +2637,14 @@ export function Admin() {
                           )}
                         </b>
                         <span>
-                          {request.userName} · {money(request.item.item.price)} · {when(request.createdAt)}
+                          {request.userName} · {money(withdrawalValue(request))} · {when(request.createdAt)}
                           {request.note ? ` · ${request.note}` : ''}
+                          {withdrawalItemCount(request) > 1 && (
+                            <span className="adminWithdrawItems" title={withdrawalItems(request).map((entry) => entry.item.name).join(', ')}>
+                              {' '}
+                              · {withdrawalItemCount(request)} шт. в одном оффере
+                            </span>
+                          )}
                           {request.status === 'hold' && holdReasonView(request.holdReason) && (
                             <em className="adminWithdrawHold">{holdReasonView(request.holdReason)!.label}</em>
                           )}

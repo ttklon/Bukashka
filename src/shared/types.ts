@@ -137,7 +137,13 @@ export interface PromoCode {
 
 export interface WithdrawalRequest {
   id: string;
+  /** Самый ценный предмет набора: поле остаётся для старых заявок и совместимости API. */
   item: InventoryItem;
+  /**
+   * Набор на вывод. Один предмет тоже хранится здесь; старые заявки без поля
+   * читаются через `withdrawalItems()` — сервер и UI не должны падать на истории.
+   */
+  items?: InventoryItem[];
   status: WithdrawalStatus;
   /** Заполняется только на паузе, очищается при отправке оффера. */
   holdReason?: HoldReason;
@@ -271,6 +277,46 @@ export interface User {
   crash: CrashRound | null;
   /** Последний завершённый раунд краша — чтобы после перезагрузки был результат. */
   crashLast: CrashResult | null;
+  /** Пожизненный прогресс по кейсам: витрина профиля, не влияет на шансы. */
+  caseStats?: Record<string, CaseStat>;
+  /** Последние открытия для самостоятельной проверки provably fair. */
+  fairReceipts?: FairReceipt[];
+  /** Раскрытые серверные сиды: нужны, чтобы проверить старые роллы после ротации. */
+  seedArchive?: SeedArchiveEntry[];
+}
+
+/** Прогресс игрока по конкретному кейсу; сбрасывается только вместе с профилем. */
+export interface CaseStat {
+  opens: number;
+  spent: number;
+  won: number;
+  best: number;
+  lastAt: string;
+}
+
+/**
+ * Квитанция открытия: всё, что нужно для пересчёта ролла в браузере.
+ * Серверный сид сюда не попадает — только его хеш до ротации.
+ */
+export interface FairReceipt {
+  id: string;
+  at: string;
+  game: 'case';
+  caseId: string;
+  caseName: string;
+  itemId: string;
+  itemName: string;
+  itemPrice: number;
+  roll: string;
+  nonce: number;
+  clientSeed: string;
+  serverSeedHash: string;
+}
+
+export interface SeedArchiveEntry {
+  hash: string;
+  seed: string;
+  at: string;
 }
 
 export interface CrashRound {

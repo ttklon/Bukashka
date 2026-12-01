@@ -24,6 +24,28 @@ test('воронка: застрявшая стоимость и корзины 
   assert.equal(funnel.conversion, 50);
 });
 
+test('воронка: наборы считаются отдельно от одиночных заявок', () => {
+  const funnel = buildWithdrawFunnel(
+    [
+      {
+        inventory: [],
+        withdrawals: [
+          { status: 'done', value: 240, items: 3, createdAt: '2026-11-29T10:00:00Z' },
+          { status: 'pending', value: 120, items: 1, createdAt: '2026-11-29T11:00:00Z' },
+          { status: 'done', value: 80, createdAt: '2026-11-01T10:00:00Z' },
+        ],
+        sales: [],
+      },
+    ],
+    { minValue: 100, sellbackRate: 0.9, now },
+  );
+  assert.equal(funnel.requestTotal, 3);
+  assert.equal(funnel.bundleRequests, 1);
+  assert.equal(funnel.bundleItems, 3);
+  assert.equal(funnel.bundleValue, 240);
+  assert.equal(funnel.last30.bundleRequests, 1);
+});
+
 test('воронка: последние 30 дней отделяют старые заявки и продажи', () => {
   const funnel = buildWithdrawFunnel(
     [

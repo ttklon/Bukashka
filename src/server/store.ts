@@ -15,6 +15,7 @@ import type {
   User,
 } from '../shared/types.ts';
 import { newClientSeed, newServerSeed, hash256 } from '../shared/rng.ts';
+import { deviceLabel, maskIp, type SessionView } from '../shared/sessions.ts';
 import { emptyQuestState, emptyRakebackState } from '../shared/rewards.ts';
 import { normalizePromoCode } from '../shared/promos.ts';
 import {
@@ -146,6 +147,9 @@ function normalizeUser(raw: User): User {
     quests: raw.quests ?? emptyQuestState(),
     rakeback: raw.rakeback ?? emptyRakebackState(),
     welcomeBonusAt: raw.welcomeBonusAt ?? null,
+    caseStats: raw.caseStats && typeof raw.caseStats === 'object' ? raw.caseStats : {},
+    fairReceipts: Array.isArray(raw.fairReceipts) ? raw.fairReceipts.slice(0, 60) : [],
+    seedArchive: Array.isArray(raw.seedArchive) ? raw.seedArchive.slice(0, 20) : [],
   };
 }
 
@@ -410,6 +414,12 @@ export function rotateSeed(user: User): { revealed: string; hash: string } {
   dirty.seeds.add(user.id);
   user.serverSeedHash = hash256(next);
   user.nonce = 0;
+  // Старый сид раскрывается навсегда: без архива квитанции открытий нельзя
+  // проверить после перезагрузки страницы или следующей ротации.
+  user.seedArchive = [
+    { hash: hash256(previous), seed: previous, at: new Date().toISOString() },
+    ...(user.seedArchive ?? []).filter((entry) => entry.hash !== hash256(previous)),
+  ].slice(0, 20);
   dirty.users.add(user.id);
   flush();
   return { revealed: previous, hash: user.serverSeedHash };
@@ -522,12 +532,17 @@ export function forgetUserSessions(userId: string): void {
   }
 }
 
-export function createSession(userId: string): string {
+export function createSession(
+  userId: string,
+  meta: { ip?: string | null; userAgent?: string | null } = {},
+): string {
   const token = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
   const now = new Date();
   sessions.set(token, {
     userId,
     createdAt: now.toISOString(),
+    ip: meta.ip ?? null,
+    userAgent: meta.userAgent ?? null,
     lastSeenAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + SESSION_TTL_MS).toISOString(),
   });
@@ -560,6 +575,40 @@ export function userBySession(token?: string): User | null {
     flush();
   }
   return users.get(session.userId) ?? null;
+}
+
+/**
+ * Список входов для владельца: токен заменён коротким id (хеш), IP маскирован,
+ * User-Agent превращён в «Chrome · Windows». Полные значения остаются на сервере.
+ */
+export function userSessionViews(userId: string, currentToken?: string): SessionView[] {
+  const now = Date.now();
+  const rows: SessionView[] = [];
+  for (const [token, session] of sessions) {
+    if (session.userId !== userId || new Date(session.expiresAt).getTime() <= now) continue;
+    rows.push({
+      id: hash256(token).slice(0, 16),
+      current: token === currentToken,
+      device: deviceLabel(session.userAgent),
+      ipMasked: maskIp(session.ip),
+      createdAt: session.createdAt,
+      lastSeenAt: session.lastSeenAt,
+      expiresAt: session.expiresAt,
+    });
+  }
+  return rows.sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeenAt.localeCompare(a.lastSeenAt));
+}
+
+/** Закрыть один вход по публичному id. Текущую сессию так не закрываем: для неё есть выход. */
+export function revokeUserSessionById(userId: string, publicId: string, currentToken?: string): boolean {
+  if (!/^[a-f0-9]{16}$/.test(publicId)) return false;
+  for (const [token, session] of sessions) {
+    if (session.userId !== userId || token === currentToken) continue;
+    if (hash256(token).slice(0, 16) !== publicId) continue;
+    dropSession(token);
+    return true;
+  }
+  return false;
 }
 
 /** Сколько живых сессий у профиля (для админки и антифрода). */

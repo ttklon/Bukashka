@@ -180,6 +180,19 @@ async function main() {
     aliceStart.balance >= 5000 && Boolean(aliceStart.ageConfirmedAt),
     `баланс ${aliceStart.balance}`,
   );
+  const sessions = await alice.get<{
+    sessions?: { id: string; current: boolean; device: string; ipMasked: string }[];
+    limit?: number;
+  }>('/api/me/sessions');
+  check(
+    'центр сессий: текущий вход виден без токена',
+    sessions.status === 200 &&
+      (sessions.data.sessions?.length ?? 0) >= 1 &&
+      sessions.data.sessions?.some((entry) => entry.current) === true &&
+      Boolean(sessions.data.sessions?.[0]?.device) &&
+      !JSON.stringify(sessions.data).includes('bubs_sid'),
+    `${sessions.data.sessions?.length ?? 0} из ${sessions.data.limit ?? '?'} · ${sessions.data.sessions?.[0]?.device ?? '—'}`,
+  );
   const withdrawalRules = await alice.get<{
     rules?: { etaHours?: number; etaSource?: string; etaSample?: number; etaConfiguredHours?: number };
     queue?: { active?: number; pending?: number };
@@ -215,6 +228,29 @@ async function main() {
     open.data.guarantee?.amount
       ? `доплата ${open.data.guarantee.amount} · флаг выставлен`
       : 'дроп выше порога · обещание сохранено',
+  );
+  const fairReceipts = await alice.get<{
+    receipts?: { itemName: string; nonce: number; roll: string; serverSeedHash: string; caseId: string }[];
+    seeds?: unknown[];
+  }>('/api/fair');
+  const receipt = fairReceipts.data.receipts?.[0];
+  check(
+    'честность: квитанция открытия сохранена',
+    fairReceipts.status === 200 &&
+      Boolean(receipt?.itemName) &&
+      receipt?.caseId === cheapest.id &&
+      (receipt?.roll.length ?? 0) === 64 &&
+      (receipt?.serverSeedHash.length ?? 0) === 64,
+    `${receipt?.itemName ?? '—'} · nonce ${receipt?.nonce ?? '?'} · сидов раскрыто ${fairReceipts.data.seeds?.length ?? 0}`,
+  );
+  const caseProgress = await alice.get<{
+    cases?: { caseId: string; opens: number; mastery?: { title: string } }[];
+  }>('/api/me/cases');
+  const progressRow = caseProgress.data.cases?.find((entry) => entry.caseId === cheapest.id);
+  check(
+    'профиль: прогресс по кейсам',
+    caseProgress.status === 200 && (progressRow?.opens ?? 0) >= 1 && Boolean(progressRow?.mastery?.title),
+    `${progressRow?.opens ?? 0} открытий · ${progressRow?.mastery?.title ?? '—'}`,
   );
   const achievements = await alice.get<{
     achievements?: { id: string; unlocked: boolean }[];
@@ -335,6 +371,52 @@ async function main() {
       bobAfterJoin.balance === bobStart.balance - cheapest.price,
     `${finished.winnerName} · банк ${totalItems} скина`,
   );
+
+  // Набор на вывод: три дешёвых дропа складываются в одну заявку.
+  const { client: bundleUser } = await login('Смоук Набор');
+  await bundleUser.post('/api/me/trade-url', {
+    tradeUrl: 'https://steamcommunity.com/tradeoffer/new/?partner=123456789&token=AbCdEf12',
+  });
+  const bundleCase = [...cases].sort((a, b) => b.price - a.price)[0] ?? cheapest;
+  const bundleOpen: InventoryItem[] = [];
+  for (let index = 0; index < 6; index += 1) {
+    const current = bundleOpen.reduce((sum, entry) => sum + entry.item.price, 0);
+    if (bundleOpen.length >= 2 && current >= 100) break;
+    const opened = await bundleUser.post<{ item: InventoryItem }>(`/api/cases/${bundleCase.id}/open`, {});
+    if (opened.status === 200) bundleOpen.push(opened.data.item);
+  }
+  const bundleValue = bundleOpen.reduce((sum, entry) => sum + entry.item.price, 0);
+  const bundle = await bundleUser.post<{
+    request?: { id: string; items?: InventoryItem[]; item: InventoryItem };
+    code?: string;
+    minValue?: number;
+  }>('/api/inventory/withdraw-bundle', { uids: bundleOpen.map((entry) => entry.uid) });
+  const bundleOk =
+    bundleValue >= 100
+      ? bundle.status === 200 && (bundle.data.request?.items?.length ?? 0) === bundleOpen.length
+      : bundle.status === 400 && bundle.data.code === 'below_minimum';
+  check(
+    'вывод: набор из нескольких предметов',
+    bundleOpen.length >= 2 && bundleOk,
+    bundleValue >= 100
+      ? `${bundleOpen.length} предметов на ${bundleValue} · заявка ${bundle.status}`
+      : `${bundleValue} < минимума · корректный отказ ${bundle.data.code ?? bundle.status}`,
+  );
+  if (bundle.status === 200 && bundle.data.request?.id && ADMIN_TOKEN) {
+    const rejected = await new Client().post(
+      `/api/admin/withdrawals/${bundle.data.request.id}/status`,
+      { status: 'failed', note: 'смоук: проверка возврата набора' },
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    const returned = await me(bundleUser);
+    check(
+      'вывод: отказ возвращает все предметы набора',
+      rejected.status === 200 && returned.inventory.length === bundleOpen.length,
+      `в инвентаре ${returned.inventory.length} из ${bundleOpen.length}`,
+    );
+  } else {
+    skip('вывод: отказ возвращает все предметы набора', 'набор не создан');
+  }
 
   // Страницы сайта: SSR-шелл, заголовок и отсутствие «сборка не найдена»
   const pages = [
@@ -995,14 +1077,22 @@ async function main() {
       `групп ${experiment.data.groups?.length ?? '?'} · решение ${experiment.data.decision ?? '?'}`,
     );
 
-    const funnel = await new Client().get<{ minValue?: number; conversion?: number; usersWithInventory?: number }>(
+    const funnel = await new Client().get<{
+      minValue?: number;
+      conversion?: number;
+      usersWithInventory?: number;
+      bundleRequests?: number;
+    }>(
       '/api/admin/withdrawals/funnel',
       { 'x-admin-token': ADMIN_TOKEN },
     );
     check(
       'вывод: воронка и застрявшая стоимость',
-      funnel.status === 200 && (funnel.data.minValue ?? 0) > 0 && typeof funnel.data.conversion === 'number',
-      `минимум ${funnel.data.minValue ?? '?'} · дошли до заявки ${funnel.data.conversion ?? '?'}% · с инвентарём ${funnel.data.usersWithInventory ?? '?'}`,
+      funnel.status === 200 &&
+        (funnel.data.minValue ?? 0) > 0 &&
+        typeof funnel.data.conversion === 'number' &&
+        typeof funnel.data.bundleRequests === 'number',
+      `минимум ${funnel.data.minValue ?? '?'} · дошли до заявки ${funnel.data.conversion ?? '?'}% · с инвентарём ${funnel.data.usersWithInventory ?? '?'} · наборов ${funnel.data.bundleRequests ?? '?'}`,
     );
     const streakCsv = await fetch(`${BASE}/api/admin/streak/report.csv`, { headers: { 'x-admin-token': ADMIN_TOKEN } });
     const streakCsvText = await streakCsv.text();

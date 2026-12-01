@@ -8,6 +8,11 @@ import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
 import { holdReasonView } from '../../shared/withdrawals.ts';
+import {
+  summarizeBundle,
+  withdrawalItemCount,
+  withdrawalValue,
+} from '../../shared/withdraw-bundle.ts';
 import { withdrawalEta } from '../../shared/withdrawal-eta.ts';
 
 const WEAR_CODE: Record<string, string> = {
@@ -84,6 +89,8 @@ interface WithdrawRules {
   etaP90Hours?: number | null;
   minDeposit: number;
   kycThreshold: number;
+  bundleEnabled?: boolean;
+  bundleMaxItems?: number;
 }
 
 interface KycView {
@@ -103,6 +110,8 @@ const DEFAULT_RULES: WithdrawRules = {
   etaP90Hours: null,
   minDeposit: 0,
   kycThreshold: 0,
+  bundleEnabled: true,
+  bundleMaxItems: 10,
 };
 
 const KYC_LABEL: Record<KycView['status'], string> = {
@@ -135,6 +144,7 @@ export function Inventory() {
   const [kyc, setKyc] = useState<KycView>({ status: 'none' });
   const [kycBusy, setKycBusy] = useState(false);
   const [withdrawItem, setWithdrawItem] = useState<InventoryItem | null>(null);
+  const [withdrawBundle, setWithdrawBundle] = useState<InventoryItem[] | null>(null);
   const [withdrawTradeUrl, setWithdrawTradeUrl] = useState('');
   const [withdrawBusy, setWithdrawBusy] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
@@ -161,6 +171,17 @@ export function Inventory() {
     [user, rules.minValue],
   );
   const belowMinAmount = belowMinEntries.reduce(
+    (sum, entry) => sum + Math.floor(entry.item.price * economy.sellbackRate),
+    0,
+  );
+  const pickedBundle = summarizeBundle(pickedEntries, rules.minValue, economy.sellbackRate);
+  const withdrawItemsSelected = withdrawBundle ?? (withdrawItem ? [withdrawItem] : []);
+  const withdrawBest = withdrawItemsSelected.reduce<InventoryItem | null>(
+    (best, entry) => (!best || entry.item.price > best.item.price ? entry : best),
+    null,
+  );
+  const withdrawTotal = withdrawItemsSelected.reduce((sum, entry) => sum + entry.item.price, 0);
+  const withdrawSaleValue = withdrawItemsSelected.reduce(
     (sum, entry) => sum + Math.floor(entry.item.price * economy.sellbackRate),
     0,
   );
@@ -439,26 +460,49 @@ export function Inventory() {
   };
 
   const openWithdraw = (entry: InventoryItem) => {
+    setWithdrawBundle(null);
     setWithdrawItem(entry);
     setWithdrawTradeUrl('');
   };
 
+  const openWithdrawBundle = () => {
+    if (pickedEntries.length === 0) return;
+    setWithdrawItem(null);
+    setWithdrawBundle(pickedEntries);
+    setWithdrawTradeUrl('');
+  };
+
+  const closeWithdraw = () => {
+    setWithdrawItem(null);
+    setWithdrawBundle(null);
+  };
+
   const confirmWithdraw = async () => {
-    if (!withdrawItem) return;
+    if (!withdrawItemsSelected.length) return;
     if (!user.tradeUrl) {
       await saveTrade(withdrawTradeUrl);
       return;
     }
     setWithdrawBusy(true);
     try {
-      const data = await api.post<{ request: WithdrawalRequest }>(`/api/inventory/${withdrawItem.uid}/withdraw`);
+      const uids = withdrawItemsSelected.map((entry) => entry.uid);
+      const data = withdrawBundle
+        ? await api.post<{ request: WithdrawalRequest }>('/api/inventory/withdraw-bundle', { uids })
+        : await api.post<{ request: WithdrawalRequest }>(`/api/inventory/${uids[0]}/withdraw`);
       setRequests((current) => [data.request, ...current]);
       setUser({
         ...user,
-        inventory: user.inventory.filter((entry) => entry.uid !== withdrawItem.uid),
+        inventory: user.inventory.filter((entry) => !uids.includes(entry.uid)),
       });
-      setWithdrawItem(null);
-      toast('Заявка создана: предмет уйдёт трейд-ботом', 'ok');
+      setPicked(new Set());
+      setSelectMode(false);
+      closeWithdraw();
+      toast(
+        withdrawBundle
+          ? `Заявка на ${uids.length} предмета создана: уйдут одним трейд-оффером`
+          : 'Заявка создана: предмет уйдёт трейд-ботом',
+        'ok',
+      );
       void refresh();
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не удалось создать заявку', 'error');
@@ -469,23 +513,36 @@ export function Inventory() {
   };
 
   const sellFromWithdraw = async () => {
-    if (!withdrawItem || !user) return;
+    if (!withdrawItemsSelected.length || !user) return;
     setSellFromWithdrawBusy(true);
     try {
-      const payload = await api.post<{ balance: number }>(`/api/inventory/${withdrawItem.uid}/sell`);
-      setUser({
-        ...user,
-        balance: payload.balance,
-        inventory: user.inventory.filter((entry) => entry.uid !== withdrawItem.uid),
-      });
-      toast(`+${money(Math.floor(withdrawItem.item.price * economy.sellbackRate))} капель на баланс`, 'ok');
-      setWithdrawItem(null);
+      const uids = withdrawItemsSelected.map((entry) => entry.uid);
+      if (withdrawBundle) {
+        const payload = await api.post<{ balance: number; uids: string[] }>('/api/inventory/sell-batch', { uids });
+        setUser({
+          ...user,
+          balance: payload.balance,
+          inventory: user.inventory.filter((entry) => !payload.uids.includes(entry.uid)),
+        });
+        toast(`+${money(withdrawSaleValue)} капель на баланс`, 'ok');
+      } else {
+        const payload = await api.post<{ balance: number }>(`/api/inventory/${uids[0]}/sell`);
+        setUser({
+          ...user,
+          balance: payload.balance,
+          inventory: user.inventory.filter((entry) => entry.uid !== uids[0]),
+        });
+        toast(`+${money(withdrawSaleValue)} капель на баланс`, 'ok');
+      }
+      setPicked(new Set());
+      setSelectMode(false);
+      closeWithdraw();
       void refresh();
     } catch (error) {
       toast(
         error instanceof ApiError && error.code === 'unauthorized'
           ? 'Сессия истекла — войдите заново'
-          : 'Не удалось продать предмет',
+          : 'Не удалось продать предметы',
         'error',
       );
       void refresh();
@@ -505,7 +562,9 @@ export function Inventory() {
     }
   };
 
-  const activeRequests = requests.filter((entry) => entry.status === 'pending' || entry.status === 'sent');
+  const activeRequests = requests.filter(
+    (entry) => entry.status === 'pending' || entry.status === 'hold' || entry.status === 'sent',
+  );
   const noTradeUrl = !user.tradeUrl;
   const etaFor = (request: WithdrawalRequest) =>
     withdrawalEta({
@@ -665,9 +724,14 @@ export function Inventory() {
               <li className={`withdrawRow status-${request.status}`} key={request.id}>
                 <img src={request.item.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
                 <div className="withdrawBody">
-                  <b>{shortName(request.item.item.name)}</b>
+                  <b>
+                    {shortName(request.item.item.name)}
+                    {withdrawalItemCount(request) > 1 && (
+                      <em className="withdrawBundleBadge">набор · {withdrawalItemCount(request)} шт.</em>
+                    )}
+                  </b>
                   <span>
-                    {money(request.item.item.price)} капель · создана {when(request.createdAt)}
+                    {money(withdrawalValue(request))} капель · создана {when(request.createdAt)}
                     {request.note ? ` · ${request.note}` : ''}
                     {request.status === 'hold' && holdReasonView(request.holdReason) && (
                       <em className="withdrawHold">
@@ -799,6 +863,25 @@ export function Inventory() {
               : `Отметьте предметы — продадим за ${Math.round(economy.sellbackRate * 100)}% цены рынка`}
           </span>
           <div className="invBulkActions">
+            {picked.size > 0 && !pickedBundle.enough && (
+              <span className="invBulkHint">До вывода: {money(pickedBundle.gap)}</span>
+            )}
+            <button
+              className="btn btnSm btnPrimary"
+              onClick={openWithdrawBundle}
+              disabled={!pickedBundle.enough || rules.bundleEnabled === false || picked.size > (rules.bundleMaxItems ?? 10)}
+              title={
+                rules.bundleEnabled === false
+                  ? 'Вывод набором временно выключен'
+                  : picked.size > (rules.bundleMaxItems ?? 10)
+                    ? `В наборе максимум ${rules.bundleMaxItems ?? 10} предметов`
+                    : pickedBundle.enough
+                      ? `Вывести ${picked.size} предмета одним трейд-оффером`
+                      : `Набор стоит ${money(pickedBundle.value)} из ${money(rules.minValue)} капель`
+              }
+            >
+              <Send size={13} /> Вывести выбранное
+            </button>
             {belowMinEntries.length > 0 && (
               <button
                 className="btn btnSm"
@@ -1126,36 +1209,51 @@ export function Inventory() {
         </div>
       </section>
 
-      {withdrawItem && (
+      {withdrawItemsSelected.length > 0 && withdrawBest && (
         <div
           className="overlay"
           role="dialog"
           aria-modal="true"
-          aria-label="Вывод предмета"
+          aria-label={withdrawBundle ? 'Вывод набора' : 'Вывод предмета'}
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setWithdrawItem(null);
+            if (event.target === event.currentTarget) closeWithdraw();
           }}
         >
           <div className="modalCard withdrawModal">
             <div className="modalHead">
               <div>
-                <h2>Вывод в Steam</h2>
-                <p className="modalSub">Заявку обработает трейд-бот. Предмет уходит по вашей Trade-ссылке.</p>
+                <h2>{withdrawBundle ? 'Вывод набора' : 'Вывод в Steam'}</h2>
+                <p className="modalSub">
+                  {withdrawBundle
+                    ? `${withdrawItemsSelected.length} предмета на ${money(withdrawTotal)} капель уйдут одним трейд-оффером по вашей Trade-ссылке.`
+                    : 'Заявку обработает трейд-бот. Предмет уходит по вашей Trade-ссылке.'}
+                </p>
               </div>
-              <button className="closeBtn" onClick={() => setWithdrawItem(null)} aria-label="Закрыть">
+              <button className="closeBtn" onClick={closeWithdraw} aria-label="Закрыть">
                 <X size={17} />
               </button>
             </div>
 
             <div
               className="withdrawPreview"
-              style={{ ['--tier' as string]: RARITY_TINT[withdrawItem.item.rarity] }}
+              style={{ ['--tier' as string]: RARITY_TINT[withdrawBest.item.rarity] }}
             >
-              <img loading="lazy" decoding="async" src={withdrawItem.item.image} alt={withdrawItem.item.name} referrerPolicy="no-referrer" />
+              <img loading="lazy" decoding="async" src={withdrawBest.item.image} alt={withdrawBest.item.name} referrerPolicy="no-referrer" />
               <div>
-                <span className="resultKicker">{RARITY_RU[withdrawItem.item.rarity]}</span>
-                <b>{shortName(withdrawItem.item.name)}</b>
-                <Coins value={withdrawItem.item.price} size={12} />
+                <span className="resultKicker">
+                  {withdrawBundle ? `Набор · ${withdrawItemsSelected.length} шт.` : RARITY_RU[withdrawBest.item.rarity]}
+                </span>
+                <b>{shortName(withdrawBest.item.name)}</b>
+                <Coins value={withdrawTotal} size={12} />
+                {withdrawBundle && (
+                  <small className="withdrawBundleNames">
+                    {withdrawItemsSelected
+                      .slice(1, 4)
+                      .map((entry) => shortName(entry.item.name))
+                      .join(' · ')}
+                    {withdrawItemsSelected.length > 4 ? ` · ещё ${withdrawItemsSelected.length - 4}` : ''}
+                  </small>
+                )}
               </div>
             </div>
 
@@ -1164,9 +1262,9 @@ export function Inventory() {
                 {user.tradeUrl ? <Check size={14} /> : <X size={14} />}
                 Trade-ссылка {user.tradeUrl ? 'сохранена' : 'не указана'}
               </li>
-              <li className={withdrawItem.item.price >= rules.minValue ? 'ok' : 'bad'}>
-                {withdrawItem.item.price >= rules.minValue ? <Check size={14} /> : <X size={14} />}
-                Минимум {money(rules.minValue)} капель: у предмета {money(withdrawItem.item.price)}
+              <li className={withdrawTotal >= rules.minValue ? 'ok' : 'bad'}>
+                {withdrawTotal >= rules.minValue ? <Check size={14} /> : <X size={14} />}
+                Минимум {money(rules.minValue)} капель: в наборе {money(withdrawTotal)}
               </li>
               <li className={activeRequests.length < rules.maxActive ? 'ok' : 'bad'}>
                 {activeRequests.length < rules.maxActive ? <Check size={14} /> : <X size={14} />}
@@ -1178,7 +1276,7 @@ export function Inventory() {
                   Пополнено {money(user.depositedTotal)} из {money(rules.minDeposit)}
                 </li>
               )}
-              {rules.kycThreshold > 0 && withdrawItem.item.price >= rules.kycThreshold && (
+              {rules.kycThreshold > 0 && withdrawTotal >= rules.kycThreshold && (
                 <li className={kyc.status === 'verified' ? 'ok' : 'bad'}>
                   {kyc.status === 'verified' ? <Check size={14} /> : <X size={14} />}
                   Проверка личности: {KYC_LABEL[kyc.status]} (нужна от {money(rules.kycThreshold)})
@@ -1186,13 +1284,15 @@ export function Inventory() {
               )}
             </ul>
 
-            {withdrawItem.item.price < rules.minValue ? (
+            {withdrawTotal < rules.minValue ? (
               <div className="withdrawAlternative">
                 <p>
-                  До минимума вывода не хватает {money(Math.max(0, rules.minValue - withdrawItem.item.price))} капель.
-                  Этот предмет нельзя вывести, но можно продать за{' '}
-                  <b>{money(Math.floor(withdrawItem.item.price * economy.sellbackRate))}</b> капель: они останутся на
-                  балансе и помогут добрать минимум следующим дропом.
+                  До минимума вывода не хватает {money(Math.max(0, rules.minValue - withdrawTotal))} капель.
+                  {withdrawBundle
+                    ? ' Добавьте к набору ещё предметы или продайте выбранные на баланс:'
+                    : ' Этот предмет нельзя вывести, но можно продать на баланс:'}
+                  {' '}
+                  <b>{money(withdrawSaleValue)}</b> капель останутся на балансе и помогут добрать минимум.
                 </p>
                 <button
                   className="btn btnBlock"
@@ -1201,7 +1301,7 @@ export function Inventory() {
                 >
                   {sellFromWithdrawBusy
                     ? 'Продаём…'
-                    : `Продать за ${money(Math.floor(withdrawItem.item.price * economy.sellbackRate))} капель`}
+                    : `Продать ${withdrawBundle ? 'выбранное' : 'предмет'} за ${money(withdrawSaleValue)} капель`}
                 </button>
               </div>
             ) : noTradeUrl ? (
@@ -1230,22 +1330,27 @@ export function Inventory() {
                 onClick={() => void confirmWithdraw()}
                 disabled={
                   withdrawBusy ||
-                  withdrawItem.item.price < rules.minValue ||
+                  withdrawTotal < rules.minValue ||
                   activeRequests.length >= rules.maxActive ||
-                  (kycBlocked && withdrawItem.item.price >= rules.kycThreshold)
+                  (kycBlocked && withdrawTotal >= rules.kycThreshold)
                 }
               >
-                {withdrawBusy ? 'Создаём заявку…' : 'Отправить заявку на вывод'}
+                {withdrawBusy
+                  ? 'Создаём заявку…'
+                  : withdrawBundle
+                    ? `Отправить ${withdrawItemsSelected.length} предмета на вывод`
+                    : 'Отправить заявку на вывод'}
               </button>
             )}
 
             <p className="modalNote">
-              Скин придёт с Trade Protection Valve на 7 дней: пользоваться можно сразу, обменивать — после. Минимум и
+              Скины придут с Trade Protection Valve на 7 дней: пользоваться можно сразу, обменивать — после. Минимум и
               лимиты заданы в окружении сервера, поэтому правила одинаковы для всех.
             </p>
           </div>
         </div>
       )}
+
     </div>
   );
 }

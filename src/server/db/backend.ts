@@ -16,6 +16,9 @@ import type { AuditEntry, Battle, DropEvent, Invoice, PromoCode, SkinDeposit, Ti
 export interface SessionRecord {
   userId: string;
   createdAt: string;
+  /** Маска IP и подпись устройства — только для центра сессий, не для публичного профиля. */
+  ip?: string | null;
+  userAgent?: string | null;
   lastSeenAt: string;
   expiresAt: string;
 }
@@ -216,10 +219,11 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
     );
   const upsertSession = (client: Queryable, token: string, session: SessionRecord) =>
     client.query(
-      `insert into sessions (token, user_id, created_at, expires_at) values ($1, $2, $3::timestamptz, $4::timestamptz)
+      `insert into sessions (token, user_id, created_at, expires_at, ip, user_agent)
+       values ($1, $2, $3::timestamptz, $4::timestamptz, $5, $6)
        on conflict (token) do update set user_id = excluded.user_id, created_at = excluded.created_at,
-         expires_at = excluded.expires_at`,
-      [token, session.userId, session.createdAt, session.expiresAt],
+         expires_at = excluded.expires_at, ip = excluded.ip, user_agent = excluded.user_agent`,
+      [token, session.userId, session.createdAt, session.expiresAt, session.ip ?? null, session.userAgent ?? null],
     );
   const upsertSeed = (client: Queryable, userId: string, seed: string) =>
     client.query(
@@ -292,7 +296,7 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
     async load() {
       const [users, sessions, seeds, invoices, deposits, tickets, battles, promos, feed, audit, settings] = await Promise.all([
         pool.query('select doc from users'),
-        pool.query('select token, user_id, created_at, expires_at from sessions'),
+        pool.query('select token, user_id, created_at, expires_at, ip, user_agent from sessions'),
         pool.query('select user_id, seed from server_seeds'),
         pool.query('select doc from invoices'),
         pool.query('select doc from skin_deposits'),
@@ -311,6 +315,8 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
             {
               userId: String(row.user_id),
               createdAt: row.created_at ? new Date(String(row.created_at)).toISOString() : new Date().toISOString(),
+              ip: row.ip ? String(row.ip) : null,
+              userAgent: row.user_agent ? String(row.user_agent) : null,
               lastSeenAt: row.created_at ? new Date(String(row.created_at)).toISOString() : new Date().toISOString(),
               expiresAt: row.expires_at
                 ? new Date(String(row.expires_at)).toISOString()
@@ -416,7 +422,7 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
      */
     async loadSession(token) {
       const result = await pool.query(
-        `select s.user_id, s.created_at, s.expires_at, u.doc
+        `select s.user_id, s.created_at, s.expires_at, s.ip, s.user_agent, u.doc
            from sessions s join users u on u.id = s.user_id
           where s.token = $1 and s.expires_at > now()`,
         [token],
@@ -432,6 +438,8 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
         session: {
           userId: String(row.user_id),
           createdAt: created.toISOString(),
+          ip: row.ip ? String(row.ip) : null,
+          userAgent: row.user_agent ? String(row.user_agent) : null,
           lastSeenAt: new Date().toISOString(),
           expiresAt: expires.toISOString(),
         },

@@ -21,6 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { AchievementCategory, AchievementView } from '../../shared/achievements.ts';
+import { sessionLimitRu, type SessionView } from '../../shared/sessions.ts';
 import { levelProgress } from '../../shared/level.ts';
 import { referralLink } from '../../shared/partner.ts';
 import { api, ApiError } from '../lib/api.ts';
@@ -61,6 +62,21 @@ interface AchievementPayload {
   total: number;
   next: AchievementView | null;
   facts: AchievementFacts;
+}
+
+interface CaseProgressRow {
+  caseId: string;
+  name: string;
+  opens: number;
+  spent: number;
+  won: number;
+  best: number;
+  lastAt: string;
+  mastery: {
+    title: string;
+    progress: number;
+    next: { title: string; opens: number; left: number } | null;
+  };
 }
 
 interface ReferralSummary {
@@ -120,6 +136,10 @@ export function Profile() {
   const [publicOn, setPublicOn] = useState(Boolean(user?.publicProfile));
   const [publicBusy, setPublicBusy] = useState(false);
   const [streakBusy, setStreakBusy] = useState(false);
+  const [caseRows, setCaseRows] = useState<CaseProgressRow[]>([]);
+  const [sessions, setSessions] = useState<SessionView[]>([]);
+  const [sessionLimit, setSessionLimit] = useState(20);
+  const [sessionBusy, setSessionBusy] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) {
@@ -148,6 +168,45 @@ export function Profile() {
   useEffect(() => {
     setPublicOn(Boolean(user?.publicProfile));
   }, [user?.publicProfile]);
+
+  useEffect(() => {
+    if (!user) {
+      setCaseRows([]);
+      setSessions([]);
+      return;
+    }
+    let alive = true;
+    void api
+      .get<{ cases: CaseProgressRow[] }>('/api/me/cases')
+      .then((payload) => {
+        if (alive) setCaseRows(payload.cases);
+      })
+      .catch(() => undefined);
+    void api
+      .get<{ sessions: SessionView[]; limit: number }>('/api/me/sessions')
+      .then((payload) => {
+        if (!alive) return;
+        setSessions(payload.sessions);
+        setSessionLimit(payload.limit);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [user?.id]);
+
+  const revokeSession = async (id: string) => {
+    setSessionBusy(id);
+    try {
+      const payload = await api.post<{ sessions: SessionView[] }>(`/api/me/sessions/${id}/revoke`);
+      setSessions(payload.sessions);
+      toast('Вход закрыт: на этом устройстве понадобится новый вход', 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Не удалось закрыть вход', 'error');
+    } finally {
+      setSessionBusy(null);
+    }
+  };
 
   const progress = useMemo(() => levelProgress(user?.xp ?? 0), [user?.xp]);
   const link = referral && typeof window !== 'undefined' ? referralLink(window.location.origin, referral.code) : '';
@@ -397,6 +456,41 @@ export function Profile() {
         </div>
       </div>
 
+      {caseRows.length > 0 && (
+        <section className="profilePanel caseMasteryPanel" aria-labelledby="profile-cases-title">
+          <div className="profileSectionHead">
+            <div>
+              <span className="eyebrow">Ваши кейсы</span>
+              <h2 id="profile-cases-title">Звания по открытиям</h2>
+            </div>
+            <span className="profileAchCount">{caseRows.length}</span>
+          </div>
+          <p className="profileHint">
+            Звание растёт от числа открытий кейса и не меняет шансы. Это отметка прогресса, а не бонус.
+          </p>
+          <div className="caseMasteryGrid">
+            {caseRows.slice(0, 6).map((row) => (
+              <article className="caseMasteryCard" key={row.caseId}>
+                <div className="caseMasteryHead">
+                  <b>{row.name}</b>
+                  <span>{row.mastery.title}</span>
+                </div>
+                <div className="caseMasteryBar" aria-hidden="true">
+                  <i style={{ width: `${Math.round(row.mastery.progress * 100)}%` }} />
+                </div>
+                <small>
+                  {row.opens} открытий
+                  {row.mastery.next
+                    ? ` · до «${row.mastery.next.title}» ${row.mastery.next.left}`
+                    : ' · максимум'}
+                </small>
+                <em>лучший дроп {money(row.best)}</em>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="profileAchievements" aria-labelledby="profile-achievements-title">
         <div className="profileSectionHead">
           <div>
@@ -556,6 +650,46 @@ export function Profile() {
                   </>
                 )}
               </div>
+            </div>
+
+            <div className="profileSessions">
+              <div className="profileSessionsHead">
+                <b>Входы в аккаунт</b>
+                <span>{sessionLimitRu(sessions.length, sessionLimit)}</span>
+              </div>
+              {sessions.length === 0 ? (
+                <p className="profileHint">Список входов загрузится вместе с профилем.</p>
+              ) : (
+                <ul>
+                  {sessions.slice(0, 8).map((entry) => (
+                    <li key={entry.id}>
+                      <div>
+                        <b>
+                          {entry.device}
+                          {entry.current && <em>это устройство</em>}
+                        </b>
+                        <span>
+                          {entry.ipMasked} · активность {when(entry.lastSeenAt)}
+                        </span>
+                      </div>
+                      {!entry.current && (
+                        <button
+                          className="btn btnSm"
+                          onClick={() => void revokeSession(entry.id)}
+                          disabled={sessionBusy === entry.id}
+                        >
+                          {sessionBusy === entry.id ? 'Закрываем…' : 'Закрыть'}
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {sessions.length > 0 && (
+                <p className="profileHint">
+                  Если устройство не узнаёте — закройте вход и смените пароль Steam. Мы не показываем полный IP и токен.
+                </p>
+              )}
             </div>
 
             <button className="profileLogoutAll" onClick={() => void logoutAll()} disabled={busy}>

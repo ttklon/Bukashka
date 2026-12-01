@@ -116,8 +116,9 @@
   предметов и подтверждение обмена в админке — предметы попадают в инвентарь только после проверки.
 - **Ответственная игра**: дневной лимит трат и отдельный лимит проигрыша (траты минус продажи, по UTC),
   пауза 24 ч / 7 / 30 дней / 6 месяцев без досрочного снятия, блокировка игры и пополнений на время паузы.
-- **Проверка реальности**: раз в 30/60/120 минут (настройка в профиле) окно показывает время на сайте, траты и
-  проигрыш за день и предлагает паузу на сутки; отказы по лимитам считаются в `/metrics`.
+- **Без авто-напоминаний**: сайт не прерывает игру окнами «проверка реальности» и часовыми тостами.
+  Лимиты трат/проигрыша, пауза и самоисключение — только ручные разделы профиля и инвентаря;
+  отказы по лимитам считаются в `/metrics`.
 - **KYC-порог**: вывод предметов дороже `KYC_THRESHOLD` требует ручной проверки личности — заявка из профиля,
   решение в админке, уведомление и аудит; мелкие предметы по-прежнему продаются на баланс.
 - **Леджер**: каждая операция с балансом пишется строкой с остатком — видно в профиле и в истории.
@@ -179,7 +180,8 @@ npm run loadtest -- --play --users 24 --seconds 10   # открытия кейс
 
 Переменные окружения: `PORT`,`HOST`,`STATE_PATH`,`LOG_LEVEL`,`PUBLIC_URL`,`STEAM_REALM`,`STEAM_API_KEY`,
 `YOOKASSA_SHOP_ID`,`YOOKASSA_SECRET_KEY`,`ADMIN_TOKEN`,`ADMIN_NAME`,`UPGRADE_EDGE`,`WITHDRAW_MIN`,
-`WITHDRAW_MAX_ACTIVE`,`WITHDRAW_HOLD_HOURS`,`WITHDRAW_ETA_HOURS`,`WITHDRAW_ETA_MODE`,`WITHDRAW_MIN_DEPOSIT`,`INGEST_PORT`,`ADMIN_TOTP_SECRET`,
+`WITHDRAW_MAX_ACTIVE`,`WITHDRAW_HOLD_HOURS`,`WITHDRAW_ETA_HOURS`,`WITHDRAW_ETA_MODE`,`WITHDRAW_MIN_DEPOSIT`,
+`WITHDRAW_BUNDLE_ENABLED`,`WITHDRAW_BUNDLE_MAX`,`CRYPTO_PAY_WEBHOOK_SECRET`,`CRYPTO_PAY_WEBHOOK_LEGACY_PATH`,`INGEST_PORT`,`ADMIN_TOTP_SECRET`,
 `PLINKO_EDGE`,`DICE_EDGE`,`CRASH_EDGE`,`DEPOSIT_BONUS_PERCENT`,`DEPOSIT_BONUS_MAX`,`YOOKASSA_WEBHOOK_IPS`,`YOOKASSA_WEBHOOK_UA`,`TRUST_PROXY`,`BATTLE_COUNTDOWN_MS`,`BATTLE_STEP_MS`,`COMPRESSION`,`STORE_DRIVER`,`DATABASE_URL`,`DATABASE_POOL`,`DATABASE_SSL`,`REDIS_URL`,`REDIS_CHANNEL`,`SSE_MAX_CLIENTS`,`SSE_MAX_PER_IP`,`SSE_MAX_BUFFERED`,
 `TELEGRAM_BOT_TOKEN`,`TELEGRAM_CHAT_ID`,`OWNER_WEBHOOK_URL`,`OWNER_DIGEST_HOUR`,`REFERRAL_IP_GUARD`.
 `DEV_LOGIN=on` включает тестовый вход только при `NODE_ENV!=production`. Для предпросмотра владельца —

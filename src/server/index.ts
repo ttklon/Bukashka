@@ -16,6 +16,7 @@ import type {
   DepositItem,
   DropEvent,
   HistoryEntry,
+  InventoryItem,
   NotificationItem,
   OpenResult,
   Ticket,
@@ -26,6 +27,8 @@ import type {
   Wear,
   WithdrawalRequest,
   WithdrawalStatus,
+  CaseStat,
+  FairReceipt,
 } from '../shared/types.ts';
 import {
   canonicalItem,
@@ -65,6 +68,15 @@ import { csvCell, csvText } from '../shared/csv.ts';
 import type { PublicProfileView } from '../shared/public-profile.ts';
 import type { PublicStatus, ServiceComponent } from '../shared/status.ts';
 import { canTransitionWithdrawal, holdReasonView, normalizeHoldReason } from '../shared/withdrawals.ts';
+import {
+  summarizeBundle,
+  withdrawalItemCount,
+  withdrawalItems,
+  withdrawalTitle,
+  withdrawalValue,
+} from '../shared/withdraw-bundle.ts';
+import { caseMastery } from '../shared/case-mastery.ts';
+import { maskIp } from '../shared/sessions.ts';
 import { buildWithdrawFunnel, withdrawFunnelAlert } from '../shared/withdraw-funnel.ts';
 import {
   DEFAULT_SUPPORT_MACROS,
@@ -197,7 +209,9 @@ import {
   userById,
   userBySession,
   userBySteamId,
+  userSessionViews,
   userSessionsCount,
+  revokeUserSessionById,
 } from './store.ts';
 import {
   MINES,
@@ -315,7 +329,7 @@ import {
   type RaceConfig,
   type RaceResult,
 } from '../shared/race.ts';
-import { checkWebhookSource, parseAllowlist } from './webhook.ts';
+import { checkWebhookSecret, checkWebhookSource, parseAllowlist } from './webhook.ts';
 import { fetchSteamInventory } from './steam.ts';
 import { totpSecretFrom, verifyTotp } from './totp.ts';
 
@@ -369,7 +383,14 @@ const counters = {
   economyUpdates: 0,
   raceSettlements: 0,
   racePrizeTotal: 0,
-  webhookRejected: { ip_not_allowed: 0, user_agent_missing: 0, user_agent_mismatch: 0 } as Record<string, number>,
+  webhookRejected: {
+    ip_not_allowed: 0,
+    user_agent_missing: 0,
+    user_agent_mismatch: 0,
+    cryptopay_secret_not_configured: 0,
+    cryptopay_secret_missing: 0,
+    cryptopay_secret_mismatch: 0,
+  } as Record<string, number>,
   ageBlocks: 0,
   providerErrors: {} as Record<string, number>,
 };
@@ -831,6 +852,19 @@ function requestSessionToken(req: {
   return bearer || previewToken || queryToken || req.cookies?.[SESSION_COOKIE];
 }
 
+/** Метаданные нового входа: только маска IP и UA, без токена. */
+function sessionMeta(req: {
+  ip?: string;
+  headers?: Record<string, unknown>;
+}): { ip: string | null; userAgent: string | null } {
+  const agent = req.headers?.['user-agent'];
+  return {
+    // В БД и в UI попадает только маска: полный IP не нужен даже для «узнать устройство».
+    ip: req.ip ? maskIp(req.ip) : null,
+    userAgent: typeof agent === 'string' ? agent.slice(0, 300) : null,
+  };
+}
+
 function currentUser(req: {
   cookies: Record<string, string | undefined>;
   headers?: Record<string, unknown>;
@@ -919,7 +953,7 @@ if (DEV_AUTO_LOGIN) {
       user.depositedTotal = Math.max(user.depositedTotal, DEV_PREVIEW_DEPOSITS);
       updateUser(user);
     }
-    const token = createSession(user.id);
+    const token = createSession(user.id, sessionMeta(req));
     await flushNow();
     reply.setCookie(SESSION_COOKIE, token, {
       path: '/',
@@ -981,7 +1015,7 @@ app.post('/api/auth/dev', async (req, reply) => {
   }
   if (!previewUser) grantWelcomeBonus(user);
   dropSession(requestSessionToken(req));
-  const token = createSession(user.id);
+  const token = createSession(user.id, sessionMeta(req));
   // Сессия должна лежать в общей БД до ответа: на неё может прийти запрос на другую реплику.
   await flushNow();
   reply.setCookie(SESSION_COOKIE, token, {
@@ -1015,6 +1049,37 @@ app.post('/api/me/logout-all', async (req, reply) => {
     detail: `закрыто сессий: ${dropped}`,
   });
   return { ok: true, dropped };
+});
+
+/** Центр сессий: владелец видит свои входы и может закрыть лишние, не меняя пароль Steam. */
+app.get('/api/me/sessions', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const token = requestSessionToken(req);
+  return { sessions: userSessionViews(user.id, token), limit: 20 };
+});
+
+app.post('/api/me/sessions/:id/revoke', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = req.params as { id: string };
+  const token = requestSessionToken(req);
+  const current = userSessionViews(user.id, token).find((entry) => entry.id === id);
+  if (current?.current) {
+    return reply.status(400).send({ error: 'Это текущий вход. Для выхода используйте кнопку «Выйти».', code: 'current_session' });
+  }
+  if (!revokeUserSessionById(user.id, id, token)) {
+    return reply.status(404).send({ error: 'Вход уже закрыт или не найден', code: 'not_found' });
+  }
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: user.name,
+    action: 'session_revoked',
+    target: user.id.slice(0, 8),
+    detail: `устройство ${current?.device ?? 'неизвестно'} · ${current?.ipMasked ?? 'адрес скрыт'}`,
+  });
+  return { ok: true, sessions: userSessionViews(user.id, token) };
 });
 
 /**
@@ -1154,7 +1219,7 @@ app.get('/auth/steam/callback', async (req, reply) => {
   updateUser(user);
   // Ротация сессии: старый токен не должен пережить новый вход.
   dropSession(req.cookies?.[SESSION_COOKIE]);
-  const token = createSession(user.id);
+  const token = createSession(user.id, sessionMeta(req));
   await flushNow();
   reply.setCookie(SESSION_COOKIE, token, {
     path: '/',
@@ -2720,17 +2785,14 @@ app.post('/api/wallet/webhook', async (req, reply) => {
 });
 
 /**
- * Вебхук Crypto Pay. Провайдер не подписывает запросы, поэтому секрет живёт
- * в пути (CRYPTO_PAY_WEBHOOK_SECRET), а сумму и статус мы всё равно
- * перепроверяем через getInvoices — вебхук не является источником денег.
+ * Вебхук Crypto Pay. Провайдер не подписывает запросы, поэтому секрет приходит
+ * в заголовке `X-Crypto-Pay-Secret`, а не в пути URL: путь попадает в журналы
+ * прокси. Сумму и статус всё равно перепроверяем через getInvoices.
  */
-app.post('/api/wallet/webhook/cryptopay/:secret', async (req, reply) => {
-  const secret = cryptopayWebhookSecret();
-  const received = String((req.params as { secret?: string }).secret ?? '');
-  if (!secret || received !== secret) {
-    counters.webhookRejected.ip_not_allowed = (counters.webhookRejected.ip_not_allowed ?? 0) + 1;
-    return reply.status(403).send({ ok: false, error: 'forbidden' });
-  }
+async function handleCryptoPayWebhook(
+  req: { body?: unknown },
+  reply: FastifyReply,
+) {
   const body = (req.body ?? {}) as {
     update_type?: string;
     payload?: { invoice_id?: number | string; status?: string; amount?: string | number; asset?: string; payload?: string };
@@ -2764,7 +2826,38 @@ app.post('/api/wallet/webhook/cryptopay/:secret', async (req, reply) => {
   }
   const result = settleInvoice(invoice.id);
   return reply.status(200).send({ ok: true, already: result.ok ? result.already : false });
+}
+
+function rejectCryptoWebhook(
+  reply: FastifyReply,
+  reason: 'secret_not_configured' | 'secret_missing' | 'secret_mismatch',
+) {
+  counters.webhookRejected[`cryptopay_${reason}`] =
+    (counters.webhookRejected[`cryptopay_${reason}`] ?? 0) + 1;
+  return reply.status(403).send({ ok: false, error: 'forbidden' });
+}
+
+app.post('/api/wallet/webhook/cryptopay', async (req, reply) => {
+  const check = checkWebhookSecret(
+    typeof req.headers['x-crypto-pay-secret'] === 'string' ? req.headers['x-crypto-pay-secret'] : undefined,
+    cryptopayWebhookSecret(),
+  );
+  if (!check.ok) return rejectCryptoWebhook(reply, check.reason);
+  return handleCryptoPayWebhook(req, reply);
 });
+
+/** Переходный режим для старых настроек провайдера: включается только явно. */
+if (process.env.CRYPTO_PAY_WEBHOOK_LEGACY_PATH === 'on') {
+  app.post('/api/wallet/webhook/cryptopay/:secret', async (req, reply) => {
+    const check = checkWebhookSecret(
+      (req.params as { secret?: string }).secret,
+      cryptopayWebhookSecret(),
+    );
+    if (!check.ok) return rejectCryptoWebhook(reply, check.reason);
+    req.log.warn('[webhook] секрет Crypto Pay пришёл в пути URL — переведите провайдера на заголовок');
+    return handleCryptoPayWebhook(req, reply);
+  });
+}
 
 app.get('/api/admin/invoices', async (req, reply) => {
   if (adminDenied(req, reply)) return;
@@ -3090,6 +3183,62 @@ function reelFor(caseId: string, winnerIndex: number, prize: ReturnType<typeof d
   return reel;
 }
 
+/**
+ * Пожизненный прогресс по кейсу. Хранится отдельно от истории: история обрезается,
+ * а звание не должно «сгорать» после сотни открытий.
+ */
+function bumpCaseStat(user: User, caseId: string, price: number, prizePrice: number): void {
+  const current: CaseStat = user.caseStats?.[caseId] ?? {
+    opens: 0,
+    spent: 0,
+    won: 0,
+    best: 0,
+    lastAt: new Date().toISOString(),
+  };
+  user.caseStats = {
+    ...(user.caseStats ?? {}),
+    [caseId]: {
+      opens: current.opens + 1,
+      spent: current.spent + Math.max(0, price),
+      won: current.won + Math.max(0, prizePrice),
+      best: Math.max(current.best, prizePrice),
+      lastAt: new Date().toISOString(),
+    },
+  };
+}
+
+/** Квитанция открытия: без серверного сида, только его хеш до ротации. */
+function recordFairReceipt(
+  user: User,
+  entry: {
+    uid: string;
+    obtainedAt: string;
+    caseId: string;
+    caseName: string;
+    item: { id: string; name: string; price: number };
+  },
+  roll: string,
+  nonce: number,
+  clientSeed: string,
+  serverSeedHash: string,
+): void {
+  const receipt: FairReceipt = {
+    id: entry.uid,
+    at: entry.obtainedAt,
+    game: 'case',
+    caseId: entry.caseId,
+    caseName: entry.caseName,
+    itemId: entry.item.id,
+    itemName: entry.item.name,
+    itemPrice: entry.item.price,
+    roll,
+    nonce,
+    clientSeed,
+    serverSeedHash,
+  };
+  user.fairReceipts = [receipt, ...(user.fairReceipts ?? [])].slice(0, 60);
+}
+
 app.post('/api/cases/:id/open', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
@@ -3137,6 +3286,8 @@ app.post('/api/cases/:id/open', async (req, reply) => {
   user.stats.opened += 1;
   user.stats.won += prize.price;
   user.stats.best = Math.max(user.stats.best, prize.price);
+  bumpCaseStat(user, record.id, price, prize.price);
+  recordFairReceipt(user, inventoryItem, roll, user.nonce, user.clientSeed, user.serverSeedHash);
   recordWager(user, price);
   trackAction(user, 'opens', 1);
   trackAction(user, 'bestDrop', prize.price);
@@ -3225,6 +3376,8 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
     user.stats.opened += 1;
     user.stats.won += prize.price;
     user.stats.best = Math.max(user.stats.best, prize.price);
+    bumpCaseStat(user, record.id, price, prize.price);
+    recordFairReceipt(user, inventoryItem, roll, user.nonce, user.clientSeed, user.serverSeedHash);
     bestPrize = Math.max(bestPrize, prize.price);
     addHistory(user, {
       id: inventoryItem.uid,
@@ -3435,6 +3588,12 @@ app.post('/api/inventory/sell-batch', async (req, reply) => {
 
 const WITHDRAW_MIN = Number(process.env.WITHDRAW_MIN ?? 100);
 const WITHDRAW_MAX_ACTIVE = Number(process.env.WITHDRAW_MAX_ACTIVE ?? 3);
+/** Выключатель набора: откат — `WITHDRAW_BUNDLE_ENABLED=off`, интерфейс скроет кнопку. */
+const WITHDRAW_BUNDLE_ENABLED = process.env.WITHDRAW_BUNDLE_ENABLED !== 'off';
+const WITHDRAW_BUNDLE_MAX_RAW = Number(process.env.WITHDRAW_BUNDLE_MAX ?? 10);
+const WITHDRAW_BUNDLE_MAX = Number.isFinite(WITHDRAW_BUNDLE_MAX_RAW)
+  ? Math.max(1, Math.min(10, Math.round(WITHDRAW_BUNDLE_MAX_RAW)))
+  : 10;
 const WITHDRAW_HOLD_HOURS = Number(process.env.WITHDRAW_HOLD_HOURS ?? 0);
 /** Ориентир обработки после очереди; 0 — честно «срок не обещаем». */
 const WITHDRAW_ETA_HOURS = Number(process.env.WITHDRAW_ETA_HOURS ?? 48);
@@ -3478,6 +3637,8 @@ function withdrawalRules() {
     etaBreachRate: eta.breachRate,
     minDeposit: WITHDRAW_MIN_DEPOSIT,
     kycThreshold: KYC_THRESHOLD,
+    bundleEnabled: WITHDRAW_BUNDLE_ENABLED,
+    bundleMaxItems: WITHDRAW_BUNDLE_MAX,
   };
 }
 
@@ -3498,8 +3659,13 @@ function withdrawalQueue() {
   };
 }
 
+/** Пауза — тоже активная заявка: иначе лимит можно обойти, отправив четвёртую. */
+function isActiveWithdrawal(request: { status: WithdrawalStatus }): boolean {
+  return request.status === 'pending' || request.status === 'hold' || request.status === 'sent';
+}
+
 function activeWithdrawals(user: User): number {
-  return user.withdrawals.filter((entry) => entry.status === 'pending' || entry.status === 'sent').length;
+  return user.withdrawals.filter(isActiveWithdrawal).length;
 }
 
 function historyFor(user: User, entry: HistoryEntry) {
@@ -3508,9 +3674,120 @@ function historyFor(user: User, entry: HistoryEntry) {
 }
 
 function returnWithdrawalItem(user: User, request: ActiveWithdrawal) {
-  if (!user.inventory.some((entry) => entry.uid === request.item.uid)) {
-    user.inventory.unshift({ ...request.item, caseName: request.item.caseName || 'Вывод' });
+  for (const entry of withdrawalItems(request)) {
+    if (!user.inventory.some((item) => item.uid === entry.uid)) {
+      user.inventory.unshift({ ...entry, caseName: entry.caseName || 'Вывод' });
+    }
   }
+}
+
+/**
+ * Общие правила вывода для одного предмета и набора. Ошибки отдаём до списания
+ * инвентаря, чтобы игрок видел причину и мог добрать/продать предметы.
+ */
+function validateWithdrawalSelection(
+  user: User,
+  entries: InventoryItem[],
+  reply: FastifyReply,
+): boolean {
+  if (entries.length === 0) {
+    void reply.status(400).send({ error: 'Выберите хотя бы один предмет', code: 'empty_selection' });
+    return false;
+  }
+  if (!user.tradeUrl) {
+    void reply.status(400).send({ error: 'Сначала сохраните Trade-ссылку в профиле', code: 'trade_url_required' });
+    return false;
+  }
+  const total = entries.reduce((sum, entry) => sum + entry.item.price, 0);
+  if (total < WITHDRAW_MIN) {
+    const saleValue = entries.reduce(
+      (sum, entry) => sum + Math.floor(entry.item.price * economy().sellbackRate),
+      0,
+    );
+    void reply.status(400).send({
+      error:
+        entries.length === 1
+          ? `Минимум для вывода — ${WITHDRAW_MIN} капель. Этот предмет дешевле: продайте его на баланс.`
+          : `Набор стоит ${total} капель, до минимума ${WITHDRAW_MIN} не хватает ${WITHDRAW_MIN - total}. Добавьте предметы или продайте выбранные на баланс.`,
+      code: 'below_minimum',
+      minValue: WITHDRAW_MIN,
+      gap: Math.max(0, WITHDRAW_MIN - total),
+      value: total,
+      saleValue,
+    });
+    return false;
+  }
+  if (activeWithdrawals(user) >= WITHDRAW_MAX_ACTIVE) {
+    void reply.status(429).send({
+      error: `Одновременно можно держать ${WITHDRAW_MAX_ACTIVE} заявки. Дождитесь обработки текущих.`,
+      code: 'too_many_active',
+    });
+    return false;
+  }
+  if (user.depositedTotal < WITHDRAW_MIN_DEPOSIT) {
+    void reply.status(403).send({
+      error: `Вывод открывается после пополнения на ${WITHDRAW_MIN_DEPOSIT} капель`,
+      code: 'deposit_required',
+    });
+    return false;
+  }
+  if (KYC_THRESHOLD > 0 && total >= KYC_THRESHOLD && user.kyc.status !== 'verified') {
+    void reply.status(403).send({
+      error: `Вывод от ${KYC_THRESHOLD} капель — после проверки личности. Отправьте заявку в профиле: поддержка свяжется в тикете.`,
+      code: 'kyc_required',
+    });
+    return false;
+  }
+  if (WITHDRAW_HOLD_HOURS > 0) {
+    const holdMs = WITHDRAW_HOLD_HOURS * 3_600_000;
+    const oldestLeft = entries.reduce((left, entry) => {
+      const age = Date.now() - new Date(entry.obtainedAt).getTime();
+      if (!Number.isFinite(age) || age >= holdMs) return left;
+      return Math.max(left, Math.ceil((holdMs - age) / 3_600_000));
+    }, 0);
+    if (oldestLeft > 0) {
+      void reply.status(400).send({
+        error: `В наборе есть новые предметы: вывод откроется через ${oldestLeft} ч (защита от мгновенного оборота)`,
+        code: 'item_on_hold',
+        hoursLeft: oldestLeft,
+      });
+      return false;
+    }
+  }
+  return true;
+}
+
+function createWithdrawal(user: User, entries: InventoryItem[]): ActiveWithdrawal {
+  const sorted = [...entries].sort((a, b) => b.item.price - a.item.price);
+  const total = sorted.reduce((sum, entry) => sum + entry.item.price, 0);
+  const best = sorted[0]!;
+  const now = new Date().toISOString();
+  const request: ActiveWithdrawal = {
+    id: randomUUID(),
+    item: best,
+    items: sorted,
+    status: 'pending',
+    createdAt: now,
+    updatedAt: now,
+    tradeUrl: user.tradeUrl,
+  };
+  const uids = new Set(sorted.map((entry) => entry.uid));
+  user.inventory = user.inventory.filter((item) => !uids.has(item.uid));
+  user.withdrawals.unshift(request);
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'withdraw',
+    title:
+      sorted.length === 1
+        ? `Вывод: ${best.item.name}`
+        : `Вывод набора: ${sorted.length} предмета на ${total} капель`,
+    item: best.item,
+    value: total,
+    at: now,
+    detail: sorted.length === 1 ? 'заявка создана' : `${sorted.length} предмета · заявка создана`,
+  });
+  updateUser(user);
+  return request;
 }
 
 app.post('/api/inventory/:uid/withdraw', async (req, reply) => {
@@ -3520,69 +3797,42 @@ app.post('/api/inventory/:uid/withdraw', async (req, reply) => {
   const { uid } = req.params as { uid: string };
   const entry = user.inventory.find((item) => item.uid === uid);
   if (!entry) return reply.status(404).send({ error: 'Предмет не найден в инвентаре', code: 'not_found' });
+  if (!validateWithdrawalSelection(user, [entry], reply)) return;
+  const request = createWithdrawal(user, [entry]);
+  return { request, rules: withdrawalRules() };
+});
 
-  if (!user.tradeUrl) {
-    return reply.status(400).send({ error: 'Сначала сохраните Trade-ссылку в профиле', code: 'trade_url_required' });
+/**
+ * Набор на вывод: несколько дешёвых дропов складываются в одну заявку.
+ * Это не бонус и не меняет оценку предметов — только снимает порог 100 капель
+ * для игроков, у которых много мелких скинов.
+ */
+app.post('/api/inventory/withdraw-bundle', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  if (!WITHDRAW_BUNDLE_ENABLED) {
+    return reply.status(404).send({ error: 'Вывод набором временно выключен', code: 'bundle_disabled' });
   }
-  if (entry.item.price < WITHDRAW_MIN) {
+  const { uids } = (req.body ?? {}) as { uids?: unknown };
+  if (!Array.isArray(uids)) {
+    return reply.status(400).send({ error: 'Нужен список uids', code: 'bad_uids' });
+  }
+  const unique = [...new Set(uids.map((uid) => String(uid)))].filter(Boolean);
+  if (unique.length === 0 || unique.length > WITHDRAW_BUNDLE_MAX) {
     return reply.status(400).send({
-      error: `Минимум для вывода — ${WITHDRAW_MIN} капель. Этот предмет дешевле: продайте его на баланс.`,
-      code: 'below_minimum',
-      minValue: WITHDRAW_MIN,
-      saleValue: Math.floor(entry.item.price * economy().sellbackRate),
+      error: `В одном наборе — от 1 до ${WITHDRAW_BUNDLE_MAX} предметов`,
+      code: 'bad_bundle_size',
     });
   }
-  if (activeWithdrawals(user) >= WITHDRAW_MAX_ACTIVE) {
-    return reply.status(429).send({
-      error: `Одновременно можно держать ${WITHDRAW_MAX_ACTIVE} заявки. Дождитесь обработки текущих.`,
-      code: 'too_many_active',
-    });
+  const entries = unique
+    .map((uid) => user.inventory.find((item) => item.uid === uid))
+    .filter((entry): entry is InventoryItem => Boolean(entry));
+  if (entries.length !== unique.length) {
+    return reply.status(404).send({ error: 'Один из предметов уже продан или выведен', code: 'item_missing' });
   }
-  if (user.depositedTotal < WITHDRAW_MIN_DEPOSIT) {
-    return reply.status(403).send({
-      error: `Вывод открывается после пополнения на ${WITHDRAW_MIN_DEPOSIT} капель`,
-      code: 'deposit_required',
-    });
-  }
-  if (KYC_THRESHOLD > 0 && entry.item.price >= KYC_THRESHOLD && user.kyc.status !== 'verified') {
-    return reply.status(403).send({
-      error: `Вывод от ${KYC_THRESHOLD} капель — после проверки личности. Отправьте заявку в профиле: поддержка свяжется в тикете.`,
-      code: 'kyc_required',
-    });
-  }
-  if (WITHDRAW_HOLD_HOURS > 0) {
-    const age = Date.now() - new Date(entry.obtainedAt).getTime();
-    const holdMs = WITHDRAW_HOLD_HOURS * 3_600_000;
-    if (Number.isFinite(age) && age < holdMs) {
-      const left = Math.ceil((holdMs - age) / 3_600_000);
-      return reply.status(400).send({
-        error: `Предмет новый: вывод откроется через ${left} ч (защита от мгновенного оборота)`,
-        code: 'item_on_hold',
-      });
-    }
-  }
-
-  const now = new Date().toISOString();
-  const request: ActiveWithdrawal = {
-    id: randomUUID(),
-    item: entry,
-    status: 'pending',
-    createdAt: now,
-    updatedAt: now,
-    tradeUrl: user.tradeUrl,
-  };
-  user.inventory = user.inventory.filter((item) => item.uid !== uid);
-  user.withdrawals.unshift(request);
-  addHistory(user, {
-    id: randomUUID(),
-    kind: 'withdraw',
-    title: `Вывод: ${entry.item.name}`,
-    item: entry.item,
-    value: entry.item.price,
-    at: now,
-    detail: 'заявка создана',
-  });
-  updateUser(user);
+  if (!validateWithdrawalSelection(user, entries, reply)) return;
+  const request = createWithdrawal(user, entries);
   return { request, rules: withdrawalRules() };
 });
 
@@ -3639,11 +3889,17 @@ app.post('/api/withdrawals/:id/cancel', async (req, reply) => {
   addHistory(user, {
     id: randomUUID(),
     kind: 'withdraw',
-    title: `Вывод отменён: ${request.item.item.name}`,
+    title:
+      withdrawalItemCount(request) > 1
+        ? `Вывод набора отменён: ${withdrawalItemCount(request)} предмета`
+        : `Вывод отменён: ${request.item.item.name}`,
     item: request.item.item,
-    value: request.item.item.price,
+    value: withdrawalValue(request),
     at: request.updatedAt,
-    detail: 'предмет возвращён в инвентарь',
+    detail:
+      withdrawalItemCount(request) > 1
+        ? 'предметы возвращены в инвентарь'
+        : 'предмет возвращён в инвентарь',
   });
   updateUser(user);
   return { request };
@@ -5701,7 +5957,35 @@ app.get('/api/fair/stats', async (req, reply) => {
 app.get('/api/fair', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
-  return { serverSeedHash: user.serverSeedHash, clientSeed: user.clientSeed, nonce: user.nonce };
+  return {
+    serverSeedHash: user.serverSeedHash,
+    clientSeed: user.clientSeed,
+    nonce: user.nonce,
+    // Квитанции и раскрытые сиды дают самостоятельную проверку без переписки с поддержкой.
+    receipts: (user.fairReceipts ?? []).slice(0, 20),
+    seeds: (user.seedArchive ?? []).slice(0, 20),
+  };
+});
+
+/** Прогресс по кейсам для профиля: только личные данные, без рейтинга и чужих сумм. */
+app.get('/api/me/cases', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const rows = Object.entries(user.caseStats ?? {})
+    .filter(([, stat]) => stat && stat.opens > 0)
+    .map(([caseId, stat]) => ({
+      caseId,
+      name: rawCase(caseId)?.name ?? 'Кейс снят с витрины',
+      opens: stat.opens,
+      spent: stat.spent,
+      won: stat.won,
+      best: stat.best,
+      lastAt: stat.lastAt,
+      mastery: caseMastery(stat.opens),
+    }))
+    .sort((a, b) => b.opens - a.opens || b.lastAt.localeCompare(a.lastAt))
+    .slice(0, 12);
+  return { cases: rows };
 });
 
 app.post('/api/fair/client-seed', async (req, reply) => {
@@ -6024,8 +6308,8 @@ function regIpIndex(everyone: User[]): Map<string, number> {
 
 function pendingWithdrawalAmount(user: User): number {
   return user.withdrawals
-    .filter((request) => request.status === 'pending' || request.status === 'sent')
-    .reduce((sum, request) => sum + request.item.item.price, 0);
+    .filter(isActiveWithdrawal)
+    .reduce((sum, request) => sum + withdrawalValue(request), 0);
 }
 
 function riskFactsOf(
@@ -7617,7 +7901,8 @@ function withdrawalFunnelNow() {
       inventory: user.inventory.map((entry) => ({ price: entry.item.price })),
       withdrawals: user.withdrawals.map((request) => ({
         status: request.status,
-        value: request.item.item.price,
+        value: withdrawalValue(request),
+        items: withdrawalItemCount(request),
         createdAt: request.createdAt,
       })),
       sales: user.history
@@ -7699,32 +7984,35 @@ app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
     failed: 'Вывод отклонён, предмет вернулся',
   };
   const hold = holdReasonView(request.holdReason);
+  const label = withdrawalTitle(request);
+  const total = withdrawalValue(request);
+  const multiple = withdrawalItemCount(request) > 1;
   notify(owner, {
     kind: 'withdraw',
     title: statusTitle[status] ?? `Заявка на вывод: ${status}`,
-    body: status === 'hold' && hold ? `${request.item.item.name} · ${hold.player}` : request.item.item.name,
+    body: status === 'hold' && hold ? `${label} · ${hold.player}` : label,
   });
   addHistory(owner, {
     id: randomUUID(),
     kind: 'withdraw',
     title:
       status === 'done'
-        ? `Вывод выполнен: ${request.item.item.name}`
+        ? `Вывод выполнен: ${label}`
         : status === 'sent'
-          ? `Оффер отправлен: ${request.item.item.name}`
+          ? `Оффер отправлен: ${label}`
           : status === 'hold'
-            ? `Вывод на проверке: ${request.item.item.name}`
+            ? `Вывод на проверке: ${label}`
             : status === 'pending'
-              ? `Вывод вернулся в очередь: ${request.item.item.name}`
-              : `Вывод не удался: ${request.item.item.name}`,
+              ? `Вывод вернулся в очередь: ${label}`
+              : `Вывод не удался: ${label}`,
     item: request.item.item,
-    value: request.item.item.price,
+    value: total,
     at: request.updatedAt,
     detail:
       status === 'hold' && hold
         ? `${hold.label} · ${hold.player}`
         : status === 'failed'
-          ? `предмет возвращён · ${note ?? 'без причины'}`
+          ? `${multiple ? 'предметы возвращены' : 'предмет возвращён'} · ${note ?? 'без причины'}`
           : (note ?? undefined),
   });
   updateUser(owner);
@@ -7734,7 +8022,7 @@ app.post('/api/admin/withdrawals/:id/status', async (req, reply) => {
     actor: process.env.ADMIN_NAME ?? 'admin',
     action: `withdraw_${status}`,
     target: `${owner.name} (${owner.id.slice(0, 8)})`,
-    detail: `${request.item.item.name} · ${request.item.item.price}${previous !== request.status ? ` · ${previous} → ${status}` : ''}${hold ? ` · ${hold.label}` : ''}${note ? ` · ${note}` : ''}`,
+    detail: `${label} · ${total}${previous !== request.status ? ` · ${previous} → ${status}` : ''}${hold ? ` · ${hold.label}` : ''}${note ? ` · ${note}` : ''}`,
   });
   return { request };
 });
@@ -7911,7 +8199,7 @@ app.get('/api/admin/export-withdrawals.csv', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const range = exportRange(req.query as { from?: string; to?: string });
   const rows: unknown[][] = [
-    ['создана', 'обновлена', 'пользователь', 'статус', 'предмет', 'цена, капель', 'trade url', 'оффер', 'комментарий'],
+    ['создана', 'обновлена', 'пользователь', 'статус', 'предметы', 'цена, капель', 'trade url', 'оффер', 'комментарий'],
   ];
   for (const user of allUsers()) {
     for (const request of user.withdrawals) {
@@ -7922,8 +8210,8 @@ app.get('/api/admin/export-withdrawals.csv', async (req, reply) => {
         request.updatedAt,
         user.name,
         request.status,
-        request.item.item.name,
-        request.item.item.price,
+        withdrawalItems(request).map((entry) => entry.item.name).join(' + '),
+        withdrawalValue(request),
         request.tradeUrl,
         request.offerUrl ?? '',
         request.note ?? '',

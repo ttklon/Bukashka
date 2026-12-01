@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bomb, Check, Copy, Gem, RefreshCw, Search, ShieldCheck } from 'lucide-react';
-import type { CaseDetails, CaseItem } from '../../shared/types.ts';
+import type { CaseDetails, CaseItem, FairReceipt, SeedArchiveEntry } from '../../shared/types.ts';
+import { fairReceiptMessage, seedForReceipt } from '../../shared/fair-receipts.ts';
 import { pickCaseItem, unitFromHex, wearFromFloat } from '../../shared/provable.ts';
 import { contractFactor } from '../../shared/economy.ts';
 import { PLINKO_TABLES, plinkoMultiplier, type PlinkoRisk } from '../../shared/plinko.ts';
@@ -61,6 +62,8 @@ interface FairState {
   serverSeedHash: string;
   clientSeed: string;
   nonce: number;
+  receipts?: FairReceipt[];
+  seeds?: SeedArchiveEntry[];
 }
 
 async function hmacHex(key: string, message: string): Promise<string> {
@@ -997,6 +1000,8 @@ export function Fair() {
   const [seedInput, setSeedInput] = useState('');
   const [revealed, setRevealed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [receiptCheck, setReceiptCheck] = useState<Record<string, 'ok' | 'fail'>>({});
+  const [receiptBusy, setReceiptBusy] = useState<string | null>(null);
 
   useEffect(() => {
     void api.get<FairStats>('/api/fair/stats').then(setStats).catch(() => undefined);
@@ -1035,8 +1040,19 @@ export function Fair() {
         '/api/fair/rotate',
       );
       setRevealed(data.revealed);
-      setFair({ serverSeedHash: data.hash, clientSeed: data.clientSeed, nonce: data.nonce });
-      toast('Сид раскрыт, новый хеш уже в игре', 'ok');
+      const archivedHash = await sha256Hex(data.revealed);
+      setFair((current) => ({
+        serverSeedHash: data.hash,
+        clientSeed: data.clientSeed,
+        nonce: data.nonce,
+        receipts: current?.receipts ?? [],
+        seeds: [
+          { hash: archivedHash, seed: data.revealed, at: new Date().toISOString() },
+          ...(current?.seeds ?? []).filter((entry) => entry.hash !== archivedHash),
+        ].slice(0, 20),
+      }));
+      setReceiptCheck({});
+      toast('Сид раскрыт, старые квитанции можно проверить', 'ok');
     } catch {
       toast('Не удалось ротировать сид', 'error');
     } finally {
@@ -1047,6 +1063,26 @@ export function Fair() {
   const copy = async (value: string) => {
     await navigator.clipboard.writeText(value);
     toast('Скопировано', 'ok');
+  };
+
+  const verifyReceipt = async (receipt: FairReceipt) => {
+    const seed = seedForReceipt(receipt, fair?.seeds ?? []);
+    if (!seed) {
+      toast('Сид ещё не раскрыт: нажмите «Ротировать серверный сид» и вернитесь к квитанции', 'error');
+      return;
+    }
+    setReceiptBusy(receipt.id);
+    try {
+      const [hash, roll] = await Promise.all([
+        sha256Hex(seed.seed),
+        hmacHex(seed.seed, fairReceiptMessage(receipt)),
+      ]);
+      const ok = hash === receipt.serverSeedHash && roll === receipt.roll;
+      setReceiptCheck((current) => ({ ...current, [receipt.id]: ok ? 'ok' : 'fail' }));
+      toast(ok ? 'Ролл совпал: сид, nonce и предмет подтверждены' : 'Ролл не совпал — напишите в поддержку', ok ? 'ok' : 'error');
+    } finally {
+      setReceiptBusy(null);
+    }
   };
 
   return (
@@ -1174,6 +1210,66 @@ export function Fair() {
           </div>
         </div>
       </div>
+
+      {user && (fair?.receipts?.length ?? 0) > 0 && (
+        <section className="section" aria-labelledby="fair-receipts-title">
+          <div className="sectionHead">
+            <div>
+              <span className="eyebrow">Ваши открытия</span>
+              <h2 className="sectionTitle" id="fair-receipts-title">
+                Квитанции для пересчёта
+              </h2>
+            </div>
+            <span className="profileAchCount">{fair?.receipts?.length}</span>
+          </div>
+          <p className="sectionNote">
+            Каждая квитанция хранит nonce, клиентский сид, хеш серверного сида и полный ролл. Пока сид не раскрыт,
+            квитанция ждёт; после ротации проверка считается прямо в браузере.
+          </p>
+          <div className="panel fairReceiptsPanel">
+            <ul className="fairReceipts">
+              {(fair?.receipts ?? []).slice(0, 12).map((receipt) => {
+                const check = receiptCheck[receipt.id];
+                const ready = Boolean(seedForReceipt(receipt, fair?.seeds ?? []));
+                return (
+                  <li className="fairReceiptRow" key={receipt.id}>
+                    <div className="fairReceiptWhat">
+                      <b>{receipt.itemName}</b>
+                      <span>
+                        {receipt.caseName} · {money(receipt.itemPrice)} · nonce {receipt.nonce} ·{' '}
+                        {new Date(receipt.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+                    <code title={receipt.roll}>{receipt.roll.slice(0, 12)}…</code>
+                    <span className={`fairReceiptState${check ? ` is-${check}` : ready ? ' is-ready' : ''}`}>
+                      {check === 'ok' ? (
+                        <><Check size={14} /> ролл совпал</>
+                      ) : check === 'fail' ? (
+                        'не совпал'
+                      ) : ready ? (
+                        'сид раскрыт'
+                      ) : (
+                        'ждёт ротации'
+                      )}
+                    </span>
+                    <button
+                      className="btn btnSm"
+                      onClick={() => void verifyReceipt(receipt)}
+                      disabled={receiptBusy === receipt.id || !ready}
+                    >
+                      {receiptBusy === receipt.id ? 'Считаем…' : 'Проверить'}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="profileHint">
+              Показаны последние {Math.min(fair?.receipts?.length ?? 0, 12)} открытий. Копия ролла и формула — в блоке
+              «Как пересчитать» выше.
+            </p>
+          </div>
+        </section>
+      )}
 
       <MinesVerifier />
 
