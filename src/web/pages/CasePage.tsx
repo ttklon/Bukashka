@@ -29,6 +29,11 @@ function Reel({
   const trackRef = useRef<HTMLDivElement>(null);
   const animationRef = useRef<Animation | null>(null);
   const finishedRef = useRef(false);
+  // Тумблер может переключиться во время прокрутки: не перезапускаем рулетку с нуля.
+  const reduceRef = useRef(reduceMotion);
+  useEffect(() => {
+    reduceRef.current = reduceMotion;
+  }, [reduceMotion]);
 
   useEffect(() => {
     const track = trackRef.current;
@@ -45,7 +50,7 @@ function Reel({
       onDone();
     };
 
-    if (reduceMotion) {
+    if (reduceRef.current) {
       track.style.transform = `translate3d(${-distance}px, 0, 0)`;
       finish();
       return;
@@ -76,13 +81,13 @@ function Reel({
       animation.onfinish = null;
       animation.cancel();
     };
-  }, [result, onDone, reduceMotion]);
+  }, [result, onDone]);
 
   useEffect(() => {
-    if (skip && animationRef.current && animationRef.current.playState === 'running') {
+    if ((skip || reduceMotion) && animationRef.current && animationRef.current.playState === 'running') {
       animationRef.current.finish();
     }
-  }, [skip]);
+  }, [skip, reduceMotion]);
 
   return (
     <div className="reel" aria-hidden="true">
