@@ -191,6 +191,7 @@ import {
   secretOf,
   sellItem,
   sessionCount,
+  SESSION_TTL_SECONDS,
   storeHealthy,
   updateUser,
   userById,
@@ -894,7 +895,7 @@ if (DEV_AUTO_LOGIN) {
       httpOnly: true,
       sameSite: 'lax',
       secure: req.protocol === 'https',
-      maxAge: 60 * 60 * 24 * 30,
+      maxAge: SESSION_TTL_SECONDS,
     });
   });
 }
@@ -957,7 +958,7 @@ app.post('/api/auth/dev', async (req, reply) => {
     httpOnly: true,
     sameSite: 'lax',
     secure: req.protocol === 'https',
-    maxAge: 60 * 60 * 24 * 30,
+    maxAge: SESSION_TTL_SECONDS,
   });
   return { user: publicUser(user), token };
 });
@@ -1129,7 +1130,7 @@ app.get('/auth/steam/callback', async (req, reply) => {
     httpOnly: true,
     sameSite: 'lax',
     secure: true,
-    maxAge: 60 * 60 * 24 * 30,
+    maxAge: SESSION_TTL_SECONDS,
   });
   return reply.redirect('/');
 });
@@ -3089,7 +3090,9 @@ app.post('/api/cases/:id/open', async (req, reply) => {
   const roll = provableRoll(serverSeed, user.clientSeed, user.nonce, record.id);
   const prize = drawItem(record, roll, hexToUnit(roll, 2));
   const guarantee = firstCaseGuarantee(price, prize.price, Boolean(user.firstCaseGuaranteeUsed));
-  user.firstCaseGuaranteeUsed = true;
+  // Гарантия «один раз» списывается только реальной выплатой: если первый дроп
+  // оказался не ниже порога, обещание остаётся в силе до первой доплаты.
+  if (guarantee) user.firstCaseGuaranteeUsed = true;
   const winIndex = 55;
 
   const inventoryItem = {
@@ -3179,7 +3182,7 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
     const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, record.id);
     const prize = drawItem(record, roll, hexToUnit(roll, 2));
     const guarantee = firstCaseGuarantee(price, prize.price, Boolean(user.firstCaseGuaranteeUsed));
-    user.firstCaseGuaranteeUsed = true;
+    if (guarantee) user.firstCaseGuaranteeUsed = true;
     const inventoryItem = {
       uid: randomUUID(),
       item: prize,

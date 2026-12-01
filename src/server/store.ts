@@ -149,6 +149,14 @@ function normalizeUser(raw: User): User {
   };
 }
 
+/** Срок жизни сессии: 14 дней. Активный игрок продлевает её, неактивный — теряет вход. */
+export const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+/** Тот же срок в секундах для cookie: браузер и БД не должны расходиться. */
+export const SESSION_TTL_SECONDS = SESSION_TTL_MS / 1000;
+/** Продлеваем только на активности раз в час и только у сессий, которым осталось меньше недели. */
+const SESSION_TOUCH_MS = 60 * 60 * 1000;
+const SESSION_REFRESH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 function normalizeState(parsed: Partial<Persisted> | null): Persisted {
   if (!parsed) return structuredClone(emptyState);
   return {
@@ -168,7 +176,10 @@ function normalizeState(parsed: Partial<Persisted> | null): Persisted {
             } satisfies SessionRecord,
           ];
         }
-        return [token, value];
+        // Сессии, выданные до сокращения срока, не должны жить дольше 14 дней с этого запуска.
+        const expiry = value.expiresAt ? new Date(value.expiresAt).getTime() : Number.NaN;
+        const cap = Date.now() + SESSION_TTL_MS;
+        return [token, Number.isFinite(expiry) && expiry < cap ? value : { ...value, expiresAt: new Date(cap).toISOString() }];
       }),
     ),
     feed: (parsed.feed ?? []).filter((event) => !(event as DropEvent & { demo?: boolean }).demo),
@@ -205,10 +216,6 @@ const state = normalizeState(await backend.load());
 
 const users = new Map(state.users.map((u) => [u.id, u]));
 const sessions = new Map(Object.entries(state.sessions));
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-/** Продлеваем только на активности раз в час и только у сессий, которым осталось меньше недели. */
-const SESSION_TOUCH_MS = 60 * 60 * 1000;
-const SESSION_REFRESH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Старые состояния могли хранить фейковые дропы ботов — в ленту они не попадают. */
 const feed: DropEvent[] = state.feed.filter((event) => !(event as DropEvent & { demo?: boolean }).demo).slice(0, 40);
 const audit: AuditEntry[] = state.audit.slice(0, 300);

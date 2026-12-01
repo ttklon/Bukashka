@@ -324,7 +324,7 @@ float = третий блок → wear
 `sha256(serverSeed)` из профиля — интерфейс подтвердит, что пересчёт идёт по вашему сиду.
 ## 7. Аутентификация и сессии
 
-Сессии живут на сервере (`sessions`: token, user_id, created_at, expires_at) и имеют срок годности 30 дней —
+Сессии живут на сервере (`sessions`: token, user_id, created_at, expires_at) и имеют срок годности 14 дней —
 тот же, что `maxAge` cookie. Истёкший токен удаляется из хранилища при первом обращении (а не просто
 перестаёт приниматься), поэтому утёкшая cookie не работает после срока. За неделю до истечения активная
 сессия продлевается (не чаще раза в час), а «Выйти везде» в настройках удаляет все токены профиля и пишет
@@ -336,7 +336,7 @@ float = третий блок → wear
    `openid.mode=check_authentication` и сверяет `claimed_id` с `https://steamcommunity.com/openid/id/<steamid64>`.
    Никаких паролей и API-ключей Steam.
 2. **Сессия** — 256-битный токен в httpOnly `Secure` `SameSite=Lax` cookie, в Redis: `sess:<token>` → `{userId,
-   ua, ip, createdAt}` с TTL 30 дней и ротацией при логине. Logout удаляет запись.
+   ua, ip, createdAt}` с TTL 14 дней и ротацией при логине. Logout удаляет запись.
 3. **CSRF** — для мутирующих запросов required header `X-Requested-With: fetch` + `Origin`/`Referer` проверка;
    cookie SameSite не является единственной защитой.
 4. **Роли** — `player | support | admin`; доступ к админке только через отдельный домен/IP-allowlist + TOTP.

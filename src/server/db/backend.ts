@@ -314,7 +314,7 @@ export function createPostgresBackend(pool: Connectable): StoreBackend {
               lastSeenAt: row.created_at ? new Date(String(row.created_at)).toISOString() : new Date().toISOString(),
               expiresAt: row.expires_at
                 ? new Date(String(row.expires_at)).toISOString()
-                : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+                : new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
             } satisfies SessionRecord,
           ]),
         ),
