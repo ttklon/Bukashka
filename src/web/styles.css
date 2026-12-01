@@ -875,6 +875,96 @@ h3 {
   font-variant-numeric: tabular-nums;
 }
 
+.recentOpens {
+  margin-block-start: 1.1rem;
+}
+
+.recentOpensHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.8rem;
+}
+
+.recentOpensHead h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  letter-spacing: -0.02em;
+}
+
+.recentOpensHead span {
+  color: var(--muted);
+  font-size: 0.6rem;
+}
+
+.recentOpensGrid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin-block-start: 8px;
+}
+
+.recentDrop {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid color-mix(in oklab, var(--tier) 30%, var(--line));
+  border-left: 2px solid var(--tier);
+  background:
+    linear-gradient(100deg, color-mix(in oklab, var(--tier) 9%, transparent), transparent 70%),
+    var(--surface);
+}
+
+.recentDrop img {
+  width: 36px;
+  height: 28px;
+  object-fit: contain;
+  flex: 0 0 auto;
+  filter: drop-shadow(0 4px 4px rgb(0 0 0 / 0.45));
+}
+
+.recentDrop div {
+  display: grid;
+  gap: 0.08rem;
+  min-width: 0;
+}
+
+.recentDrop b {
+  overflow: hidden;
+  color: var(--ink-dim);
+  font-size: 0.64rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recentDrop span {
+  color: var(--muted);
+  font-size: 0.56rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .recentOpensGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .recentOpensGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .recentDrop {
+    padding: 0.4rem;
+  }
+}
+
 /* содержимое */
 
 .contentsHead {
@@ -1211,6 +1301,19 @@ h3 {
   font-size: 0.74rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+.resultGuarantee {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-block: 0.55rem 0;
+  padding: 0.28rem 0.5rem;
+  border: 1px solid color-mix(in oklab, var(--mint) 38%, var(--line));
+  background: color-mix(in oklab, var(--mint) 7%, transparent);
+  color: var(--mint);
+  font-size: 0.68rem;
+  line-height: 1.35;
 }
 
 .resultActions {

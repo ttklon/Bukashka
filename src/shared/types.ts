@@ -212,6 +212,8 @@ export interface User {
   referralCredited: boolean;
   /** Выплаты комиссий: 7 дней удержания, затем освобождение или клоубэк. */
   referralPayouts?: ReferralPayout[];
+  /** Первый платный кейс уже открыт: гарантия 20 % больше не срабатывает. */
+  firstCaseGuaranteeUsed?: boolean;
   /** Комиссия не начислена автоматически: совпал IP с партнёром. Ждёт решения владельца. */
   referralReview?: 'same_ip' | 'approved' | 'rejected' | null;
   /** Когда реферал попал на проверку — для очереди в админке. */
@@ -436,6 +438,15 @@ export interface BonusState {
   vip?: VipView;
 }
 
+export interface FirstCaseGuarantee {
+  /** Порог в процентах от цены кейса. */
+  percent: number;
+  /** Минимальная стоимость дропа, капель. */
+  floor: number;
+  /** Сколько добирается бонусом на баланс. */
+  amount: number;
+}
+
 export interface OpenResult {
   item: InventoryItem;
   reel: Item[];
@@ -445,6 +456,8 @@ export interface OpenResult {
   clientSeed: string;
   serverSeedHash: string;
   roll: string;
+  /** Сработала гарантия первого платного кейса. */
+  guarantee?: FirstCaseGuarantee | null;
 }
 
 export interface ApiError {

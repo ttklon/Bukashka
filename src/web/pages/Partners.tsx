@@ -11,6 +11,7 @@ import {
   Megaphone,
   Percent,
   ScanLine,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -196,6 +197,28 @@ export function Partners() {
     setBusy(false);
   };
 
+  const shareLink = async () => {
+    if (!data) {
+      setAuthOpen(true);
+      return;
+    }
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: 'BUBS DROP — кейсы CS2',
+          text: `Мой код ${data.code}: дропы CS2 без подкрутки.`,
+          url: link,
+        });
+        return;
+      }
+      await copy(link, `Ссылка для ${sourceName(source)} скопирована`);
+    } catch (error) {
+      if ((error as DOMException)?.name !== 'AbortError') {
+        toast(`Не удалось поделиться: ${link}`, 'error');
+      }
+    }
+  };
+
   return (
     <div className="container page partnerPage" style={{ ['--partner-accent' as string]: partner?.tier.color ?? '#86df5a' }}>
       <section className="partnerHero">
@@ -364,6 +387,9 @@ export function Partners() {
               <div className="partnerTerminalActions">
                 <button className="btn btnGreen" onClick={() => void copyLink()} disabled={busy}>
                   <Copy size={14} /> {busy ? 'Копируем…' : 'Скопировать ссылку'}
+                </button>
+                <button className="btn" onClick={() => void shareLink()}>
+                  <Share2 size={14} /> Поделиться
                 </button>
                 <button className="btn" onClick={() => void copy(data.code, 'Код партнёра скопирован')}>
                   <Sparkles size={14} /> Только код

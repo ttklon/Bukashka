@@ -193,6 +193,7 @@ import {
   normalizeCrashStake,
 } from '../shared/crash.ts';
 import { GUIDES, guideBySlug } from '../shared/guides.ts';
+import { firstCaseGuarantee } from '../shared/first-case.ts';
 import { buildOwnerDigest } from '../shared/digest.ts';
 import {
   buildPartnerReport,
@@ -2608,6 +2609,8 @@ app.post('/api/cases/:id/open', async (req, reply) => {
   const serverSeed = secretOf(user.id);
   const roll = provableRoll(serverSeed, user.clientSeed, user.nonce, record.id);
   const prize = drawItem(record, roll, hexToUnit(roll, 2));
+  const guarantee = firstCaseGuarantee(price, prize.price, Boolean(user.firstCaseGuaranteeUsed));
+  user.firstCaseGuaranteeUsed = true;
   const winIndex = 55;
 
   const inventoryItem = {
@@ -2633,6 +2636,17 @@ app.post('/api/cases/:id/open', async (req, reply) => {
     at: inventoryItem.obtainedAt,
     detail: `nonce ${user.nonce}`,
   });
+  if (guarantee) {
+    applyBalance(user, guarantee.amount, 'bonus', `гарантия первого кейса · ${record.name}`);
+    addHistory(user, {
+      id: randomUUID(),
+      kind: 'bonus',
+      title: 'Гарантия первого кейса',
+      value: guarantee.amount,
+      at: inventoryItem.obtainedAt,
+      detail: `добрали до ${guarantee.floor} капель (${guarantee.percent}% цены)`,
+    });
+  }
   updateUser(user);
 
   const drop: DropEvent = {
@@ -2655,6 +2669,7 @@ app.post('/api/cases/:id/open', async (req, reply) => {
     clientSeed: user.clientSeed,
     serverSeedHash: user.serverSeedHash,
     roll,
+    guarantee,
   };
 
   if (idempotencyId) idempotent.set(idempotencyId, { at: Date.now(), payload });
@@ -2684,6 +2699,8 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
     user.nonce += 1;
     const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, record.id);
     const prize = drawItem(record, roll, hexToUnit(roll, 2));
+    const guarantee = firstCaseGuarantee(price, prize.price, Boolean(user.firstCaseGuaranteeUsed));
+    user.firstCaseGuaranteeUsed = true;
     const inventoryItem = {
       uid: randomUUID(),
       item: prize,
@@ -2705,6 +2722,17 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
       at: inventoryItem.obtainedAt,
       detail: `nonce ${user.nonce} · ×${count}`,
     });
+    if (guarantee) {
+      applyBalance(user, guarantee.amount, 'bonus', `гарантия первого кейса · ${record.name}`);
+      addHistory(user, {
+        id: randomUUID(),
+        kind: 'bonus',
+        title: 'Гарантия первого кейса',
+        value: guarantee.amount,
+        at: inventoryItem.obtainedAt,
+        detail: `добрали до ${guarantee.floor} капель (${guarantee.percent}% цены)`,
+      });
+    }
     const drop: DropEvent = {
       id: inventoryItem.uid,
       userName: user.name,
@@ -2724,6 +2752,7 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
       clientSeed: user.clientSeed,
       serverSeedHash: user.serverSeedHash,
       roll,
+      guarantee,
     });
   }
   recordWager(user, total);

@@ -140,8 +140,16 @@ async function main() {
   const health = await new Client().get<{ ok: boolean; pubsub: string; store: string }>('/api/health');
   check('health', health.status === 200 && health.data.ok === true, `store=${health.data.store} sse=${health.data.pubsub}`);
 
-  const stats = await new Client().get<{ payments?: { providers?: { id: string; configured: boolean }[] } }>('/api/stats');
+  const stats = await new Client().get<{
+    payments?: { providers?: { id: string; configured: boolean }[] };
+    economy?: { firstCaseGuaranteePercent?: number };
+  }>('/api/stats');
   const payMethods = stats.data.payments?.providers ?? [];
+  check(
+    'первый кейс: гарантия в публичной экономике',
+    stats.data.economy?.firstCaseGuaranteePercent === 20,
+    `${stats.data.economy?.firstCaseGuaranteePercent ?? '?'}% цены`,
+  );
   check(
     'платежи: два канала',
     payMethods.some((entry) => entry.id === 'yookassa') && payMethods.some((entry) => entry.id === 'cryptopay'),
@@ -324,8 +332,9 @@ async function main() {
       sitemap.includes('/guides/koleso-shansy-i-rtp') &&
       sitemap.includes('/guides/vip-klub-status-za-popolneniya') &&
       sitemap.includes('/guides/partnerskaya-programma') &&
-      sitemap.includes('/guides/obs-overlay-dlya-cs2'),
-    'восемь статей и раздел',
+      sitemap.includes('/guides/obs-overlay-dlya-cs2') &&
+      sitemap.includes('/guides/pervyy-keys-garantiya'),
+    'десять статей и раздел',
   );
 
   const overlayPage = await fetch(`${BASE}/overlay?min=100&limit=2&layout=vertical&sound=1`);

@@ -10,6 +10,8 @@
  * а 6 остаются площадке до бонусов и рейкбека.
  */
 
+import { FIRST_CASE_GUARANTEE_PERCENT } from './first-case.ts';
+
 export type CasePriceMode = 'catalog' | 'target-rtp';
 
 export interface EconomyConfig {
@@ -222,5 +224,6 @@ export function publicEconomy(config: EconomyConfig) {
     vipBoost: config.vipBoost,
     referralPercent: config.referralPercent,
     referralL2Percent: config.referralL2Percent,
+    firstCaseGuaranteePercent: FIRST_CASE_GUARANTEE_PERCENT,
   };
 }

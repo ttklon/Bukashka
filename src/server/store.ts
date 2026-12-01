@@ -99,6 +99,10 @@ function normalizeUser(raw: User): User {
     refSource: raw.refSource ?? null,
     referralEarned: raw.referralEarned ?? 0,
     referralCredited: raw.referralCredited ?? false,
+    firstCaseGuaranteeUsed:
+      typeof raw.firstCaseGuaranteeUsed === 'boolean'
+        ? raw.firstCaseGuaranteeUsed
+        : (raw.stats?.spent ?? 0) > 0,
     referralPayouts: Array.isArray(raw.referralPayouts)
       ? raw.referralPayouts
           .filter(
@@ -349,6 +353,7 @@ export function createUser(input: {
     referralEarned: 0,
     referralCredited: false,
     referralPayouts: [],
+    firstCaseGuaranteeUsed: false,
     referralReview: input.referralReview ?? null,
     referralReviewAt: input.referralReview ? new Date().toISOString() : null,
     depositBonusUsed: false,

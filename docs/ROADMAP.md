@@ -56,7 +56,7 @@
 | SSE между репликами через Redis pub/sub с откатом в память | `src/server/{redis,pubsub}.ts` | готово |
 | Сессии между репликами: чтение из Postgres и инвалидация по pub/sub | `src/server/{store,index}.ts` | готово |
 | Сквозной смоук API в CI | `tools/smoke.ts`, `.github/workflows/ci.yml` | готово |
-| Код-сплиттинг страниц (React.lazy), бандл 92,3 КБ gzip | `src/web/App.tsx` | готово |
+| Код-сплиттинг страниц (React.lazy), бандл 94,4 КБ gzip | `src/web/App.tsx` | готово |
 | Экономика из админки: RTP, доля продажи, цены кейсов, бонусы | `/admin`, `/api/admin/economy` | готово |
 | Переживание рестарта: конфиг экономики в `settings`, аудит, сброс к дефолту | `src/server`, `migrations/006_settings.sql` | готово |
 | Витрина без хардкодов: доля продажи, вилка, комиссия из `/api/stats` | `src/web/lib/economy.ts` | готово |
@@ -74,7 +74,7 @@
 | Кости: шанс 2–95 %, две стороны, RTP 95 % и верификатор | `/dice`, `src/shared/dice.ts`, `/fair` | готово |
 | Колесо: 8 секторов с видимыми шансами, RTP 95 % и идемпотентный спин | `/wheel`, `src/shared/wheel.ts` | готово |
 | Хаб режимов и мобильный таббар на 5 пунктов вместо 7 | `/games`, `src/web/App.tsx` | готово |
-| Гайды: 4 статьи, Article JSON-LD, sitemap и меню | `/guides`, `src/shared/guides.ts` | готово |
+| Гайды: 10 статей, Article JSON-LD, sitemap и меню | `/guides`, `src/shared/guides.ts` | готово |
 | Crypto Pay: счёт в USDT, вебхук по секретному пути, сверка суммы | `/deposit`, `src/server/cryptopay.ts` | готово (ключи) |
 | Автовозврат игроков после паузы | автопилот, `retention_sent` | готово |
 | Ленивая загрузка картинок и error boundary | `src/web` | готово |
@@ -83,6 +83,9 @@
 | Недельный рейкбек с оборота | `/api/me/rakeback/claim` | готово |
 | Приветственный бонус и онбординг нового игрока | `createUser`, главная | готово |
 | Партнёрка 2 уровня и список приглашённых | `/api/me/referral`, `/rewards` | готово |
+| Гарантия первого кейса: минимум 20 % цены, доплата через леджер, один раз на профиль | `/api/cases/:id/open`, `src/shared/first-case.ts` | готово |
+| Недавние открытия на карточке кейса без сервера (`localStorage`, 6 штук) | `CasePage.tsx`, `src/web/lib/recent.ts` | готово |
+| «Поделиться» приглашением: Web Share API с откатом на копирование | `/partners` | готово |
 
 Оценка того, что осталось до «можно включать реальные деньги»: **170–230 часов** (6–7 недель при 30–35 ч/нед).
 Что именно осталось — в `docs/MONETIZATION.md` (§ 6–9) и `MASTER_PLAN.md` (M4–M8).

@@ -8,6 +8,7 @@ import { tick, winSound } from '../lib/sound.ts';
 import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
 import { Coins, DropGlyph } from '../components/Coins.tsx';
+import { addRecent, readRecent, writeRecent, type RecentDrop } from '../lib/recent.ts';
 
 const TIER_ORDER: Rarity[] = ['Extraordinary', 'Covert', 'Classified', 'Restricted', 'Mil-Spec Grade'];
 
@@ -100,11 +101,13 @@ function OpeningOverlay({
   fast,
   count,
   onClose,
+  onRecent,
 }: {
   data: CaseDetails;
   fast: boolean;
   count: number;
   onClose: () => void;
+  onRecent: (drops: RecentDrop[]) => void;
 }) {
   const { user, setUser, refresh, toast, setDepositOpen, setAuthOpen } = useApp();
   const economy = useEconomy();
@@ -158,6 +161,19 @@ function OpeningOverlay({
       const payload = await api.post<OpenResult>(`/api/cases/${data.id}/open`, {}, { 'Idempotency-Key': key });
       if (!mounted.current) return;
       setResult(payload);
+      onRecent(
+        writeRecent(
+          data.id,
+          addRecent(readRecent(data.id), {
+            uid: payload.item.uid,
+            name: payload.item.item.name,
+            image: payload.item.item.image,
+            price: payload.item.item.price,
+            rarity: payload.item.item.rarity,
+            at: payload.item.obtainedAt,
+          }),
+        ),
+      );
       if (user) setUser({ ...user, balance: payload.balance });
       void refresh();
     } catch (error) {
@@ -181,6 +197,18 @@ function OpeningOverlay({
       const payload = await api.post<OpenBatchResult>(`/api/cases/${data.id}/open-batch`, { count });
       if (!mounted.current) return;
       setBatch(payload);
+      let stored = readRecent(data.id);
+      for (const entry of payload.items) {
+        stored = addRecent(stored, {
+          uid: entry.item.uid,
+          name: entry.item.item.name,
+          image: entry.item.item.image,
+          price: entry.item.item.price,
+          rarity: entry.item.item.rarity,
+          at: entry.item.obtainedAt,
+        });
+      }
+      onRecent(writeRecent(data.id, stored));
       if (user) setUser({ ...user, balance: payload.balance });
       void refresh();
     } catch (error) {
@@ -279,6 +307,12 @@ function OpeningOverlay({
                 </div>
               ))}
             </div>
+            {batch.items.some((entry) => entry.guarantee) && (
+              <p className="resultGuarantee">
+                Гарантия первого кейса: +{money(batch.items.reduce((sum, entry) => sum + (entry.guarantee?.amount ?? 0), 0))}{' '}
+                капель уже на балансе
+              </p>
+            )}
             <div className="batchFoot">
               <div className="batchTotal">
                 <span>Суммарно выпало</span>
@@ -324,6 +358,11 @@ function OpeningOverlay({
                   </span>
                   <Coins value={result.item.item.price} size={12} />
                 </div>
+                {result.guarantee && (
+                  <p className="resultGuarantee">
+                    Гарантия первого кейса: +{money(result.guarantee.amount)} капель на баланс
+                  </p>
+                )}
                 <div className="resultActions">
                   <button className="btn btnGreen btnSm" onClick={() => void sell()} disabled={busy}>
                     Продать за {money(Math.round(result.item.item.price * economy.sellbackRate))}
@@ -395,10 +434,15 @@ export function CasePage({ id }: { id: string }) {
   const [opening, setOpening] = useState(false);
   const [count, setCount] = useState(1);
   const [fast, setFast] = useState(() => localStorage.getItem('bubs:fast') === '1');
+  const [recent, setRecent] = useState<RecentDrop[]>([]);
 
   useEffect(() => {
     localStorage.setItem('bubs:fast', fast ? '1' : '0');
   }, [fast]);
+
+  useEffect(() => {
+    if (data?.id) setRecent(readRecent(data.id));
+  }, [data?.id]);
 
   useEffect(() => {
     let alive = true;
@@ -547,6 +591,32 @@ export function CasePage({ id }: { id: string }) {
         </Link>
       </div>
 
+      {recent.length > 0 && (
+        <section className="recentOpens" aria-label="Ваши недавние открытия">
+          <div className="recentOpensHead">
+            <h2>Ваши недавние открытия</h2>
+            <span>хранятся только в этом браузере</span>
+          </div>
+          <div className="recentOpensGrid">
+            {recent.map((entry) => (
+              <article
+                className="recentDrop"
+                key={entry.uid}
+                style={{ ['--tier' as string]: RARITY_TINT[entry.rarity] }}
+              >
+                <img src={entry.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                <div>
+                  <b>{shortName(entry.name)}</b>
+                  <span>
+                    {money(entry.price)} · {dateRu(entry.at)}
+                  </span>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
       <div className="contentsHead">
         <h2>Содержимое кейса</h2>
         <p className="evNote">
@@ -588,9 +658,22 @@ export function CasePage({ id }: { id: string }) {
           <Check size={15} aria-hidden="true" />
           «Быстро» отключает рулетку: результат приходит сразу после ответа сервера.
         </li>
+        <li>
+          <Check size={15} aria-hidden="true" />
+          Новичкам: если первый платный кейс вернёт меньше {economy.firstCaseGuaranteePercent}% цены, разницу
+          зачислим на баланс — один раз на профиль.
+        </li>
       </ul>
 
-      {opening && <OpeningOverlay data={data} fast={fast || count > 1} count={count} onClose={() => setOpening(false)} />}
+      {opening && (
+        <OpeningOverlay
+          data={data}
+          fast={fast || count > 1}
+          count={count}
+          onClose={() => setOpening(false)}
+          onRecent={setRecent}
+        />
+      )}
     </div>
   );
 }
