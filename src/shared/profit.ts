@@ -1,4 +1,5 @@
 import type { OwnerUnitEconomics } from './round-math.ts';
+import type { ProfitValveStatus } from './profit-valve.ts';
 
 /** Пульт прибыли: один срез «сколько площадка заработала и что этому мешает». */
 
@@ -82,4 +83,6 @@ export interface ProfitGuardReport {
   coverage: { published: number; ok: number; high: number; low: number };
   /** Полная юнит-экономика владельца с учётом спреда выкупа и реинвеста. */
   unitEconomics?: OwnerUnitEconomics;
+  /** Автоматический клапан бонусного бюджета владельца. */
+  profitValve?: ProfitValveStatus;
 }

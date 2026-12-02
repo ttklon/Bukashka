@@ -1443,6 +1443,83 @@ async function main() {
     skip('админка', 'нет SMOKE_ADMIN_TOKEN');
   }
 
+  /* ─────────────────── P35: Flash Sale, Боты в баттлах, Обменник скинов, Стендовая касса ─────────────────── */
+  const flashRes = await new Client().get<{ active?: boolean; deals?: { caseId: string; newPrice: number; oldPrice: number }[] }>(
+    '/api/flash-sales',
+  );
+  check(
+    'горячая ротация: /api/flash-sales',
+    flashRes.status === 200 && Array.isArray(flashRes.data.deals),
+    `активно ${flashRes.data.deals?.length ?? 0} кейсов`,
+  );
+
+  const changerPage = await fetch(`${BASE}/changer`);
+  check('страница /changer отдаёт HTML', changerPage.status === 200, `HTTP ${changerPage.status}`);
+
+  const p35Actor = await login('Смоук P35');
+  const demoTopup = await p35Actor.client.post<{ ok?: boolean; amount?: number; balance?: number }>(
+    '/api/wallet/demo-topup',
+    { amount: 2500 },
+  );
+  check(
+    'стендовая касса: /api/wallet/demo-topup',
+    demoTopup.status === 200 && demoTopup.data.ok === true && (demoTopup.data.balance ?? 0) >= 2500,
+    `баланс ${demoTopup.data.balance ?? '?'}`,
+  );
+
+  const botBattle = await p35Actor.client.post<{ battle?: BattleView }>('/api/battles', {
+    caseId: cheapest.id,
+    seats: 2,
+    rule: 'high',
+    withBots: true,
+  });
+  check(
+    'баттлы: мгновенный старт с ботом (withBots)',
+    botBattle.status === 200 &&
+      botBattle.data.battle?.status === 'finished' &&
+      botBattle.data.battle.players.length === 2 &&
+      Boolean(botBattle.data.battle.winnerId),
+    `победитель ${botBattle.data.battle?.winnerName ?? '?'}`,
+  );
+
+  const waitLobby = await p35Actor.client.post<{ battle?: BattleView }>('/api/battles', {
+    caseId: cheapest.id,
+    seats: 3,
+    rule: 'crazy',
+  });
+  const waitId = waitLobby.data.battle?.id ?? '';
+  const calledBots = waitId
+    ? await p35Actor.client.post<{ battle?: BattleView }>(`/api/battles/${waitId}/bot`, { fillAll: true })
+    : { status: 0, data: {} as { battle?: BattleView } };
+  check(
+    'баттлы: вызов ботов за ожидающий стол (/bot)',
+    calledBots.status === 200 &&
+      calledBots.data.battle?.status === 'finished' &&
+      calledBots.data.battle.players.length === 3,
+    `стол ${waitId.slice(0, 8)} закрыт 3/3`,
+  );
+
+  await p35Actor.client.post(`/api/cases/${cheapest.id}/open-batch`, { count: 2 });
+  const afterOpenUser = await me(p35Actor.client);
+  const swapSource = afterOpenUser.inventory[0];
+  const targetSearch = await p35Actor.client.get<{ items?: { id: string; name: string; price: number }[] }>(
+    '/api/items?min=40&max=600&limit=5',
+  );
+  const swapTarget = targetSearch.data.items?.[0];
+  if (swapSource && swapTarget) {
+    const swapRes = await p35Actor.client.post<{ item?: InventoryItem; balance?: number }>('/api/inventory/exchange', {
+      uids: [swapSource.uid],
+      targetId: swapTarget.id,
+    });
+    check(
+      'обменник скинов: /api/inventory/exchange',
+      swapRes.status === 200 && Boolean(swapRes.data.item?.uid),
+      `получен ${swapRes.data.item?.item.name ?? '?'}`,
+    );
+  } else {
+    skip('обменник скинов', 'нет исходного предмета или цели');
+  }
+
   const failed = results.filter((entry) => !entry.ok);
   console.log(`\nИтого: ${results.length - failed.length}/${results.length} проверок пройдено`);
   if (failed.length > 0) {

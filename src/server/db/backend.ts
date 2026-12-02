@@ -167,7 +167,7 @@ export function createJsonBackend(path: string): StoreBackend {
       if (ledger.length > 0) {
         appendFileSync(ledgerPath, ledger.map((row) => `${JSON.stringify(row)}\n`).join(''), 'utf8');
       }
-      const temp = `${path}.tmp`;
+      const temp = `${path}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
       writeFileSync(temp, JSON.stringify(snapshot));
       renameSync(temp, path);
     },

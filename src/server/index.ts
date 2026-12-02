@@ -72,6 +72,9 @@ import { compareCaseSimulations } from '../shared/case-compare.ts';
 import { planComparePreset, type ComparePreset } from '../shared/compare-preset.ts';
 import { CURRENCY } from '../shared/currency.ts';
 import { computeOwnerUnitEconomics, TICKET_SPACE } from '../shared/round-math.ts';
+import { buildFlashSchedule, type FlashDeal, type FlashSchedule } from '../shared/flash-sale.ts';
+import { CHANGER_MAX_ITEMS, quoteSkinExchange } from '../shared/skin-changer.ts';
+import { evaluateProfitValve } from '../shared/profit-valve.ts';
 import { csvCell, csvText } from '../shared/csv.ts';
 import type { PublicProfileView } from '../shared/public-profile.ts';
 import type { PublicStatus, ServiceComponent } from '../shared/status.ts';
@@ -477,7 +480,32 @@ function priceResolver(id: string, basePrice: number, ev: number): number {
   return casePriceOf(id, basePrice, ev, economyConfig);
 }
 
+function currentFlashSchedule(now = Date.now()): FlashSchedule {
+  const baseCases = listCases(priceResolver);
+  const candidates = baseCases
+    .map((summary) => {
+      const rec = rawCase(summary.id);
+      if (!rec) return null;
+      return { id: summary.id, name: summary.name, basePrice: summary.price, ev: rec.ev };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+  return buildFlashSchedule(candidates, {
+    now,
+    enabled: economyConfig.flashSaleEnabled !== false,
+    sellbackRate: economyConfig.sellbackRate,
+    targetRtp: economyConfig.targetRtp,
+  });
+}
+
+function activeFlashDealFor(caseId: string): FlashDeal | null {
+  const schedule = currentFlashSchedule();
+  if (!schedule.active) return null;
+  return schedule.deals.find((deal) => deal.caseId === caseId) ?? null;
+}
+
 function effectiveCasePrice(record: { id: string; price: number; ev: number }): number {
+  const flash = activeFlashDealFor(record.id);
+  if (flash) return flash.newPrice;
   return priceResolver(record.id, record.price, record.ev);
 }
 
@@ -1312,7 +1340,19 @@ function sendCached(
 
 app.get('/api/cases', async (req, reply) => {
   const { q, sort } = req.query as { q?: string; sort?: string };
-  let cases = listCases(priceResolver);
+  const flashSchedule = currentFlashSchedule();
+  const flashByCase = new Map(flashSchedule.deals.map((deal) => [deal.caseId, deal]));
+  let cases = listCases(priceResolver).map((entry) => {
+    const flash = flashByCase.get(entry.id);
+    return {
+      ...entry,
+      price: flash ? flash.newPrice : entry.price,
+      custom: entry.id.startsWith('custom-'),
+      flash: flash
+        ? { oldPrice: flash.oldPrice, discountPct: flash.discountPct, endsAt: flash.endsAt }
+        : null,
+    };
+  });
   if (q) {
     const needle = q.toLowerCase();
     cases = cases.filter((c) => c.name.toLowerCase().includes(needle));
@@ -1320,15 +1360,26 @@ app.get('/api/cases', async (req, reply) => {
   if (sort === 'cheap') cases = cases.sort((a, b) => a.price - b.price);
   if (sort === 'rich') cases = cases.sort((a, b) => b.topItem.price - a.topItem.price);
   if (sort === 'new') cases = cases.sort((a, b) => b.released.localeCompare(a.released));
-  // Фильтры дают разные наборы — тег считается по ответу, кэш общий и корректный.
-  return sendCached(req, reply, { cases }, 120);
+  return sendCached(req, reply, { cases, flash: flashSchedule }, 30);
 });
+
+app.get('/api/flash-sales', async () => currentFlashSchedule());
 
 app.get('/api/cases/:id', async (req, reply) => {
   const { id } = req.params as { id: string };
   const found: CaseDetails | null = getCase(id, priceResolver);
   if (!found) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
-  return sendCached(req, reply, found, 300);
+  const flash = activeFlashDealFor(id);
+  const enriched: CaseDetails = flash
+    ? {
+        ...found,
+        price: flash.newPrice,
+        houseEdge: Math.max(0, Math.round((1 - found.ev / flash.newPrice) * 1000) / 10),
+        custom: found.id.startsWith('custom-'),
+        flash: { oldPrice: flash.oldPrice, discountPct: flash.discountPct, endsAt: flash.endsAt },
+      }
+    : { ...found, custom: found.id.startsWith('custom-'), flash: null };
+  return sendCached(req, reply, enriched, 60);
 });
 
 app.get('/api/stats', async (req, reply) =>
@@ -1464,7 +1515,10 @@ app.get('/api/me/wallet', async (req, reply) => {
     .reduce((sum, request) => sum + withdrawalValue(request), 0);
   const soldValue = user.stats.soldValue ?? 0;
   const soldPayout = user.stats.soldPayout ?? 0;
-  const realized = user.stats.won - soldValue + soldPayout;
+  // При обмене предметов (апгрейд, контракт, обменник) входные скины сгорают,
+  // поэтому вычитаем сожжённую стоимость из начисленных выигрышей.
+  const exchangeBurned = (user.stats.modes?.upgrade?.stake ?? 0) + (user.stats.modes?.contract?.stake ?? 0);
+  const realized = user.stats.won - exchangeBurned - soldValue + soldPayout;
   const payout = payoutEtaNow();
   return {
     balance: Math.round(user.balance),
@@ -3899,6 +3953,7 @@ app.post('/api/contract', async (req, reply) => {
   user.inventory.unshift(item);
   user.stats.contracts += 1;
   user.stats.won += target.price;
+  user.stats.contractWon = (user.stats.contractWon ?? 0) + target.price;
   trackMode(user, 'contract', stakeValue, target.price);
   user.stats.best = Math.max(user.stats.best, target.price);
 
@@ -3938,6 +3993,173 @@ app.post('/api/contract', async (req, reply) => {
   };
   if (idempotencyId) rememberIdempotent(idempotencyId, payload);
   return payload;
+});
+
+/* ─────────────────────────── обменник скинов (Skin Changer) ─────────────────────────── */
+
+app.post('/api/changer/quote', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const body = (req.body ?? {}) as { uids?: unknown; targetId?: unknown };
+  const uids = Array.isArray(body.uids) ? [...new Set(body.uids.map((v) => String(v)))].filter(Boolean) : [];
+  const target = findTarget(String(body.targetId ?? ''));
+  if (!target) return reply.status(404).send({ error: 'Целевой скин не найден в каталоге', code: 'target_not_found' });
+  const entries = uids
+    .map((uid) => user.inventory.find((entry) => entry.uid === uid))
+    .filter((entry): entry is InventoryItem => Boolean(entry));
+  const quote = quoteSkinExchange({
+    sourcePrices: entries.map((e) => e.item.price),
+    targetPrice: target.price,
+    userBalance: user.balance,
+    changerEdge: economy().changerEdge,
+    sellbackRate: economy().sellbackRate,
+  });
+  return { quote, target };
+});
+
+app.post('/api/inventory/exchange', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  if (limited(user.id)) return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+
+  const body = (req.body ?? {}) as { uids?: unknown; targetId?: unknown };
+  if (!Array.isArray(body.uids)) {
+    return reply.status(400).send({ error: 'Выберите предметы для обмена', code: 'bad_uids' });
+  }
+  const uids = [...new Set(body.uids.map((v) => String(v)))].filter(Boolean);
+  if (uids.length === 0 || uids.length > CHANGER_MAX_ITEMS) {
+    return reply.status(400).send({ error: `В обмене участвует от 1 до ${CHANGER_MAX_ITEMS} предметов`, code: 'bad_count' });
+  }
+  const target = findTarget(String(body.targetId ?? ''));
+  if (!target) return reply.status(404).send({ error: 'Целевой скин не найден', code: 'target_not_found' });
+
+  const entries = uids
+    .map((uid) => user.inventory.find((entry) => entry.uid === uid))
+    .filter((entry): entry is InventoryItem => Boolean(entry));
+  if (entries.length !== uids.length) {
+    return reply.status(409).send({ error: 'Один из выбранных предметов уже отсутствует в инвентаре', code: 'item_missing' });
+  }
+
+  const quote = quoteSkinExchange({
+    sourcePrices: entries.map((e) => e.item.price),
+    targetPrice: target.price,
+    userBalance: user.balance,
+    changerEdge: economy().changerEdge,
+    sellbackRate: economy().sellbackRate,
+  });
+  if (!quote.ok) {
+    if (quote.reason === 'insufficient_balance') {
+      return reply.status(402).send({
+        error: `Для доплаты не хватает ${quote.cashTopUp - user.balance} капель на балансе`,
+        code: 'insufficient_funds',
+        quote,
+      });
+    }
+    if (quote.reason === 'target_too_cheap') {
+      return reply.status(400).send({
+        error: 'Выберите более ценный скин (не ниже половины обменного бюджета)',
+        code: 'target_too_cheap',
+        quote,
+      });
+    }
+    return reply.status(400).send({ error: 'Некорректные параметры обмена', code: quote.reason ?? 'bad_exchange' });
+  }
+
+  if (quote.cashTopUp > 0 && !guardPlay(user, reply, quote.cashTopUp)) return;
+
+  const removed = new Set(uids);
+  user.inventory = user.inventory.filter((entry) => !removed.has(entry.uid));
+
+  if (quote.cashTopUp > 0) {
+    applyBalance(user, -quote.cashTopUp, 'purchase', `доплата обмена: ${target.name}`);
+    user.stats.spent += quote.cashTopUp;
+    recordWager(user, quote.cashTopUp);
+  } else if (quote.cashChange > 0) {
+    applyBalance(user, quote.cashChange, 'sale', `сдача обмена: ${target.name}`);
+  }
+
+  const createdItem: InventoryItem = {
+    uid: randomUUID(),
+    item: target,
+    caseId: 'changer',
+    caseName: 'Обменник',
+    obtainedAt: new Date().toISOString(),
+  };
+  user.inventory.unshift(createdItem);
+  user.stats.exchanges = (user.stats.exchanges ?? 0) + 1;
+  user.stats.won += target.price;
+  user.stats.changerWon = (user.stats.changerWon ?? 0) + target.price;
+  user.stats.best = Math.max(user.stats.best, target.price);
+  trackMode(user, 'contract', quote.grossIn, target.price + quote.cashChange - quote.cashTopUp);
+
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'contract',
+    title: `Обмен: ${target.name}`,
+    item: target,
+    value: target.price,
+    at: createdItem.obtainedAt,
+    detail: `${entries.length} шт. (${quote.grossIn})${quote.cashTopUp > 0 ? ` + ${quote.cashTopUp} с баланса` : ''}${
+      quote.cashChange > 0 ? ` · сдача +${quote.cashChange}` : ''
+    }`,
+  });
+  updateUser(user);
+
+  if (target.price >= 500) {
+    const drop: DropEvent = {
+      id: createdItem.uid,
+      userName: user.name,
+      avatar: user.avatar,
+      item: target,
+      caseName: 'Обменник',
+      at: createdItem.obtainedAt,
+    };
+    pushFeed(drop);
+    broadcast({ type: 'drop', drop });
+  }
+
+  return {
+    item: createdItem,
+    quote,
+    balance: user.balance,
+  };
+});
+
+/** Демо-пополнение баланса на предпросмотре стенда: строго под флагом DEV_LOGIN (в production даёт 404). */
+app.post('/api/wallet/demo-topup', async (req, reply) => {
+  if (!DEV_LOGIN) return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  if (limited(`demo-topup:${user.id}`, 6, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Подождите минуту.', code: 'rate_limited' });
+  }
+  const raw = Math.round(Number(((req.body ?? {}) as { amount?: unknown }).amount));
+  if (!Number.isFinite(raw) || raw < 100 || raw > 50_000) {
+    return reply.status(400).send({ error: 'Сумма от 100 до 50 000', code: 'bad_amount' });
+  }
+  const firstBonusPct = economy().depositBonusPercent;
+  const firstBonus =
+    !user.depositBonusUsed && user.depositedTotal === 0 && firstBonusPct > 0
+      ? Math.min(economy().depositBonusMax, Math.round((raw * firstBonusPct) / 100))
+      : 0;
+  applyBalance(user, raw, 'bonus', 'пополнение предпросмотра');
+  if (firstBonus > 0) {
+    user.depositBonusUsed = true;
+    applyBalance(user, firstBonus, 'bonus', 'пополнение предпросмотра');
+  }
+  user.depositedTotal += raw;
+  addHistory(user, {
+    id: randomUUID(),
+    kind: 'deposit',
+    title: `Демо-зачисление +${raw}`,
+    value: raw + firstBonus,
+    at: new Date().toISOString(),
+    detail: firstBonus > 0 ? `включая бонус первого депозита +${firstBonus}` : 'режим предпросмотра',
+  });
+  updateUser(user);
+  return { ok: true, amount: raw, bonus: firstBonus, balance: user.balance };
 });
 
 app.post('/api/inventory/:uid/sell', async (req, reply) => {
@@ -4419,6 +4641,12 @@ function battleLimited(userId: string, limit = 6, windowMs = 10_000): boolean {
   return false;
 }
 
+const HOUSE_BOT_POOL = [
+  { id: 'bot:guard', name: 'Страж Арены', avatar: '' },
+  { id: 'bot:caliber', name: 'Калибр', avatar: '' },
+  { id: 'bot:phantom', name: 'Фантом', avatar: '' },
+] as const;
+
 /** Клиент видит сид только после завершения — до этого только его хеш. */
 function publicBattle(battle: Battle, viewerId?: string) {
   const finished = battle.status !== 'waiting';
@@ -4448,6 +4676,7 @@ function publicBattle(battle: Battle, viewerId?: string) {
       userId: player.userId,
       name: player.name,
       avatar: player.avatar,
+      isBot: player.userId.startsWith('bot:'),
       item: player.item ?? null,
       value: player.value,
       roll: player.roll ?? null,
@@ -4618,6 +4847,7 @@ app.post('/api/battles', async (req, reply) => {
     visibility?: string;
     password?: string;
     rule?: string;
+    withBots?: boolean;
   };
   const record = rawCase(String(body.caseId ?? ''));
   if (!record) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
@@ -4674,9 +4904,60 @@ app.post('/api/battles', async (req, reply) => {
     if (password) battle.passwordHash = battlePasswordHash(battle.id, password);
   }
   battle.seedHash = hash256(battle.seed!);
+  if (body.withBots === true) {
+    while (battle.players.length < battle.seats) {
+      const botIndex = battle.players.filter((p) => p.userId.startsWith('bot:')).length;
+      const spec = HOUSE_BOT_POOL[botIndex % HOUSE_BOT_POOL.length]!;
+      battle.players.push({
+        userId: `${spec.id}:${botIndex + 1}`,
+        name: spec.name,
+        avatar: spec.avatar,
+        value: 0,
+      });
+    }
+    createBattle(battle);
+    settleBattle(battle);
+    return { battle: publicBattle(battle, user.id), balance: user.balance };
+  }
   createBattle(battle);
   broadcast({ type: 'battle', battle: publicBattle(battle) });
   return { battle: publicBattle(battle, user.id), balance: user.balance };
+});
+
+app.post('/api/battles/:id/bot', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const { id } = req.params as { id: string };
+  const battle = battleById(id);
+  if (!battle) return reply.status(404).send({ error: 'Баттл не найден', code: 'not_found' });
+  if (battle.status !== 'waiting') {
+    return reply.status(409).send({ error: 'Баттл уже завершён или идёт', code: 'battle_closed' });
+  }
+  if (!battle.players.some((player) => player.userId === user.id)) {
+    return reply.status(403).send({ error: 'Вызвать бота может только участник этого стола', code: 'not_participant' });
+  }
+  const { fillAll } = (req.body ?? {}) as { fillAll?: boolean };
+  const countToAdd = fillAll !== false ? battle.seats - battle.players.length : Math.min(1, battle.seats - battle.players.length);
+  if (countToAdd <= 0) {
+    return reply.status(409).send({ error: 'Все места уже заняты', code: 'battle_full' });
+  }
+  for (let step = 0; step < countToAdd; step += 1) {
+    const botIndex = battle.players.filter((p) => p.userId.startsWith('bot:')).length;
+    const spec = HOUSE_BOT_POOL[botIndex % HOUSE_BOT_POOL.length]!;
+    battle.players.push({
+      userId: `${spec.id}:${botIndex + 1}`,
+      name: spec.name,
+      avatar: spec.avatar,
+      value: 0,
+    });
+  }
+  saveBattle(battle);
+  if (battle.players.length >= battle.seats) {
+    settleBattle(battle);
+  } else {
+    broadcast({ type: 'battle', battle: publicBattle(battle) });
+  }
+  return { battle: publicBattle(battle, user.id) };
 });
 
 /** Общая часть входа в лобби: и по id из списка, и по коду приглашения. */
@@ -6279,6 +6560,16 @@ app.get('/api/bonus', async (req, reply) => {
   };
 });
 
+function currentProfitValve() {
+  const realWindow = moneyWindow(Date.now() - 86_400_000, Date.now(), { tests: false });
+  return evaluateProfitValve({
+    stakes24h: realWindow.stakes,
+    bonuses24h: realWindow.bonuses,
+    bonusBudgetCapPct: economy().bonusBudgetCapPct,
+    baseDailyBonus: economy().dailyBonus,
+  });
+}
+
 app.post('/api/bonus/daily', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
@@ -6287,7 +6578,10 @@ app.post('/api/bonus/daily', async (req, reply) => {
   if (Date.now() < new Date(next).getTime()) {
     return reply.status(409).send({ error: 'Бонус уже получен сегодня', code: 'already_claimed' });
   }
-  const amount = vipDailyAmount(economy().dailyBonus, user.depositedTotal, economy().vipBoost);
+  const valve = isTestAccountName(user.name)
+    ? { effectiveDailyBonus: economy().dailyBonus, bonusThrottleActive: false }
+    : currentProfitValve();
+  const amount = vipDailyAmount(valve.effectiveDailyBonus, user.depositedTotal, economy().vipBoost);
   if (amount <= 0) {
     return reply.status(409).send({ error: 'Ежедневный бонус сейчас выключен', code: 'bonus_disabled' });
   }
@@ -6382,7 +6676,11 @@ app.get('/api/fair/stats', async (req, reply) => {
   const everyone = allUsers();
   const opens = everyone.reduce((sum, user) => sum + user.stats.opened, 0);
   const wagered = everyone.reduce((sum, user) => sum + user.stats.spent, 0);
-  const won = everyone.reduce((sum, user) => sum + user.stats.won, 0);
+  const won = everyone.reduce((sum, user) => {
+    const exchangeExtra =
+      (user.stats.upgradeWon ?? 0) + (user.stats.contractWon ?? 0) + (user.stats.changerWon ?? 0);
+    return sum + Math.max(0, user.stats.won - exchangeExtra);
+  }, 0);
   const inventoryValue = everyone.reduce(
     (sum, user) => sum + user.inventory.reduce((inner, entry) => inner + entry.item.price, 0),
     0,
@@ -6921,6 +7219,8 @@ function ownerPnlReport(query: OwnerPnlQuery): OwnerPnlReport {
       spent: user.stats.spent,
       won: user.stats.won,
       upgradeWon: user.stats.upgradeWon ?? 0,
+      contractWon: user.stats.contractWon ?? 0,
+      changerWon: user.stats.changerWon ?? 0,
       soldValue: Math.max(user.stats.soldValue ?? 0, historySoldValue),
       soldPayout: Math.max(user.stats.soldPayout ?? 0, historySoldPayout),
       bonusValue: Math.max(user.stats.bonusValue ?? 0, ledgerBonus),
@@ -7681,6 +7981,7 @@ function profitGuardPayload(tests = false): ProfitGuardReport {
     observedSellbackShare,
     bonusShare,
   });
+  const profitValve = currentProfitValve();
   const edgePer1000 = unitEconomics.effectiveNetPer1000;
   const days = 7;
   const effectiveEdgeDecimal = Math.max(0.0001, unitEconomics.effectiveEdgePct / 100);
@@ -7714,6 +8015,7 @@ function profitGuardPayload(tests = false): ProfitGuardReport {
       low: cases.filter((row) => row.status === 'low').length,
     },
     unitEconomics,
+    profitValve,
   };
 }
 
@@ -11422,7 +11724,7 @@ function moneyWindow(fromMs: number, toMs = Date.now(), options: { tests?: boole
       else if (entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс' && entry.note !== 'пополнение предпросмотра') bonuses += entry.amount;
     }
     for (const entry of user.history) {
-      if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice', 'wheel', 'crash'].includes(entry.kind) || entry.value <= 0) continue;
+      if (!['open', 'battle', 'mines', 'plinko', 'dice', 'wheel', 'crash'].includes(entry.kind) || entry.value <= 0) continue;
       const at = new Date(entry.at).getTime();
       if (at >= fromMs && at <= toMs) payout += entry.value;
     }

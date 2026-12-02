@@ -121,6 +121,8 @@ const KYC_LABEL: Record<KycView['status'], string> = {
   rejected: 'отклонена',
 };
 
+import { WearFloatBar } from '../components/WearFloatBar.tsx';
+
 const TRADE_URL_RE = /^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/;
 
 function when(iso: string) {
@@ -587,10 +589,10 @@ export function Inventory() {
             {user.avatar ? <img loading="lazy" decoding="async" src={user.avatar} alt="" referrerPolicy="no-referrer" /> : user.name.slice(0, 1).toUpperCase()}
           </span>
           <div>
-            <span className="eyebrow">Профиль</span>
+            <span className="eyebrow">Склад скинов</span>
             <h1>{user.name}</h1>
             <p>
-              {user.steamId ? `Steam ID ${user.steamId}` : 'профиль без Steam'} · вывод скинами, деньги не выводятся
+              {user.steamId ? `Steam ID ${user.steamId}` : 'профиль игрока'} · мгновенная продажа на счёт, обменник и вывод в Steam
             </p>
           </div>
         </div>
@@ -604,6 +606,9 @@ export function Inventory() {
               <Plus size={14} />
               Пополнить
             </button>
+            <Link className="btn btnSm btnGreen" to="/changer">
+              Обменник скинов
+            </Link>
             <Link className="btn btnSm" to="/">
               Открыть кейс
             </Link>
@@ -833,9 +838,7 @@ export function Inventory() {
               </div>
               <span className="wearBadge">{wearCode(entry.item.wear)}</span>
               <h2 className="invName">{shortName(entry.item.name)}</h2>
-              <span className="invWear">
-                {RARITY_RU[entry.item.rarity]} · {WEAR_RU[entry.item.wear] ?? entry.item.wear} · {floatText(entry.item.float)}
-              </span>
+              <WearFloatBar uid={entry.uid} name={entry.item.name} floatValue={entry.item.float} compact />
               {!selectMode && (
                 <>
                   <div className="invFoot">

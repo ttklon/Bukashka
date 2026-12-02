@@ -29,6 +29,9 @@ export interface OwnerPnlAccount {
   won: number;
   /** Выигрыши апгрейда: обмен предметами, не денежная ставка. */
   upgradeWon?: number;
+  /** Выигрыши контрактов и обменника скинов: обмен предметами, не денежная ставка. */
+  contractWon?: number;
+  changerWon?: number;
   soldValue: number;
   soldPayout: number;
   bonusValue: number;
@@ -86,6 +89,8 @@ export interface OwnerPnlReport {
   turnover: number;
   prizeValue: number;
   upgradePrizeValue: number;
+  exchangePrizeValue?: number;
+  exchangeBurnProfit?: number;
   deposits: number;
   withdrawnDone: number;
   withdrawnPending: number;
@@ -161,6 +166,7 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
   let turnover = 0;
   let prizeValue = 0;
   let upgradePrizeValue = 0;
+  let exchangeExtraPrizeValue = 0;
   let deposits = 0;
   let withdrawnDone = 0;
   let withdrawnPending = 0;
@@ -190,6 +196,9 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
     const spent = Math.max(0, safe(account.spent));
     const won = Math.max(0, safe(account.won));
     const upgradeWon = Math.min(won, Math.max(0, safe(account.upgradeWon)));
+    const contractWon = Math.max(0, safe(account.contractWon));
+    const changerWon = Math.max(0, safe(account.changerWon));
+    const extraExchangeWon = Math.min(Math.max(0, won - upgradeWon), contractWon + changerWon);
     const sold = Math.max(0, safe(account.soldValue));
     const paidForSold = Math.min(sold, Math.max(0, safe(account.soldPayout)));
     const bonus = Math.max(0, safe(account.bonusValue));
@@ -211,6 +220,7 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
     turnover += spent;
     prizeValue += won;
     upgradePrizeValue += upgradeWon;
+    exchangeExtraPrizeValue += extraExchangeWon;
     deposits += cashIn;
     withdrawnDone += cashOut;
     withdrawnPending += pending;
@@ -252,11 +262,15 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
     }
   }
 
-  // Апгрейд — обмен предметами: его выигрыш не должен раздувать выплаты,
-  // иначе RTP и маржа выглядят хуже, чем есть.
-  const paidPrizeValue = Math.max(0, prizeValue - upgradePrizeValue);
+  // Апгрейд, контракт и обменник — обмен предметами: их выдача не должна раздувать
+  // денежные выплаты, иначе RTP и маржа выглядят хуже, чем есть.
+  const exchangePrizeValue = upgradePrizeValue + exchangeExtraPrizeValue;
+  const paidPrizeValue = Math.max(0, prizeValue - exchangePrizeValue);
   const grossGgr = turnover - paidPrizeValue;
   const sellbackProfit = Math.max(0, soldValue - soldPayout);
+  const exchangeBurnProfit = Math.round(
+    (modeBook.upgrade.stake - modeBook.upgrade.payout) + (modeBook.contract.stake - modeBook.contract.payout),
+  );
   const netRevenue = grossGgr + sellbackProfit - bonusCost - freeCaseCost - referralCost;
   const nominalRtp = turnover > 0 ? paidPrizeValue / turnover : null;
   const realizedRtp = turnover > 0 ? (paidPrizeValue - sellbackProfit) / turnover : null;
@@ -338,6 +352,8 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
     turnover,
     prizeValue,
     upgradePrizeValue,
+    exchangePrizeValue,
+    exchangeBurnProfit,
     deposits,
     withdrawnDone,
     withdrawnPending,

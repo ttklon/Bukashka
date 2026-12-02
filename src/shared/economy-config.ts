@@ -64,6 +64,12 @@ export interface EconomyConfig {
   referralPercent: number;
   /** Второй уровень: процент тому, кто пригласил пригласившего. */
   referralL2Percent: number;
+  /** Комиссия прямого обменника скинов (Skin Changer), минимум 4 %. */
+  changerEdge: number;
+  /** Автоматический потолок доли подарков от оборота (по умолчанию 0,04 = 4 %). */
+  bonusBudgetCapPct: number;
+  /** Включить ротацию горячих кейсов со скидкой в пределах маржи владельца. */
+  flashSaleEnabled: boolean;
   updatedAt: string | null;
   updatedBy: string | null;
 }
@@ -91,6 +97,9 @@ export const DEFAULT_ECONOMY: EconomyConfig = {
   vipBoost: 1,
   referralPercent: 3,
   referralL2Percent: 1,
+  changerEdge: 0.08,
+  bonusBudgetCapPct: 0.04,
+  flashSaleEnabled: true,
   updatedAt: null,
   updatedBy: null,
 };
@@ -179,6 +188,9 @@ export function normalizeEconomyConfig(
     vipBoost: clamp(Number(pick('vipBoost')), 0, 2, fallback.vipBoost),
     referralPercent: percent(pick('referralPercent'), fallback.referralPercent, 0, 20),
     referralL2Percent: percent(pick('referralL2Percent'), fallback.referralL2Percent, 0, 10),
+    changerEdge: clamp(Number(pick('changerEdge')), 0.04, 0.25, fallback.changerEdge),
+    bonusBudgetCapPct: clamp(Number(pick('bonusBudgetCapPct')), 0.01, 0.15, fallback.bonusBudgetCapPct),
+    flashSaleEnabled: typeof pick('flashSaleEnabled') === 'boolean' ? Boolean(pick('flashSaleEnabled')) : fallback.flashSaleEnabled,
     updatedAt: typeof pick('updatedAt') === 'string' ? String(pick('updatedAt')) : fallback.updatedAt,
     updatedBy: typeof pick('updatedBy') === 'string' ? String(pick('updatedBy')) : fallback.updatedBy,
   };
@@ -263,6 +275,9 @@ export function publicEconomy(config: EconomyConfig) {
     vipBoost: config.vipBoost,
     referralPercent: config.referralPercent,
     referralL2Percent: config.referralL2Percent,
+    changerEdge: config.changerEdge,
+    bonusBudgetCapPct: config.bonusBudgetCapPct,
+    flashSaleEnabled: config.flashSaleEnabled,
     firstCaseGuaranteePercent: FIRST_CASE_GUARANTEE_PERCENT,
     firstCaseGuaranteeMax: FIRST_CASE_GUARANTEE_MAX,
   };

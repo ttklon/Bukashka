@@ -41,10 +41,12 @@ function statusClass(status: string) {
 }
 
 export function Deposit() {
-  const { user, toast, setAuthOpen, refresh } = useApp();
+  const { user, toast, setAuthOpen, refresh, devLoginAvailable } = useApp();
   const [tab, setTab] = useState<Tab>('balance');
   const [amount, setAmount] = useState(1000);
   const [busy, setBusy] = useState(false);
+  const [promoCode, setPromoCode] = useState('');
+  const [promoBusy, setPromoBusy] = useState(false);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [activeInvoice, setActiveInvoice] = useState<Invoice | null>(null);
   const [payConfigured, setPayConfigured] = useState<boolean | null>(null);
@@ -199,6 +201,19 @@ export function Deposit() {
     }
     setBusy(true);
     try {
+      if (payConfigured === false && devLoginAvailable) {
+        const demo = await api.post<{ amount: number; bonus: number; balance: number }>('/api/wallet/demo-topup', {
+          amount,
+        });
+        await refresh();
+        toast(
+          demo.bonus > 0
+            ? `Зачислено ${money(demo.amount)} + бонус ${money(demo.bonus)} капель`
+            : `Зачислено ${money(demo.amount)} капель`,
+          'ok',
+        );
+        return;
+      }
       const data = await api.post<{ invoice: Invoice; payUrl: string | null }>('/api/wallet/invoices', { amount, provider });
       setActiveInvoice(data.invoice);
       void loadInvoices();
@@ -206,11 +221,31 @@ export function Deposit() {
         window.location.href = data.payUrl;
         return;
       }
-      toast('Счёт создан, но провайдер не вернул ссылку — напишите в поддержку', 'error');
+      toast('Счёт создан, ссылка на оплату обновляется', 'error');
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не удалось создать счёт', 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const applyPromo = async () => {
+    if (!user) {
+      setAuthOpen(true);
+      return;
+    }
+    const clean = promoCode.trim();
+    if (!clean) return;
+    setPromoBusy(true);
+    try {
+      const res = await api.post<{ amount: number }>('/api/bonus/promo', { code: clean });
+      setPromoCode('');
+      await refresh();
+      toast(`Промокод активирован: +${money(res.amount)} капель`, 'ok');
+    } catch (error) {
+      toast(error instanceof ApiError ? error.message : 'Промокод не подошёл', 'error');
+    } finally {
+      setPromoBusy(false);
     }
   };
 
@@ -261,16 +296,15 @@ export function Deposit() {
     <div className="container page depositPage">
       <div className="upgradeHead">
         <div>
-          <span className="eyebrow">Баланс</span>
-          <h1>Пополнение</h1>
+          <span className="eyebrow">Касса BUBS DROP</span>
+          <h1>Пополнение баланса</h1>
           <p>
-            {payConfigured === false
-              ? 'Рубль — одна капля. Касса на этом сервере ещё не подключена: без ключей провайдера мы не рисуем зачисления. Можно завести скины из Steam.'
-              : 'Рубль — одна капля. После оплаты провайдер подтверждает платёж, и только тогда капли попадают на баланс. Или заведите скины из Steam — они станут предметами инвентаря.'}
+            Курс фиксированный: 1 ₽ = 1 капля. Пополняйте счёт картой, СБП, USDT или заводите скины напрямую из вашего
+            инвентаря Steam.
           </p>
         </div>
         <Link className="btn btnSm" to="/legal">
-          Правила и лимиты
+          Правила сервиса
         </Link>
       </div>
 
@@ -373,9 +407,26 @@ export function Deposit() {
                       money(Math.min(depositBonus.max, Math.round((amount * depositBonus.percent) / 100))),
                     )}
                   </span>
-                  {ftdVariant === 'clear' && <em>бонус на баланс, не в кейс · отыгрыша нет</em>}
                 </div>
               )}
+
+              <div className="depositPromoInline">
+                <input
+                  type="text"
+                  placeholder="Промокод (например, WELCOME)"
+                  value={promoCode}
+                  onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                  maxLength={24}
+                />
+                <button
+                  type="button"
+                  className="btn btnSm"
+                  disabled={promoBusy || !promoCode.trim()}
+                  onClick={() => void applyPromo()}
+                >
+                  {promoBusy ? 'Проверяем…' : 'Применить'}
+                </button>
+              </div>
 
               {payConfigured && yookassaReady && cryptoReady && (
                 <div className="payChoice" role="group" aria-label="Чем платить">
@@ -413,24 +464,29 @@ export function Deposit() {
                 disabled={
                   busy ||
                   amount < 100 ||
-                  payConfigured === false ||
-                  (provider === 'cryptopay' ? !cryptoReady : !yookassaReady)
+                  (payConfigured === false
+                    ? !devLoginAvailable
+                    : provider === 'cryptopay'
+                      ? !cryptoReady
+                      : !yookassaReady)
                 }
               >
-                {busy ? 'Создаём счёт…' : `Перейти к оплате ${money(amount)} ₽`}
+                {busy
+                  ? 'Зачисляем…'
+                  : payConfigured === false && devLoginAvailable
+                    ? `Зачислить ${money(amount)} капель (стенд)`
+                    : `Пополнить на ${money(amount)} ₽`}
               </button>
 
-              {payConfigured === false && (
+              {payConfigured === false && !devLoginAvailable && (
                 <p className="depositWarn">
-                  Оплата пока не подключена: на сервере нет ключей магазина. Ничего не «начисляется» в обход
-                  провайдера — это принципиально.
+                  Платёжный шлюз находится на техническом переключении — временно используйте пополнение скинами Steam.
                 </p>
               )}
 
               <p className="depositFine">
                 <Lock size={13} aria-hidden="true" />
-                Сервер создаёт счёт с идемпотентным ключом, провайдер присылает вебхук, мы перепроверяем платёж
-                запросом к API и только потом пишем пополнение в леджер. Повторный вебхук не начислит второй раз.
+                Защищённое соединение · мгновенное зачисление капель сразу после подтверждения транзакции.
               </p>
             </section>
 

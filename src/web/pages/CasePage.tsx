@@ -11,6 +11,7 @@ import { Coins, DropGlyph } from '../components/Coins.tsx';
 import { addRecent, readRecent, writeRecent, type RecentDrop } from '../lib/recent.ts';
 import { readLocal, writeLocal } from '../lib/storage.ts';
 import { buildDemoReel, drawCaseItem } from '../../shared/demo-draw.ts';
+import { WearFloatBar } from '../components/WearFloatBar.tsx';
 
 const TIER_ORDER: Rarity[] = ['Extraordinary', 'Covert', 'Classified', 'Restricted', 'Mil-Spec Grade'];
 
@@ -396,9 +397,14 @@ function OpeningOverlay({
                 <h2 className="resultName">{shortName(result.item.item.name)}</h2>
                 <div className="resultMeta">
                   <span>{WEAR_RU[result.item.item.wear] ?? result.item.item.wear}</span>
-                  <span>float {floatText(result.item.item.float)}</span>
                   <Coins value={result.item.item.price} size={12} />
                 </div>
+                <WearFloatBar
+                  uid={result.item.uid}
+                  name={result.item.item.name}
+                  floatValue={result.item.item.float}
+                  compact
+                />
                 {result.guarantee && (
                   <p className="resultGuarantee">
                     Гарантия первого кейса: +{money(result.guarantee.amount)} капель на баланс
@@ -409,15 +415,18 @@ function OpeningOverlay({
                   <button className="btn btnGreen btnSm" onClick={() => void sell()} disabled={busy}>
                     Продать за {money(Math.round(result.item.item.price * economy.sellbackRate))}
                   </button>
+                  <Link className="btn btnSm" to="/changer" onClick={onClose}>
+                    В обменник
+                  </Link>
                   <button className="btn btnSm" onClick={onClose} disabled={busy}>
-                    Оставить в инвентаре
+                    На склад
                   </button>
                   <button
                     className="btn btnSm"
                     onClick={() => void share(result.item.uid, result.item.item.name)}
                     disabled={busy}
                   >
-                    Поделиться дропом
+                    Поделиться
                   </button>
                   <button className="btn btnSm" onClick={() => void roll()} disabled={busy}>
                     Ещё раз · {money(data.price)}
@@ -748,6 +757,11 @@ export function CasePage({ id }: { id: string }) {
         <div>
           <h1>{data.name}</h1>
           <div className="caseHeadMeta">
+            {data.flash && (
+              <span className="caseFlashBadge">
+                Горячая ротация −{data.flash.discountPct}% · ×2 XP
+              </span>
+            )}
             <span>
               Предметов: <b>{data.items}</b>
             </span>
@@ -755,7 +769,9 @@ export function CasePage({ id }: { id: string }) {
               В игре с <b>{dateRu(data.released)}</b>
             </span>
             <span>
-              Цена окончательная: <b>{money(data.price)}</b> капель
+              Цена:{' '}
+              {data.flash && <s className="oldPriceStrike">{money(data.flash.oldPrice)}</s>}{' '}
+              <b>{money(data.price)}</b> капель
             </span>
           </div>
         </div>

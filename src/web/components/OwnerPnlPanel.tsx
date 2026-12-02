@@ -142,6 +142,12 @@ export function OwnerPnlPanel({
         <div><span>В работе</span><b>{money(report.withdrawnPending)}</b></div>
         <div><span>GGR</span><b>{money(report.grossGgr)}</b></div>
         <div><span>Sellback</span><b className="moneyPlus">+{money(report.sellbackProfit)}</b></div>
+        {(report.exchangeBurnProfit ?? 0) > 0 && (
+          <div title="Снижение обязательств по инвентарю за счёт комиссии Апгрейда, Контрактов и Обменника скинов">
+            <span>Сжигание скинов</span>
+            <b className="moneyPlus">+{money(report.exchangeBurnProfit ?? 0)}</b>
+          </div>
+        )}
         <div><span>Бонусы</span><b className="moneyMinus">−{money(report.bonusCost)}</b></div>
         <div><span>Кейс дня</span><b className="moneyMinus">−{money(report.freeCaseCost)}</b></div>
         <div><span>Рефералы</span><b className="moneyMinus">−{money(report.referralCost)}</b></div>

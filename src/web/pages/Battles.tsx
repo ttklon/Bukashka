@@ -14,6 +14,7 @@ interface BattlePlayerView {
   userId: string;
   name: string;
   avatar: string;
+  isBot?: boolean;
   item: Item | null;
   value: number;
   roll: string | null;
@@ -155,6 +156,7 @@ function BattleResult({
                 <Avatar player={player} size={30} />
                 <span className="battleRevealName">
                   {player.name}
+                  {player.isBot && <em className="botSeatBadge">БОТ</em>}
                   {shown && player.userId === battle.winnerId && <Crown size={14} className="battleCrown" />}
                 </span>
                 {shown ? (
@@ -229,6 +231,7 @@ export function Battles() {
   const [caseId, setCaseId] = useState('');
   const [seats, setSeats] = useState(2);
   const [rule, setRule] = useState<'high' | 'crazy'>('high');
+  const [withBots, setWithBots] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<BattleView | null>(null);
   const [mode, setMode] = useState<'public' | 'private'>('public');
@@ -307,18 +310,27 @@ export function Battles() {
       caseId: chosen.id,
       seats,
       rule,
+      withBots,
       visibility: mode,
       password: mode === 'private' ? lobbyPassword : '',
     });
     if (!created) return;
-    if (created.visibility === 'private') {
+    if (withBots) {
+      toast('Баттл с ботами запущен', 'ok');
+    } else if (created.visibility === 'private') {
       setInviteCode(created.code);
       setJoinCode(created.code ?? '');
       setLobbyPassword('');
       toast('Приватное лобби создано — отправьте другу код', 'ok');
     } else {
-      toast(`Лобби на ${seats} создано — зовите соперников`, 'ok');
+      toast(`Лобби на ${seats} создано — зовите соперников или вызовите бота`, 'ok');
     }
+  };
+
+  const summonBots = async (battle: BattleView) => {
+    if (!user) return setAuthOpen(true);
+    const updated = await act(`bot:${battle.id}`, `/api/battles/${battle.id}/bot`, { fillAll: true });
+    if (updated) toast('Боты сели за стол — вскрываем кейсы!', 'ok');
   };
 
   const join = async (battle: BattleView) => {
@@ -363,20 +375,20 @@ export function Battles() {
   return (
     <div className="container page battlesPage">
       <section className="battleHero modeHeroBand">
-        <img className="modeHeroArt" src="/art/modes/battles.jpg" alt="" loading="eager" decoding="async" />
+        <img className="modeHeroArt" src="/art/modes/bot-arena.jpg" alt="" loading="eager" decoding="async" />
         <div className="modeHeroCopy">
           <span className="eyebrow">
-            <Swords size={14} /> Баттлы кейсов
+            <Swords size={14} /> Баттлы кейсов · Живые дуэли и Боты арены
           </span>
           <h1>Один кейс — весь банк победителю</h1>
           <p>
-            2–4 игрока открывают один кейс синхронно. В обычном режиме побеждает самый дорогой дроп, в{' '}
-            <b>Крейзи</b> — самый дешёвый забирает весь стол.
+            2–4 участника синхронно вскрывают один кейс. В классике забирает самый дорогой дроп, в <b>Крейзи</b> — самый
+            дешёвый. Не хочешь ждать лобби — вызывай ботов в один клик.
           </p>
         </div>
         <div className="battleHeroStats">
           <div>
-            <span>Открытых лобби</span>
+            <span>Открытых столов</span>
             <b>{openBattles.length}</b>
           </div>
           <div>
@@ -384,8 +396,8 @@ export function Battles() {
             <b>{recent.length}</b>
           </div>
           <div>
-            <span>Режимы</span>
-            <b>Классика · Крейзи</b>
+            <span>Боты арены</span>
+            <b>Онлайн 24/7</b>
           </div>
         </div>
       </section>
@@ -471,6 +483,27 @@ export function Battles() {
           )}
         </div>
 
+        <div className="battleField">
+          <span>Соперники</span>
+          <div className="battleSeatsPicker" role="group" aria-label="Тип соперников">
+            <button
+              className={`battleSeatBtn${!withBots ? ' battleSeatBtnOn' : ''}`}
+              onClick={() => setWithBots(false)}
+              aria-pressed={!withBots}
+            >
+              Игроки
+            </button>
+            <button
+              className={`battleSeatBtn${withBots ? ' battleSeatBtnOn' : ''}`}
+              onClick={() => setWithBots(true)}
+              aria-pressed={withBots}
+              title="Пустые места мгновенно займут боты арены с тем же HMAC-SHA256"
+            >
+              Сразу с ботами
+            </button>
+          </div>
+        </div>
+
         <div className="battleField battleCostField">
           <span>Ставка</span>
           <b className="battleCost">
@@ -480,7 +513,17 @@ export function Battles() {
         </div>
 
         <button className="btn btnGreen battleCreateBtn" onClick={create} disabled={!chosen || busy !== null}>
-          {user ? (busy === 'create' ? 'Создаём…' : 'Создать лобби') : (<><LogIn size={15} /> Войти</>)}
+          {user
+            ? busy === 'create'
+              ? 'Запускаем…'
+              : withBots
+                ? 'Играть с ботами'
+                : 'Создать лобби'
+            : (
+              <>
+                <LogIn size={15} /> Войти
+              </>
+            )}
         </button>
       </section>
 
@@ -586,9 +629,18 @@ export function Battles() {
                       <span className="battleStartBadge">старт через {secondsLeft(battle)} с</span>
                     )}
                     {joined ? (
-                      <button className="btn btnSm" onClick={() => leave(battle)} disabled={busy !== null}>
-                        {creator ? 'Отменить' : 'Выйти'}
-                      </button>
+                      <div className="battleJoinedBtns">
+                        <button
+                          className="btn btnGreen btnSm"
+                          onClick={() => void summonBots(battle)}
+                          disabled={busy !== null}
+                        >
+                          {busy === `bot:${battle.id}` ? 'Зовём…' : 'Вызвать бота'}
+                        </button>
+                        <button className="btn btnSm" onClick={() => leave(battle)} disabled={busy !== null}>
+                          {creator ? 'Отменить' : 'Выйти'}
+                        </button>
+                      </div>
                     ) : (
                       <button className="btn btnGreen btnSm" onClick={() => join(battle)} disabled={busy !== null}>
                         {busy === battle.id ? 'Идёт…' : `Играть · ${money(battle.price)}`}

@@ -28,9 +28,10 @@ function statusLabel(battle: BattleView) {
 }
 
 export function Battle({ id }: { id: string }) {
-  const { toast, user } = useApp();
+  const { toast, user, refresh } = useApp();
   const [battle, setBattle] = useState<BattleView | null>(null);
   const [missing, setMissing] = useState(false);
+  const [botBusy, setBotBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [tick, setTick] = useState(() => Date.now());
 
@@ -153,6 +154,29 @@ export function Battle({ id }: { id: string }) {
                 <Swords size={15} /> Войти в лобби
               </Link>
             )}
+            {mine && battle.status === 'waiting' && (
+              <button
+                className="btn btnGreen"
+                disabled={botBusy}
+                onClick={async () => {
+                  setBotBusy(true);
+                  try {
+                    const res = await api.post<{ battle: BattleView }>(`/api/battles/${encodeURIComponent(id)}/bot`, {
+                      fillAll: true,
+                    });
+                    setBattle(res.battle);
+                    await refresh();
+                    toast('Боты за столом — открываем кейсы!', 'ok');
+                  } catch {
+                    toast('Не удалось вызвать бота', 'error');
+                  } finally {
+                    setBotBusy(false);
+                  }
+                }}
+              >
+                <Swords size={15} /> {botBusy ? 'Зовём ботов…' : 'Вызвать бота'}
+              </button>
+            )}
             {mine && battle.status === 'waiting' && battle.code && (
               <span className="battlePageCode">
                 код <b>{battle.code}</b>
@@ -195,7 +219,10 @@ export function Battle({ id }: { id: string }) {
                 <header>
                   <Avatar player={player} size={34} />
                   <span>
-                    <b>{player.name}</b>
+                    <b>
+                      {player.name}
+                      {player.isBot && <em className="botSeatBadge">БОТ</em>}
+                    </b>
                     <em>{player.userId === user?.id ? 'вы' : player.roll ? `roll ${player.roll.slice(0, 8)}` : 'участник'}</em>
                   </span>
                   {winner && <Trophy size={16} className="battleCrown" />}

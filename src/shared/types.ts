@@ -62,6 +62,10 @@ export interface CaseSummary {
   risk?: { multiplier: number; level: 'low' | 'mid' | 'high' };
   /** Подборки по оружию: считаются по содержимому на сервере. */
   tags?: string[];
+  /** Активная скидка горячей ротации с проверкой минимальной маржи владельца. */
+  flash?: { oldPrice: number; discountPct: number; endsAt: string } | null;
+  /** Признак опубликованного авторского кейса. */
+  custom?: boolean;
 }
 
 export interface CaseDetails extends CaseSummary {
@@ -256,6 +260,10 @@ export interface User {
     bonusValue?: number;
     /** Выигрыши в апгрейде: это обмен предметами, а не ставка деньгами — в GGR не входят. */
     upgradeWon?: number;
+    /** Выигрыши в контрактах и обменнике скинов: обмен предметами, не ставка деньгами. */
+    contractWon?: number;
+    changerWon?: number;
+    exchanges?: number;
     /** Пожизненная арифметика по режимам: владелец видит, где именно остаётся маржа. */
     modes?: Partial<Record<PlayMode, ModeStats>>;
   };

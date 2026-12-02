@@ -135,7 +135,8 @@ export function DailyCase() {
 
   return (
     <div className="container page dailyPage">
-      <section className="dailyHero">
+      <section className="dailyHero modeHeroBand">
+        <img className="modeHeroBandArt" src="/art/modes/daily-vault.jpg" alt="" loading="eager" decoding="async" />
         <div className="dailyHeroCopy">
           <span className="eyebrow">
             <CalendarCheck size={13} aria-hidden="true" /> Раз в 24 часа

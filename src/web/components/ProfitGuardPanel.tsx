@@ -142,6 +142,18 @@ export function ProfitGuardPanel({
             </b>
             <small>кейсов в коридоре</small>
           </div>
+          {report.profitValve && (
+            <div title={report.profitValve.headline}>
+              <span>Клапан бонусов</span>
+              <b className={report.profitValve.bonusThrottleActive ? 'moneyMinus' : 'moneyPlus'}>
+                {report.profitValve.bonusThrottleActive ? 'Дроссель активен' : 'В бюджете'}
+              </b>
+              <small>
+                {(report.profitValve.observedBonusShare * 100).toFixed(1)}% /{' '}
+                {(report.profitValve.bonusBudgetCapPct * 100).toFixed(0)}% лимит
+              </small>
+            </div>
+          )}
         </div>
       </div>
 

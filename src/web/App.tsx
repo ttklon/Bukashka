@@ -51,6 +51,7 @@ const Dice = lazy(() => import('./pages/Dice.tsx').then((module) => ({ default: 
 const Crash = lazy(() => import('./pages/Crash.tsx').then((module) => ({ default: module.Crash })));
 const Wheel = lazy(() => import('./pages/Wheel.tsx').then((module) => ({ default: module.Wheel })));
 const Games = lazy(() => import('./pages/Games.tsx').then((module) => ({ default: module.Games })));
+const Changer = lazy(() => import('./pages/Changer.tsx').then((module) => ({ default: module.Changer })));
 const Guides = lazy(() => import('./pages/Guides.tsx').then((module) => ({ default: module.Guides })));
 const GuidePage = lazy(() => import('./pages/GuidePage.tsx').then((module) => ({ default: module.GuidePage })));
 
@@ -147,11 +148,14 @@ function Header() {
           <Link className="navLink" to="/" aria-current={isActive('/') ? 'page' : undefined}>
             Кейсы
           </Link>
+          <Link className="navLink" to="/battles" aria-current={isActive('/battles') ? 'page' : undefined}>
+            Баттлы
+          </Link>
           <Link className="navLink" to="/upgrade" aria-current={isActive('/upgrade') ? 'page' : undefined}>
             Апгрейд
           </Link>
-          <Link className="navLink" to="/battles" aria-current={isActive('/battles') ? 'page' : undefined}>
-            Баттлы
+          <Link className="navLink" to="/changer" aria-current={isActive('/changer') ? 'page' : undefined}>
+            Обменник
           </Link>
           <Link
             className="navLink"
@@ -553,17 +557,17 @@ function Footer() {
             <nav aria-label="Каталог">
               <span>Каталог</span>
               <Link to="/">Все кейсы</Link>
+              <Link to="/battles">Баттлы с ботами</Link>
               <Link to="/upgrade">Апгрейд</Link>
+              <Link to="/changer">Обменник скинов</Link>
+              <Link to="/contract">Контракты</Link>
               <Link to="/mines">Мины</Link>
               <Link to="/plinko">Плинко</Link>
               <Link to="/dice">Кости</Link>
               <Link to="/crash">Краш</Link>
-              <Link to="/contract">Раскладки</Link>
-              <Link to="/battles">Баттлы</Link>
               <Link to="/top">Топ дропов</Link>
               <Link to="/bonus">Бонусы</Link>
               <Link to="/vip">VIP-клуб</Link>
-              <Link to="/how">Как открыть</Link>
               <Link to="/fair">Проверка честности</Link>
               <Link to="/guides">Гайды</Link>
             </nav>
@@ -591,10 +595,10 @@ function Footer() {
             18+
           </span>
           <span>
-            Независимый проект, не связан с Valve Corporation. Counter-Strike и Steam — товарные знаки Valve. Скины —
-            виртуальные предметы. Каталог: ByMykel/CSGO-API, изображения — Steam CDN.
+            Независимый проект, не связан с Valve Corporation. Counter-Strike и Steam — товарные знаки Valve. Каталог:
+            ByMykel/CSGO-API, изображения — Steam CDN.
           </span>
-          <Link to="/legal">Правила и лимиты</Link>
+          <Link to="/legal">Правила сервиса</Link>
         </div>
       </div>
     </footer>
@@ -673,9 +677,9 @@ function AuthModal() {
 
         {devLoginAvailable && (
           <>
-            <div className="divider">для разработки</div>
-            <button className="btn btnBlock" onClick={() => void devLogin()} disabled={!ageConfirmed}>
-              Войти тестовым профилем
+            <div className="divider">стенд предпросмотра</div>
+            <button className="btn btnGreen btnBlock" onClick={() => void devLogin()} disabled={!ageConfirmed}>
+              Быстрый вход на стенд (+500 капель)
             </button>
           </>
         )}
@@ -687,14 +691,9 @@ function AuthModal() {
             onChange={(event) => setAgeConfirmed(event.target.checked)}
           />
           <span>
-            Мне 18+, я принимаю <Link to="/legal" onClick={() => setAuthOpen(false)}>правила</Link> и понимаю, что
-            капли — внутренняя валюта без обратного обмена на деньги.
+            Мне 18+, я принимаю <Link to="/legal" onClick={() => setAuthOpen(false)}>правила сервиса</Link>.
           </span>
         </label>
-        <p className="modalNote">
-          Тестовый профиль существует только на dev-сервере: на боевом домене этой кнопки нет, а деньги
-          начисляются исключительно через провайдера.
-        </p>
       </div>
     </Overlay>
   );
@@ -709,14 +708,39 @@ function SteamGlyph() {
 }
 
 function DepositModal() {
-  const { depositOpen, setDepositOpen, user } = useApp();
+  const { depositOpen, setDepositOpen, devLoginAvailable, refresh, toast, user, setAuthOpen } = useApp();
   const [amount, setAmount] = useState(1000);
+  const [busy, setBusy] = useState(false);
 
   if (!depositOpen) return null;
 
-  const goToDeposit = () => {
+  const goToDeposit = async () => {
+    if (devLoginAvailable) {
+      if (!user) {
+        setDepositOpen(false);
+        setAuthOpen(true);
+        return;
+      }
+      setBusy(true);
+      try {
+        const demo = await api.post<{ amount: number; bonus: number }>('/api/wallet/demo-topup', { amount });
+        await refresh();
+        setDepositOpen(false);
+        toast(
+          demo.bonus > 0
+            ? `Баланс пополнен на ${money(demo.amount)} + ${money(demo.bonus)} капель`
+            : `Баланс пополнен на ${money(demo.amount)} капель`,
+          'ok',
+        );
+        return;
+      } catch {
+        /* если включена живая касса — переходим на полную страницу */
+      } finally {
+        setBusy(false);
+      }
+    }
     setDepositOpen(false);
-    window.location.href = `/deposit?amount=${amount}`;
+    navigate(`/deposit?amount=${amount}`);
   };
 
   return (
@@ -724,8 +748,8 @@ function DepositModal() {
       <div className="modalCard modalWide">
         <div className="modalHead">
           <div>
-            <h2>Пополнение</h2>
-            <p className="modalSub">Рубли превращаются в капли по курсу 1:1. Обратного обмена нет: вывести можно только скины.</p>
+            <h2>Пополнение баланса</h2>
+            <p className="modalSub">1 ₽ = 1 капля · мгновенное зачисление на игровой счёт.</p>
           </div>
           <button className="closeBtn" onClick={() => setDepositOpen(false)} aria-label="Закрыть">
             <X size={17} />
@@ -757,24 +781,21 @@ function DepositModal() {
               <span aria-hidden="true">→</span>
               <Coins value={amount} size={13} />
             </div>
-            <p className="depositPromo">
-              Промокод? Он вводится в{' '}
-              <Link to="/bonus" onClick={() => setDepositOpen(false)}>
-                бонусах
-              </Link>{' '}
-              и зачисляется в капли, а не в рубли.
-            </p>
-            <button className="btn btnGreen btnBlock" onClick={goToDeposit} disabled={amount < 100}>
-              {`Перейти к оплате ${money(amount)} ₽`}
+            <button className="btn btnGreen btnBlock" onClick={() => void goToDeposit()} disabled={busy || amount < 100}>
+              {busy
+                ? 'Зачисляем…'
+                : devLoginAvailable
+                  ? `Зачислить ${money(amount)} капель`
+                  : `Перейти к оплате ${money(amount)} ₽`}
             </button>
             <p className="modalNote">
-              Оплата проходит на стороне провайдера (ЮKassa или Crypto Pay); капли зачисляются после подтверждения платежа. Подробности — на{' '}
+              Промокод и пополнение скинами из Steam доступны в{' '}
               <Link
                 to="/deposit"
                 onClick={() => setDepositOpen(false)}
                 style={{ textDecoration: 'underline', textUnderlineOffset: '2px' }}
               >
-                странице пополнения
+                полной кассе
               </Link>
               .
             </p>
@@ -909,6 +930,7 @@ function Routes() {
   if (battleMatch) return <Battle id={decodeURIComponent(battleMatch[1])} />;
   if (publicProfileMatch) return <PublicProfile id={decodeURIComponent(publicProfileMatch[1])} />;
   if (path === '/games') return <Games />;
+  if (path === '/changer') return <Changer />;
   if (path === '/upgrade') return <Upgrade />;
   if (path === '/mines') return <Mines />;
   if (path === '/plinko') return <Plinko />;
