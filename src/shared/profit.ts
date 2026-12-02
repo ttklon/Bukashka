@@ -1,3 +1,5 @@
+import type { OwnerUnitEconomics } from './round-math.ts';
+
 /** Пульт прибыли: один срез «сколько площадка заработала и что этому мешает». */
 
 export interface ProfitWindow {
@@ -22,6 +24,14 @@ export interface ProfitCaseRow {
   status: 'ok' | 'low' | 'high' | 'invalid';
   source: string;
   expectedNetPer1000: number;
+  /** Фактические открытия реальных игроков по этому кейсу. */
+  realizedOpens?: number;
+  /** Фактический возврат по кейсу (`won / spent`), если было хотя бы 10 открытий. */
+  realizedRtp?: number | null;
+  /** Фактический валовой результат площадки по кейсу (`spent − won`). */
+  realizedNet?: number;
+  /** Отклонение факта от опубликованного RTP в п.п. (`(realized − rtp) × 100`). */
+  driftPp?: number | null;
 }
 
 export interface ProfitModeRow {
@@ -70,4 +80,6 @@ export interface ProfitGuardReport {
   outliers: ProfitCaseRow[];
   /** Сколько кейсов опубликовано и сколько из них в целевом коридоре. */
   coverage: { published: number; ok: number; high: number; low: number };
+  /** Полная юнит-экономика владельца с учётом спреда выкупа и реинвеста. */
+  unitEconomics?: OwnerUnitEconomics;
 }

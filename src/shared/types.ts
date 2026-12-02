@@ -42,6 +42,9 @@ export interface CaseItem {
   price: number;
   chance: number;
   tier: Rarity;
+  /** Непрерывный диапазон билетов в шкале 1..100 000 для проверки ролла. */
+  ticketFrom?: number;
+  ticketTo?: number;
 }
 
 export interface CaseSummary {
@@ -467,6 +470,8 @@ export interface Battle {
   code?: string;
   /** sha256(id:пароль); сам пароль не хранится и не отдаётся клиенту. */
   passwordHash?: string;
+  /** Правило определения победителя: самый дорогой дроп (high) или самый дешёвый — Крейзи (crazy). */
+  rule?: 'high' | 'crazy';
   /** sha256(seed) публикуется сразу — до результата. */
   seedHash: string;
   /** Сам сид не уходит клиенту, пока баттл не завершён. */
@@ -492,6 +497,8 @@ export interface UpgradeResult {
   serverSeedHash: string;
   balance: number;
   removed: string[];
+  /** Суммарная стоимость отданных предметов инвентаря. */
+  stakeValue?: number;
   item?: InventoryItem;
   target: Item;
 }

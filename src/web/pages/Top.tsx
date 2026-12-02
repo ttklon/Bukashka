@@ -93,7 +93,7 @@ export function Top() {
           </div>
           <div>
             <span>Суммарно</span>
-            <b>{data ? `${money(data.value)} ₽` : '—'}</b>
+            <b>{data ? money(data.value) : '—'}</b>
           </div>
           <div>
             <span>Обновлено</span>
@@ -204,7 +204,7 @@ export function Top() {
                 {drop.caseName}
               </span>
               <span className="topValue" role="cell">
-                {money(drop.value)} ₽
+                {money(drop.value)}
               </span>
               <span className="topTime" role="cell">
                 {when(drop.at)}

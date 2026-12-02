@@ -261,12 +261,12 @@ function ForYou({ cases }: { cases: CaseSummary[] }) {
   return (
     <section className="forYou" aria-labelledby="for-you-title">
       <div className="forYouIntro">
-        <span className="forYouKicker">{user ? 'ваш расклад' : 'первый заход'}</span>
-        <h2 id="for-you-title">{user ? 'Под ваш баланс' : 'Начните с ровного кейса'}</h2>
+        <span className="forYouKicker">{user ? 'под ваш баланс' : 'быстрый старт'}</span>
+        <h2 id="for-you-title">{user ? 'Оптимальные кейсы на серию' : 'Стартовая тройка каталога'}</h2>
         <p>
           {user
-            ? `Баланс ${money(user.balance)} капель. Подборка держит один кейс в пределах ${money(target)} — чтобы хватило на несколько попыток, а не на одну.`
-            : 'Три кейса с понятной ценой и ровным риском. Без регистрации видно состав, шансы и средний возврат.'}
+            ? `На счету ${money(user.balance)} капель — подобрали кейсы до ${money(target)}, чтобы хватило на плотную серию открытий.`
+            : 'Ровная волатильность, открытые шансы и билетная сетка 1–100 000 на каждом предмете.'}
         </p>
         {user && level ? (
           <div className="forYouMeta">
@@ -277,7 +277,7 @@ function ForYou({ cases }: { cases: CaseSummary[] }) {
               до следующего <b>{Math.max(0, level.nextAt - user.xp)} XP</b>
             </span>
             <span>
-              лимит дня <b>{user.limits.dailySpend > 0 ? money(user.limits.dailySpend) : 'не задан'}</b>
+              открыто <b>{user.stats.opened}</b>
             </span>
           </div>
         ) : null}
@@ -431,45 +431,39 @@ export function Home() {
         <Onboarding />
         <section className="homeHero" aria-labelledby="catalog-title">
           <div className="homeHeroCopy">
-            <span className="homeHeroTag">BUBS DROP · CS2</span>
+            <span className="homeHeroTag">BUBS DROP · CS2 КЕЙСЫ И БАТТЛЫ</span>
             <h1 id="catalog-title">
-              Открой кейс.
-              <br />
-              <em>Забери скин.</em>
+              Кейсы CS2 с прозрачными шансами и выводом в Steam
             </h1>
             <p>
-              {cases.length || 42} кейса с реальными скинами CS2. Цена, топ-дроп и шансы — на витрине. Открыл,
-              забрал в инвентарь или продал в один клик.
+              {cases.length || 42} авторских и классических кейса, синхронные баттлы с режимом «Крейзи», апгрейд до
+              ×50 и мгновенный выкуп любого дропа на баланс за {Math.round(economy.sellbackRate * 100)}%.
             </p>
             <div className="homeHeroActions">
               <a className="btn btnPrimary" href="#catalog">
-                Выбрать кейс
+                Смотреть кейсы
               </a>
+              <Link className="btn" to="/battles">
+                Войти в баттлы
+              </Link>
               <Link className="btn" to="/daily">
-                Забрать кейс дня
+                Кейс дня
               </Link>
             </div>
             <div className="homeHeroProof">
               <span>
-                <b>{cases.length || '—'}</b> кейсов
+                <b>{cases.length || 42}</b> кейса · {money(totalItems || 740)} скинов
               </span>
               <span>
-                <b>{fair?.rtp ?? Math.round(economy.targetRtp * 100)}%</b>{' '}
-                {fair?.rtp ? 'фактический возврат' : 'возврат по каталогу'}
+                <b>{fair?.rtp ?? Math.round(economy.targetRtp * 100)}%</b> RTP · билеты 1–100 000
               </span>
               <span>
                 <b>
                   {fair?.payout?.sample && fair.payout.medianHours !== null
                     ? `${fair.payout.medianHours} ч`
-                    : `${fair?.payout?.etaHours ?? 48} ч`}
+                    : `${Math.round(economy.sellbackRate * 100)}%`}
                 </b>{' '}
-                {fair?.payout?.sample ? 'медиана вывода' : 'вывод в Steam'}
-              </span>
-              <span>
-                <b>{economy.firstCaseGuaranteePercent}%</b> возврат первого кейса
-              </span>
-              <span>
-                <b>{Math.round(economy.sellbackRate * 100)}%</b> продажа на баланс
+                {fair?.payout?.sample ? 'медиана вывода в Steam' : 'выкуп дропа в 1 клик'}
               </span>
             </div>
           </div>
@@ -517,41 +511,54 @@ export function Home() {
 
         <ForYou cases={cases} />
 
-      <section className="playModes" aria-label="Во что играть">
-        <a className="playMode playModeCases" href="#catalog">
-          <span className="playModeKicker">01 · кейсы</span>
-          <b>Открывай кейсы</b>
-          <p>{cases.length || '…'} наборов: от дешёвых до ножей. Цена от 45 капель, топ-дроп — до 51 800.</p>
-          <em>Смотреть каталог</em>
-        </a>
+      <section className="playModes" aria-label="Игровые режимы">
         <Link className="playMode playModeBattles" to="/battles">
-          <span className="playModeKicker">02 · баттлы</span>
-          <b>Один кейс на всех</b>
-          <p>2–4 игрока, общий банк, победитель забирает скины.</p>
-          <em>Собрать лобби</em>
+          <img className="playModeArt" src="/art/modes/battles.jpg" alt="" loading="lazy" decoding="async" />
+          <div className="playModeBody">
+            <span className="playModeKicker">2–4 игрока · классика и крейзи</span>
+            <b>Баттлы кейсов</b>
+            <p>Открывайте один кейс синхронно — победитель забирает все скины стола.</p>
+            <em>В лобби →</em>
+          </div>
         </Link>
         <Link className="playMode playModeUpgrade" to="/upgrade">
-          <span className="playModeKicker">03 · апгрейд</span>
-          <b>Меняй на дороже</b>
-          <p>До четырёх скинов, видимый шанс и множитель до запуска.</p>
-          <em>Собрать набор</em>
+          <img className="playModeArt" src="/art/modes/upgrade.jpg" alt="" loading="lazy" decoding="async" />
+          <div className="playModeBody">
+            <span className="playModeKicker">множитель ×1.5 – ×50</span>
+            <b>Апгрейд скинов</b>
+            <p>Ставьте до 4 дропов из инвентаря против дорогого ножа или перчаток с точным шансом.</p>
+            <em>Выбрать цель →</em>
+          </div>
+        </Link>
+        <Link className="playMode playModeCases" to="/contract">
+          <img className="playModeArt" src="/art/modes/contract.jpg" alt="" loading="lazy" decoding="async" />
+          <div className="playModeBody">
+            <span className="playModeKicker">3–10 предметов</span>
+            <b>Контракты</b>
+            <p>Соберите мелкие дропы в один крупный скин с известной вилкой возврата.</p>
+            <em>Собрать контракт →</em>
+          </div>
         </Link>
         <Link className="playMode playModeGames" to="/games">
-          <span className="playModeKicker">04 · мини-игры</span>
-          <b>Быстрые раунды</b>
-          <p>Мины, плинко, кости, краш и колесо — без длинных сессий.</p>
-          <em>Выбрать игру</em>
+          <img className="playModeArt" src="/art/modes/mines.jpg" alt="" loading="lazy" decoding="async" />
+          <div className="playModeBody">
+            <span className="playModeKicker">мины · краш · плинко · колесо</span>
+            <b>Быстрые режимы</b>
+            <p>Раунды по 3 секунды на едином балансе с полным денежным разбором каждого хода.</p>
+            <em>Открыть арену →</em>
+          </div>
         </Link>
       </section>
 
       <section className="vaultBand" aria-labelledby="vault-title">
         <img className="vaultArt" src="/art/hero-vault.jpg" alt="" loading="lazy" decoding="async" />
         <div className="vaultCopy">
-          <span className="vaultKicker">предметы, а не очки</span>
-          <h2 id="vault-title">Скин — ваш актив, а не строчка в статистике</h2>
+          <span className="vaultKicker">инвентарь и вывод</span>
+          <h2 id="vault-title">Забирайте дроп в Steam или продавайте на баланс в один клик</h2>
           <p>
-            Каждый дроп — вещь в инвентаре с ценой и историей. Продажа в один клик возвращает{' '}
-            {Math.round(economy.sellbackRate * 100)}% на баланс, остальное можно вывести или обменять в баттле.
+            Любой выигранный предмет хранится в вашем инвентаре с ценой рынка, float и квитанцией ролла. Мгновенная
+            продажа возвращает {Math.round(economy.sellbackRate * 100)}% стоимости сразу на счёт, остальные скины
+            уходят обменом по вашей трейд-ссылке.
           </p>
           <div className="vaultStats">
             <div>

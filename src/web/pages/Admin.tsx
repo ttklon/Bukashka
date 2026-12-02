@@ -701,7 +701,7 @@ export function Admin() {
     setProfitBusy(true);
     try {
       const data = await api.post<ProfitGuardReport & { detail?: string }>(
-        `/api/admin/profit/autofit${profitTests ? '?tests=1' : ''}`,
+        `/api/admin/profit/rebalance${profitTests ? '?tests=1' : ''}`,
         {},
         adminHeaders(token),
       );

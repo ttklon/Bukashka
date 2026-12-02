@@ -6,7 +6,9 @@ import { money, percent, RARITY_RU, RARITY_TINT, shortName, WEAR_RU } from '../l
 import { Link } from '../lib/router.tsx';
 import { loseSound, tick, winSound } from '../lib/sound.ts';
 import { useApp } from '../state.tsx';
+import { useEconomy } from '../lib/economy.ts';
 import { Coins, DropGlyph } from '../components/Coins.tsx';
+import { ItemRoundBar } from '../components/RoundMoneyBar.tsx';
 
 const MIN_CHANCE = 0.01;
 const MAX_CHANCE = 0.9;
@@ -151,6 +153,7 @@ function TargetPicker({
 
 export function Upgrade() {
   const { user, requireUser, refresh, toast, setAuthOpen } = useApp();
+  const economy = useEconomy();
   const [stake, setStake] = useState<InventoryItem[]>([]);
   const [target, setTarget] = useState<Item | null>(null);
 
@@ -292,17 +295,18 @@ export function Upgrade() {
 
   return (
     <div className="container page upgradePage">
-      <div className="upgradeHead">
-        <div>
-          <span className="eyebrow">Апгрейд</span>
-          <h1>Обмен с шансом</h1>
+      <div className="upgradeHead modeHeroBand">
+        <img className="modeHeroArt" src="/art/modes/upgrade.jpg" alt="" loading="eager" decoding="async" />
+        <div className="modeHeroCopy">
+          <span className="eyebrow">Апгрейд скинов</span>
+          <h1>Обмен на скин дороже</h1>
           <p>
-            Соберите до четырёх предметов и выберите цель. Шанс и множитель видны до запуска, потолок —{' '}
-            {Math.round(MAX_CHANCE * 100)}%. Результат определяет сервер.
+            Соберите до четырёх предметов и выберите цель. Шанс и множитель видны в кольце, потолок —{' '}
+            {Math.round(MAX_CHANCE * 100)}%.
           </p>
         </div>
         <Link className="btn btnSm" to="/fair">
-          Как проверяется ролл
+          Проверить ролл
         </Link>
       </div>
 
@@ -504,6 +508,16 @@ export function Upgrade() {
                 <Coins value={result.target.price} size={12} />
               </div>
             </div>
+
+            {typeof result.stakeValue === 'number' && (
+              <ItemRoundBar
+                spent={result.stakeValue}
+                itemValue={result.won ? result.target.price : 0}
+                sellbackRate={economy.sellbackRate}
+                spentLabel="отдали"
+                gotLabel="скином"
+              />
+            )}
 
             <p className="modalNote">
               {result.won

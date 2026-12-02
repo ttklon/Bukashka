@@ -11,6 +11,7 @@
  */
 
 import { FIRST_CASE_GUARANTEE_MAX, FIRST_CASE_GUARANTEE_PERCENT } from './first-case.ts';
+import { MAX_CONTRACT_RTP, MAX_SELLBACK_RATE, MIN_GAME_EDGE } from './round-math.ts';
 
 export type CasePriceMode = 'catalog' | 'target-rtp';
 
@@ -135,22 +136,40 @@ export function normalizeEconomyConfig(
   }
 
   const low = clamp(Number(pick('contractBandLow')), 0.5, 0.95, fallback.contractBandLow);
-  const high = clamp(Number(pick('contractBandHigh')), 1, 1.4, fallback.contractBandHigh);
+  const maxHigh = Math.round((2 * MAX_CONTRACT_RTP - low) * 1000) / 1000;
+  const rawHigh = clamp(Number(pick('contractBandHigh')), 1, 1.4, fallback.contractBandHigh);
+  const high = Math.min(maxHigh, Math.max(low + 0.05, rawHigh));
+  if (rawHigh > maxHigh + 0.0001) {
+    warnings.push(`вилка раскладки ограничена потолком среднего RTP ${Math.round(MAX_CONTRACT_RTP * 100)} %`);
+  }
+
+  const sellbackRaw = Number(pick('sellbackRate'));
+  if (Number.isFinite(sellbackRaw) && sellbackRaw > MAX_SELLBACK_RATE) {
+    warnings.push(`sellbackRate ограничен ${Math.round(MAX_SELLBACK_RATE * 100)} %, чтобы сохранить спред выкупа`);
+  }
+
+  const edgeKeys = ['upgradeEdge', 'minesEdge', 'plinkoEdge', 'diceEdge', 'crashEdge', 'wheelEdge'] as const;
+  for (const key of edgeKeys) {
+    const val = Number(pick(key));
+    if (pick(key) !== undefined && Number.isFinite(val) && val < MIN_GAME_EDGE) {
+      warnings.push(`${key}: минимум ${Math.round(MIN_GAME_EDGE * 100)} % маржи владельца`);
+    }
+  }
 
   const config: EconomyConfig = {
     version: 1,
     casePriceMode,
     targetRtp,
     casePriceOverrides: overrides,
-    sellbackRate: clamp(Number(pick('sellbackRate')), 0.5, 1, fallback.sellbackRate),
-    upgradeEdge: clamp(Number(pick('upgradeEdge')), 0, 0.3, fallback.upgradeEdge),
-    minesEdge: clamp(Number(pick('minesEdge')), 0, 0.3, fallback.minesEdge),
-    plinkoEdge: clamp(Number(pick('plinkoEdge')), 0, 0.3, fallback.plinkoEdge),
-    diceEdge: clamp(Number(pick('diceEdge')), 0, 0.3, fallback.diceEdge),
-    crashEdge: clamp(Number(pick('crashEdge')), 0, 0.3, fallback.crashEdge),
-    wheelEdge: clamp(Number(pick('wheelEdge')), 0, 0.3, fallback.wheelEdge),
+    sellbackRate: clamp(sellbackRaw, 0.5, MAX_SELLBACK_RATE, fallback.sellbackRate),
+    upgradeEdge: clamp(Number(pick('upgradeEdge')), MIN_GAME_EDGE, 0.3, fallback.upgradeEdge),
+    minesEdge: clamp(Number(pick('minesEdge')), MIN_GAME_EDGE, 0.3, fallback.minesEdge),
+    plinkoEdge: clamp(Number(pick('plinkoEdge')), MIN_GAME_EDGE, 0.3, fallback.plinkoEdge),
+    diceEdge: clamp(Number(pick('diceEdge')), MIN_GAME_EDGE, 0.3, fallback.diceEdge),
+    crashEdge: clamp(Number(pick('crashEdge')), MIN_GAME_EDGE, 0.3, fallback.crashEdge),
+    wheelEdge: clamp(Number(pick('wheelEdge')), MIN_GAME_EDGE, 0.3, fallback.wheelEdge),
     contractBandLow: low,
-    contractBandHigh: Math.max(low + 0.05, high),
+    contractBandHigh: high,
     dailyBonus: Math.round(clamp(Number(pick('dailyBonus')), 0, 5000, fallback.dailyBonus)),
     welcomeBonus: Math.round(clamp(Number(pick('welcomeBonus')), 0, 20000, fallback.welcomeBonus)),
     depositBonusPercent: percent(pick('depositBonusPercent'), fallback.depositBonusPercent),

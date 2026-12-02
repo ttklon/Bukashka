@@ -13,6 +13,7 @@ import { Link } from '../lib/router.tsx';
 import { loseSound, tick, winSound } from '../lib/sound.ts';
 import { useApp } from '../state.tsx';
 import { DropGlyph } from '../components/Coins.tsx';
+import { BalanceRoundBar } from '../components/RoundMoneyBar.tsx';
 
 interface WheelConfig {
   segments: (WheelSegment & { index: number; chance: number })[];
@@ -251,6 +252,7 @@ export function Wheel() {
               <span>выберите ставку и запустите — результат известен серверу заранее</span>
             )}
           </div>
+          {result && <BalanceRoundBar stake={result.stake} payout={result.payout} balance={result.balance} />}
 
           <div className="wheelLegend" aria-label="Шансы секторов">
             {segments.map((segment) => (

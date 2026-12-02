@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { CaseDetails, CaseItem, CaseSummary, Item, Rarity, Skin, Wear } from './types.ts';
 import { stableUnit } from './rng.ts';
 import { pickCaseItem, TIER_WEIGHTS, WEARS, wearFromFloat } from './provable.ts';
+import { projectTicketRanges } from './round-math.ts';
 import { wilsonInterval } from './stats.ts';
 
 export { TIER_WEIGHTS, WEARS, wearFromFloat } from './provable.ts';
@@ -77,6 +78,18 @@ export const CASE_ART_OVERRIDES: Record<string, string> = {
   'crate-4233': '/art/cases/chroma-3.jpg',
   'crate-4061': '/art/cases/chroma.jpg',
   'crate-4011': '/art/cases/operation-phoenix.jpg',
+  'crate-4004': '/art/cases/csgo-weapon-2.jpg',
+  'crate-4091': '/art/cases/falchion.jpg',
+  'crate-4001': '/art/cases/csgo-weapon.jpg',
+  'crate-4281': '/art/cases/gamma-2.jpg',
+  'crate-4138': '/art/cases/shadow.jpg',
+  'crate-4351': '/art/cases/spectrum.jpg',
+  'crate-4669': '/art/cases/cs20.jpg',
+  'crate-4236': '/art/cases/gamma.jpg',
+  'crate-4029': '/art/cases/operation-vanguard.jpg',
+  'crate-4003': '/art/cases/operation-bravo.jpg',
+  'crate-4019': '/art/cases/esports-2014-summer.jpg',
+  'crate-4009': '/art/cases/winter-offensive.jpg',
 };
 
 /** Риск кейса: кратность топ-дропа к цене, а не «на глаз». */
@@ -235,6 +248,14 @@ function assembleCase(
   }
 
   contents.sort((a, b) => b.price - a.price);
+  const tickets = projectTicketRanges(contents.map((entry) => entry.chance));
+  contents.forEach((entry, index) => {
+    const span = tickets[index];
+    if (span) {
+      entry.ticketFrom = span.ticketFrom;
+      entry.ticketTo = span.ticketTo;
+    }
+  });
   const price =
     requestedPrice > 0
       ? Math.max(25, Math.round(requestedPrice))
@@ -316,7 +337,9 @@ function buildCustomRecord(spec: CustomCaseSpec, index: number): CaseRecord | nu
     customTier,
     1,
   );
-  base.image = base.topItem.image;
+  // Своя обложка вместо Steam CDN: пользовательский кейс не должен зависеть
+  // от чужого хотлинка и выглядеть как пустая карточка при блокировке CDN.
+  base.image = '/art/cases/custom-case.jpg';
   return base;
 }
 
@@ -800,6 +823,12 @@ export function nearestTarget(price: number): Item | null {
     }
   }
   return best;
+}
+
+/** Верхний предел цены в каталоге: защищает раскладку от ставок выше самого дорогого скина. */
+export function maxCatalogTargetPrice(): number {
+  const list = allTargets();
+  return list.length > 0 ? list[list.length - 1]!.price : 55_000;
 }
 
 export function caseCount() {

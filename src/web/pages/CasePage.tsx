@@ -674,6 +674,7 @@ export function CasePage({ id }: { id: string }) {
   const [fast, setFast] = useState(() => readLocal('bubs:fast') === '1');
   const [recent, setRecent] = useState<RecentDrop[]>([]);
   const [demoOpen, setDemoOpen] = useState(false);
+  const [showTickets, setShowTickets] = useState(false);
 
   useEffect(() => {
     writeLocal('bubs:fast', fast ? '1' : '0');
@@ -877,10 +878,33 @@ export function CasePage({ id }: { id: string }) {
       )}
 
       <div className="contentsHead">
-        <h2>Содержимое кейса</h2>
-        <p className="evNote">
-          {data.contents.length} предметов · цена окончательная
-        </p>
+        <div>
+          <h2>Содержимое кейса</h2>
+          <p className="evNote">
+            {data.contents.length} предметов · шкала 1–100 000 билетов ·{' '}
+            <Link className="verifiedInline" to="/fair">
+              Проверено HMAC
+            </Link>
+          </p>
+        </div>
+        <div className="countChips" role="group" aria-label="Формат вероятностей">
+          <button
+            type="button"
+            className={`chip${!showTickets ? ' isOn' : ''}`}
+            onClick={() => setShowTickets(false)}
+            aria-pressed={!showTickets}
+          >
+            Шансы %
+          </button>
+          <button
+            type="button"
+            className={`chip${showTickets ? ' isOn' : ''}`}
+            onClick={() => setShowTickets(true)}
+            aria-pressed={showTickets}
+          >
+            Билеты 1–100k
+          </button>
+        </div>
       </div>
 
       <div className="lootGrid">
@@ -888,7 +912,11 @@ export function CasePage({ id }: { id: string }) {
           <article className="lootCard" key={entry.skin.id} style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}>
             <img src={entry.skin.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
             <span className="lootName">{shortName(entry.skin.name)}</span>
-            <span className="lootChance">{percent(entry.chance)}</span>
+            <span className="lootChance">
+              {showTickets && entry.ticketFrom && entry.ticketTo
+                ? `#${String(entry.ticketFrom).padStart(5, '0')}–${String(entry.ticketTo).padStart(5, '0')}`
+                : percent(entry.chance)}
+            </span>
             <Coins className="lootPrice" value={entry.price} size={10} />
           </article>
         ))}

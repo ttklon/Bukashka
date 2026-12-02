@@ -5,7 +5,9 @@ import { api, ApiError } from '../lib/api.ts';
 import { money, RARITY_TINT, shortName } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
+import { useEconomy } from '../lib/economy.ts';
 import { DropGlyph } from '../components/Coins.tsx';
+import { ItemRoundBar } from '../components/RoundMoneyBar.tsx';
 import { battleReveal } from '../../shared/battle.ts';
 
 interface BattlePlayerView {
@@ -24,6 +26,7 @@ export interface BattleView {
   caseImage: string;
   price: number;
   seats: number;
+  rule?: 'high' | 'crazy';
   status: 'waiting' | 'finished' | 'cancelled';
   createdAt: string;
   finishedAt: string | null;
@@ -65,10 +68,21 @@ function seatsWord(count: number) {
   return 'четвёрка';
 }
 
-function BattleResult({ battle, onClose }: { battle: BattleView; onClose: () => void }) {
+function BattleResult({
+  battle,
+  viewerId,
+  sellbackRate,
+  onClose,
+}: {
+  battle: BattleView;
+  viewerId?: string | null;
+  sellbackRate: number;
+  onClose: () => void;
+}) {
   const stepMs = battle.stepMs ?? 1600;
   const [now, setNow] = useState(() => Date.now());
   const state = battleReveal(battle.finishedAt, battle.players.length, stepMs, now);
+  const isCrazy = battle.rule === 'crazy';
 
   // Пока идёт вскрытие — тикаем; после финала таймер не нужен.
   useEffect(() => {
@@ -80,7 +94,7 @@ function BattleResult({ battle, onClose }: { battle: BattleView; onClose: () => 
   const revealedPlayers = battle.players.filter((_, index) => index < state.revealed);
   const shownValue = revealedPlayers.reduce((sum, player) => sum + (player.value ?? 0), 0);
   const rows = state.done
-    ? [...battle.players].sort((a, b) => b.value - a.value)
+    ? [...battle.players].sort((a, b) => (isCrazy ? a.value - b.value : b.value - a.value))
     : battle.players;
 
   return (
@@ -96,8 +110,9 @@ function BattleResult({ battle, onClose }: { battle: BattleView; onClose: () => 
                   : 'Вскрываем кейсы…'}
             </h2>
             <p className="modalSub">
-              {battle.caseName} · {battle.players.length} участника · банк {money(battle.totalValue)} ₽
-              {!state.done && ` · на столе ${money(shownValue)} ₽`}
+              {battle.caseName} · {battle.players.length} участника
+              {isCrazy ? ' · крейзи (меньше берёт всё)' : ''} · банк {money(battle.totalValue)} капель
+              {!state.done && ` · на столе ${money(shownValue)}`}
             </p>
           </div>
           <button className="iconBtn" onClick={onClose} aria-label="Закрыть">
@@ -152,7 +167,9 @@ function BattleResult({ battle, onClose }: { battle: BattleView; onClose: () => 
                       />
                       <span>
                         <b>{shortName(player.item.name)}</b>
-                        <em>{money(player.item.price)} ₽</em>
+                        <em>
+                          <DropGlyph size={10} /> {money(player.item.price)}
+                        </em>
                       </span>
                     </span>
                   ) : (
@@ -171,6 +188,16 @@ function BattleResult({ battle, onClose }: { battle: BattleView; onClose: () => 
             );
           })}
         </div>
+
+        {state.done && battle.winnerId !== null && viewerId && battle.players.some((p) => p.userId === viewerId) && (
+          <ItemRoundBar
+            spent={battle.price}
+            itemValue={battle.winnerId === viewerId ? battle.totalValue : 0}
+            sellbackRate={sellbackRate}
+            spentLabel="взнос"
+            gotLabel="банк скинами"
+          />
+        )}
 
         {state.done && battle.winnerId !== null && (
           <p className="modalNote">
@@ -196,10 +223,12 @@ function BattleResult({ battle, onClose }: { battle: BattleView; onClose: () => 
 
 export function Battles() {
   const { user, toast, setAuthOpen, refresh } = useApp();
+  const economy = useEconomy();
   const [payload, setPayload] = useState<BattlesPayload | null>(null);
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [caseId, setCaseId] = useState('');
   const [seats, setSeats] = useState(2);
+  const [rule, setRule] = useState<'high' | 'crazy'>('high');
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<BattleView | null>(null);
   const [mode, setMode] = useState<'public' | 'private'>('public');
@@ -277,6 +306,7 @@ export function Battles() {
     const created = await act('create', '/api/battles', {
       caseId: chosen.id,
       seats,
+      rule,
       visibility: mode,
       password: mode === 'private' ? lobbyPassword : '',
     });
@@ -332,16 +362,16 @@ export function Battles() {
 
   return (
     <div className="container page battlesPage">
-      <section className="battleHero">
-        <div>
+      <section className="battleHero modeHeroBand">
+        <img className="modeHeroArt" src="/art/modes/battles.jpg" alt="" loading="eager" decoding="async" />
+        <div className="modeHeroCopy">
           <span className="eyebrow">
-            <Swords size={14} /> Баттлы
+            <Swords size={14} /> Баттлы кейсов
           </span>
-          <h1>Стенка на стенку</h1>
+          <h1>Один кейс — весь банк победителю</h1>
           <p>
-            Два, три или четыре игрока открывают один и тот же кейс. Победитель — тот, чей скин дороже, — забирает
-            <b> все </b>
-            скины баттла в инвентарь. Ставка равна цене кейса, комиссии нет.
+            2–4 игрока открывают один кейс синхронно. В обычном режиме побеждает самый дорогой дроп, в{' '}
+            <b>Крейзи</b> — самый дешёвый забирает весь стол.
           </p>
         </div>
         <div className="battleHeroStats">
@@ -354,8 +384,8 @@ export function Battles() {
             <b>{recent.length}</b>
           </div>
           <div>
-            <span>Максимум игроков</span>
-            <b>4</b>
+            <span>Режимы</span>
+            <b>Классика · Крейзи</b>
           </div>
         </div>
       </section>
@@ -366,7 +396,7 @@ export function Battles() {
           <select value={caseId} onChange={(event) => setCaseId(event.target.value)}>
             {cases.map((entry) => (
               <option key={entry.id} value={entry.id}>
-                {entry.name} · {money(entry.price)} ₽
+                {entry.name} · {money(entry.price)} капель
               </option>
             ))}
           </select>
@@ -385,6 +415,28 @@ export function Battles() {
                 <Users size={13} /> {count}
               </button>
             ))}
+          </div>
+        </div>
+
+        <div className="battleField">
+          <span>Правило</span>
+          <div className="battleSeatsPicker" role="group" aria-label="Правило победы">
+            <button
+              className={`battleSeatBtn${rule === 'high' ? ' battleSeatBtnOn' : ''}`}
+              onClick={() => setRule('high')}
+              aria-pressed={rule === 'high'}
+              title="Побеждает самый дорогой дроп"
+            >
+              Дороже
+            </button>
+            <button
+              className={`battleSeatBtn${rule === 'crazy' ? ' battleSeatBtnOn isCrazy' : ''}`}
+              onClick={() => setRule('crazy')}
+              aria-pressed={rule === 'crazy'}
+              title="Самый дешёвый дроп забирает все скины стола"
+            >
+              Крейзи
+            </button>
           </div>
         </div>
 
@@ -497,10 +549,11 @@ export function Battles() {
                     <div>
                       <b>
                         {battle.caseName}
+                        {battle.rule === 'crazy' && <span className="battleCrazyChip">крейзи</span>}
                         {battle.visibility === 'private' && <span className="battlePrivateChip">по коду</span>}
                       </b>
                       <span>
-                        {money(battle.price)} ₽ · {battle.seats} игрока
+                        <DropGlyph size={10} /> {money(battle.price)} · {battle.seats} игрока
                         {battle.code ? ` · ${battle.code}` : ''}
                       </span>
                     </div>
@@ -527,7 +580,7 @@ export function Battles() {
                   </div>
                   <footer>
                     <span className="battleCardMeta">
-                      {host ? `хост ${host.name}` : 'нет игроков'} · банк {money(battle.price * battle.players.length)} ₽
+                      {host ? `хост ${host.name}` : 'нет игроков'} · банк {money(battle.price * battle.players.length)}
                     </span>
                     {battle.startsAt && battle.status === 'waiting' && (
                       <span className="battleStartBadge">старт через {secondsLeft(battle)} с</span>
@@ -538,7 +591,7 @@ export function Battles() {
                       </button>
                     ) : (
                       <button className="btn btnGreen btnSm" onClick={() => join(battle)} disabled={busy !== null}>
-                        {busy === battle.id ? 'Идёт…' : `Играть · ${money(battle.price)} ₽`}
+                        {busy === battle.id ? 'Идёт…' : `Играть · ${money(battle.price)}`}
                       </button>
                     )}
                   </footer>
@@ -587,8 +640,11 @@ export function Battles() {
                 </span>
                 <span className="battleRecentWinner">
                   <Crown size={13} /> {battle.winnerName}
+                  {battle.rule === 'crazy' && <em className="battleCrazyChip">крейзи</em>}
                 </span>
-                <span className="battleRecentValue">{money(battle.totalValue)} ₽</span>
+                <span className="battleRecentValue">
+                  <DropGlyph size={11} /> {money(battle.totalValue)}
+                </span>
                 <span className="battleRecentTime">
                   {new Date(battle.finishedAt ?? battle.createdAt).toLocaleTimeString('ru-RU', {
                     hour: '2-digit',
@@ -601,7 +657,14 @@ export function Battles() {
         )}
       </section>
 
-      {result && <BattleResult battle={result} onClose={() => setResult(null)} />}
+      {result && (
+        <BattleResult
+          battle={result}
+          viewerId={user?.id}
+          sellbackRate={economy.sellbackRate}
+          onClose={() => setResult(null)}
+        />
+      )}
     </div>
   );
 }

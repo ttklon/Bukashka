@@ -51,6 +51,8 @@ interface FairStats {
   wagered: number;
   won: number;
   rtp: number | null;
+  ticketSpace?: number;
+  caseRtp30d?: { id: string; name: string; opens: number; publishedRtp: number; realizedRtp: number }[];
   users: number;
   players: number;
   inventoryValue: number;
@@ -1121,9 +1123,28 @@ export function Fair() {
             </div>
           </div>
           <p className="fairNote">
-            Считается по {money(stats.users)} профилям и {money(stats.players)} играющим; цены предметов —{' '}
-            {stats.prices.kind === 'steam' ? 'снимок Steam Market' : 'оценка по редкости'}. Возврат — это стоимость выданных предметов к ставкам, а не выплаты деньгами: продажа в инвентаре идёт по текущей доле продажи. Процент показывается с 100 открытий — на меньшей выборке он шумит.
+            Агрегат по {money(stats.users)} профилям ({money(stats.players)} играющим); шкала каждого кейса —{' '}
+            {money(stats.ticketSpace ?? 100_000)} билетов, цены —{' '}
+            {stats.prices.kind === 'steam' ? 'снимок Steam Market' : 'каталожная оценка по редкости'}. Фактический
+            процент публикуется от 100 открытий.
           </p>
+          {stats.caseRtp30d && stats.caseRtp30d.length > 0 && (
+            <div className="panel" style={{ marginBlockStart: '1rem' }}>
+              <h2>Опубликованный и фактический RTP за 30 дней</h2>
+              <div className="profitCases">
+                {stats.caseRtp30d.map((entry) => (
+                  <div className="profitCaseRow" key={entry.id}>
+                    <span className="profitCaseName">
+                      <b>{entry.name}</b>
+                      <small>{money(entry.opens)} открытий</small>
+                    </span>
+                    <span>каталог {entry.publishedRtp.toFixed(1)}%</span>
+                    <b>факт {entry.realizedRtp.toFixed(1)}%</b>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
       )}
 

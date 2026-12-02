@@ -7,6 +7,7 @@ import { Link } from '../lib/router.tsx';
 import { loseSound, tick, winSound } from '../lib/sound.ts';
 import { useApp } from '../state.tsx';
 import { DropGlyph } from '../components/Coins.tsx';
+import { BalanceRoundBar } from '../components/RoundMoneyBar.tsx';
 
 interface MinesConfig {
   cells: number;
@@ -269,6 +270,9 @@ export function Mines() {
                       : 'Мина. В следующий раз можно забрать раньше.'
                   : 'Выберите ставку и число мин справа, затем открывайте клетки.'}
             </p>
+            {finished && game && game.status !== 'expired' && (
+              <BalanceRoundBar stake={game.stake} payout={game.payout ?? 0} balance={user?.balance} />
+            )}
           </section>
 
           <aside className="minesSide">

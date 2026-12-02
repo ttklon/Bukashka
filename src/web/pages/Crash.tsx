@@ -8,6 +8,7 @@ import { Link } from '../lib/router.tsx';
 import { loseSound, winSound } from '../lib/sound.ts';
 import { useApp } from '../state.tsx';
 import { DropGlyph } from '../components/Coins.tsx';
+import { BalanceRoundBar } from '../components/RoundMoneyBar.tsx';
 
 interface CrashConfig {
   minStake: number;
@@ -401,7 +402,11 @@ export function Crash() {
               <div className="crashOverlay crashOverlayResult">
                 <Flame size={24} />
                 <b>{outcome.busted ? `Краш на ×${outcome.crashPoint.toFixed(2)}` : `Забрали ×${outcome.multiplier.toFixed(2)}`}</b>
-                <span>{outcome.busted ? `−${money(outcome.last.stake)}` : `+${money(outcome.payout)}`}</span>
+                <span>
+                  {outcome.busted
+                    ? `чистый итог −${money(outcome.last.stake)}`
+                    : `чистый выигрыш +${money(Math.max(0, outcome.payout - outcome.last.stake))} (выплата ${money(outcome.payout)})`}
+                </span>
               </div>
             )}
 
@@ -428,6 +433,13 @@ export function Crash() {
               <Info size={13} /> макс ×{config?.maxMultiplier ?? 100} · лимит {money(config?.minStake ?? 0)}–{money(config?.maxStake ?? 0)}
             </span>
           </div>
+          {outcome && !active && (
+            <BalanceRoundBar
+              stake={outcome.last.stake}
+              payout={outcome.busted ? 0 : outcome.payout}
+              balance={user?.balance}
+            />
+          )}
         </section>
 
         <aside className="crashSide">

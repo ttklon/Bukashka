@@ -140,15 +140,17 @@ export function DailyCase() {
           <span className="eyebrow">
             <CalendarCheck size={13} aria-hidden="true" /> Раз в 24 часа
           </span>
-          <h1>
-            Кейс дня.
-            <br />
-            <em>За игру.</em>
-          </h1>
+          <h1>Ежедневный бесплатный кейс</h1>
           <p>
-            Один бесплатный кейс в сутки после первого пополнения. Предмет сразу падает в инвентарь — продать
-            или оставить решаете вы.
+            Раз в 24 часа после первого пополнения открывается бонусный кейс CS2. Выпавший скин сразу падает в ваш
+            инвентарь с правом продажи на баланс или вывода в Steam.
           </p>
+          {user && data && (
+            <p className="evNote" style={{ marginBlockStart: '0.45rem' }}>
+              Ваши показатели: пополнено <b>{money(data.deposited)}</b> из {money(rules.minDeposit)} · оборот с
+              прошлого клейма <b>{money(data.wagerSince)}</b> из {money(rules.minWager)}.
+            </p>
+          )}
           <div className="dailyHeroMeta">
             <span>
               <Wallet size={13} aria-hidden="true" /> пополнение от {money(rules.minDeposit)}

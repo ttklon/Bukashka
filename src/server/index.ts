@@ -37,6 +37,7 @@ import type {
 import { PLAY_MODES, PLAY_MODE_LABELS } from '../shared/types.ts';
 import {
   canonicalItem,
+  CASE_ART_OVERRIDES,
   caseCount,
   caseEconomy,
   CUSTOM_CASE_ITEMS_MAX,
@@ -51,6 +52,7 @@ import {
   getCase,
   itemCount,
   listCases,
+  maxCatalogTargetPrice,
   nearestTarget,
   priceFor,
   priceSource,
@@ -69,6 +71,7 @@ import { caseExportPayload, parseCaseCsv, parseCasesJson } from '../shared/case-
 import { compareCaseSimulations } from '../shared/case-compare.ts';
 import { planComparePreset, type ComparePreset } from '../shared/compare-preset.ts';
 import { CURRENCY } from '../shared/currency.ts';
+import { computeOwnerUnitEconomics, TICKET_SPACE } from '../shared/round-math.ts';
 import { csvCell, csvText } from '../shared/csv.ts';
 import type { PublicProfileView } from '../shared/public-profile.ts';
 import type { PublicStatus, ServiceComponent } from '../shared/status.ts';
@@ -3870,6 +3873,13 @@ app.post('/api/contract', async (req, reply) => {
   }
 
   const stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
+  const maxSafeStake = Math.floor(maxCatalogTargetPrice() / Math.max(1, economy().contractBandHigh));
+  if (stakeValue > Math.round(maxSafeStake * 1.05)) {
+    return reply.status(400).send({
+      error: `Сумма набора выше потолка каталога (${maxSafeStake} капель): уберите самый дорогой скин, чтобы вилка не упиралась в верхний предел`,
+      code: 'stake_above_catalog',
+    });
+  }
   user.nonce += 1;
   const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `contract:${stakeValue}`);
   const factor = contractFactor(hexToUnit(roll, 0), economy().contractBandLow, economy().contractBandHigh);
@@ -4416,9 +4426,10 @@ function publicBattle(battle: Battle, viewerId?: string) {
     id: battle.id,
     caseId: battle.caseId,
     caseName: battle.caseName,
-    caseImage: battle.caseImage,
+    caseImage: CASE_ART_OVERRIDES[battle.caseId] ?? battle.caseImage,
     price: battle.price,
     seats: battle.seats,
+    rule: battle.rule === 'crazy' ? 'crazy' : 'high',
     status: battle.status,
     createdAt: battle.createdAt,
     finishedAt: battle.finishedAt ?? null,
@@ -4460,9 +4471,15 @@ function settleBattle(battle: Battle) {
     player.value = item.price;
     player.roll = roll;
   });
+  const isCrazy = battle.rule === 'crazy';
   const winner = battle.players.reduce((best, player) => {
-    if (player.value > best.value) return player;
-    if (player.value < best.value) return best;
+    if (isCrazy) {
+      if (player.value < best.value) return player;
+      if (player.value > best.value) return best;
+    } else {
+      if (player.value > best.value) return player;
+      if (player.value < best.value) return best;
+    }
     return String(player.roll) > String(best.roll) ? player : best;
   });
   battle.winnerId = winner.userId;
@@ -4500,8 +4517,8 @@ function settleBattle(battle: Battle) {
     owner.stats.best = Math.max(owner.stats.best, best);
     notify(owner, {
       kind: 'bonus',
-      title: `Победа в баттле: +${battle.totalValue} ₽ в инвентаре`,
-      body: `${battle.caseName} · ${battle.players.length} участника`,
+      title: `Победа в баттле: +${battle.totalValue} капель в инвентаре`,
+      body: `${battle.caseName} · ${battle.players.length} участника${battle.rule === 'crazy' ? ' · крейзи' : ''}`,
     });
     updateUser(owner);
   }
@@ -4535,7 +4552,7 @@ function settleBattle(battle: Battle) {
     actor: 'system',
     action: 'battle_finished',
     target: battle.id.slice(0, 8),
-    detail: `победитель ${battle.winnerName} · ${battle.totalValue} ₽`,
+    detail: `победитель ${battle.winnerName} · ${battle.totalValue} капель${battle.rule === 'crazy' ? ' · крейзи' : ''}`,
   });
   saveBattle(battle);
   broadcast({ type: 'battle', battle: publicBattle(battle) });
@@ -4595,7 +4612,13 @@ app.post('/api/battles', async (req, reply) => {
   if (battleLimited(user.id)) {
     return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
   }
-  const body = (req.body ?? {}) as { caseId?: string; seats?: number; visibility?: string; password?: string };
+  const body = (req.body ?? {}) as {
+    caseId?: string;
+    seats?: number;
+    visibility?: string;
+    password?: string;
+    rule?: string;
+  };
   const record = rawCase(String(body.caseId ?? ''));
   if (!record) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
   const seats = Math.round(Number(body.seats));
@@ -4603,6 +4626,7 @@ app.post('/api/battles', async (req, reply) => {
     return reply.status(400).send({ error: 'Мест может быть 2, 3 или 4', code: 'bad_seats' });
   }
   const visibility = body.visibility === 'private' ? 'private' : 'public';
+  const rule: 'high' | 'crazy' = body.rule === 'crazy' ? 'crazy' : 'high';
   const password = String(body.password ?? '').slice(0, 32);
   if (password && visibility !== 'private') {
     return reply.status(400).send({ error: 'Пароль имеет смысл только для приватного лобби', code: 'password_without_private' });
@@ -4633,9 +4657,10 @@ app.post('/api/battles', async (req, reply) => {
     id: randomUUID(),
     caseId: record.id,
     caseName: record.name,
-    caseImage: record.image,
+    caseImage: CASE_ART_OVERRIDES[record.id] ?? record.image,
     price,
     seats,
+    rule,
     status: 'waiting',
     players: [{ userId: user.id, name: user.name, avatar: user.avatar, value: 0 }],
     createdAt: new Date().toISOString(),
@@ -4855,6 +4880,7 @@ app.post('/api/upgrade', async (req, reply) => {
     serverSeedHash: user.serverSeedHash,
     balance: user.balance,
     removed: unique,
+    stakeValue,
     item,
     target,
   };
@@ -5245,6 +5271,7 @@ app.post('/api/plinko', async (req, reply) => {
   const payload = {
     path,
     slot,
+    stake,
     multiplier,
     payout,
     balance: user.balance,
@@ -6361,6 +6388,41 @@ app.get('/api/fair/stats', async (req, reply) => {
     0,
   );
   const biggest = everyone.reduce((best, user) => Math.max(best, user.stats.best), 0);
+  // Пожизненный и 30-дневный факт по каждому кейсу: публикуем от 10 открытий, чтобы не пугать шумом 1–2 роллов.
+  const cutoff30d = Date.now() - 30 * 86_400_000;
+  const byCase = new Map<string, { opens: number; spent: number; won: number }>();
+  for (const user of everyone) {
+    if (isTestAccountName(user.name)) continue;
+    for (const [caseId, stat] of Object.entries(user.caseStats ?? {})) {
+      if (!stat || stat.opens <= 0) continue;
+      const lastAt = Date.parse(stat.lastAt);
+      if (Number.isFinite(lastAt) && lastAt < cutoff30d) continue;
+      const row = byCase.get(caseId) ?? { opens: 0, spent: 0, won: 0 };
+      row.opens += stat.opens;
+      row.spent += stat.spent;
+      row.won += stat.won;
+      byCase.set(caseId, row);
+    }
+  }
+  const caseRtp30d = [...byCase.entries()]
+    .map(([caseId, stat]) => {
+      const record = rawCase(caseId);
+      if (!record || stat.opens < 10 || stat.spent <= 0) return null;
+      const effPrice = effectiveCasePrice(record);
+      const publishedRtp = effPrice > 0 ? Math.round((record.ev / effPrice) * 1000) / 10 : 0;
+      const realizedRtp = Math.round((stat.won / stat.spent) * 1000) / 10;
+      return {
+        id: caseId,
+        name: record.name,
+        opens: stat.opens,
+        publishedRtp,
+        realizedRtp,
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
+    .sort((a, b) => b.opens - a.opens)
+    .slice(0, 12);
+
   return sendCached(req, reply, {
     generatedAt: new Date().toISOString(),
     opens,
@@ -6368,6 +6430,8 @@ app.get('/api/fair/stats', async (req, reply) => {
     won,
     // Публичный RTP показываем только на выборке от 100 открытий: на десяти роллах он шумит и пугает.
     rtp: opens >= 100 && wagered > 0 ? Math.round((won / wagered) * 1000) / 10 : null,
+    ticketSpace: TICKET_SPACE,
+    caseRtp30d,
     users: everyone.length,
     players: everyone.filter((user) => user.stats.opened > 0).length,
     inventoryValue,
@@ -7493,20 +7557,51 @@ function profitGuardPayload(tests = false): ProfitGuardReport {
   const targetRtp = economy().targetRtp;
   const health = caseHealthPayload();
   const published = health.cases.filter((row) => row.published !== false);
+  const realizedByCase = new Map<string, { opens: number; spent: number; won: number }>();
+  let totalWonAll = 0;
+  let totalSoldAll = 0;
+  for (const user of accounts) {
+    totalWonAll += Math.max(0, user.stats.won ?? 0);
+    totalSoldAll += Math.max(0, user.stats.soldValue ?? 0);
+    for (const [caseId, stat] of Object.entries(user.caseStats ?? {})) {
+      if (!stat || stat.opens <= 0) continue;
+      const bucket = realizedByCase.get(caseId) ?? { opens: 0, spent: 0, won: 0 };
+      bucket.opens += stat.opens;
+      bucket.spent += stat.spent;
+      bucket.won += stat.won;
+      realizedByCase.set(caseId, bucket);
+    }
+  }
   const cases: ProfitCaseRow[] = published
-    .map((row) => ({
-      id: row.id,
-      name: row.name,
-      price: row.price,
-      ev: row.ev,
-      rtp: Math.round(row.rtp * 10000) / 10000,
-      marginPercent: row.marginPercent,
-      topPrice: row.topPrice,
-      multiplier: row.price > 0 ? Math.round((row.topPrice / row.price) * 10) / 10 : 0,
-      status: row.status,
-      source: row.source,
-      expectedNetPer1000: Math.round((1 - row.rtp) * 1000),
-    }))
+    .map((row) => {
+      const cleanRtp = Math.round(row.rtp * 10000) / 10000;
+      const fact = realizedByCase.get(row.id);
+      const realizedOpens = fact?.opens ?? 0;
+      const realizedRtp =
+        fact && fact.opens >= 10 && fact.spent > 0
+          ? Math.round((fact.won / fact.spent) * 10000) / 10000
+          : null;
+      const realizedNet = fact ? Math.round(fact.spent - fact.won) : 0;
+      const driftPp =
+        realizedRtp !== null ? Math.round((realizedRtp - cleanRtp) * 1000) / 10 : null;
+      return {
+        id: row.id,
+        name: row.name,
+        price: row.price,
+        ev: row.ev,
+        rtp: cleanRtp,
+        marginPercent: row.marginPercent,
+        topPrice: row.topPrice,
+        multiplier: row.price > 0 ? Math.round((row.topPrice / row.price) * 10) / 10 : 0,
+        status: row.status,
+        source: row.source,
+        expectedNetPer1000: Math.round((1 - row.rtp) * 1000),
+        realizedOpens,
+        realizedRtp,
+        realizedNet,
+        driftPp,
+      };
+    })
     .sort((a, b) => a.rtp - b.rtp);
   const outliers = cases.filter((row) => row.status === 'high' || row.status === 'low');
 
@@ -7579,10 +7674,18 @@ function profitGuardPayload(tests = false): ProfitGuardReport {
           : 'Замок прибыли включён';
 
   const setting = profitGuardSetting();
-  const edgePer1000 = Math.round(1000 * (1 - targetRtp));
+  const observedSellbackShare = totalWonAll >= 500 ? totalSoldAll / totalWonAll : null;
+  const unitEconomics = computeOwnerUnitEconomics({
+    targetRtp,
+    sellbackRate: economy().sellbackRate,
+    observedSellbackShare,
+    bonusShare,
+  });
+  const edgePer1000 = unitEconomics.effectiveNetPer1000;
   const days = 7;
+  const effectiveEdgeDecimal = Math.max(0.0001, unitEconomics.effectiveEdgePct / 100);
   const breakEvenTurnover =
-    week.bonuses > 0 && targetRtp < 1 ? Math.round(week.bonuses / Math.max(0.0001, 1 - targetRtp)) : 0;
+    week.bonuses > 0 ? Math.round(week.bonuses / effectiveEdgeDecimal) : 0;
   return {
     generatedAt: new Date().toISOString(),
     targetRtp,
@@ -7610,6 +7713,7 @@ function profitGuardPayload(tests = false): ProfitGuardReport {
       high: cases.filter((row) => row.status === 'high').length,
       low: cases.filter((row) => row.status === 'low').length,
     },
+    unitEconomics,
   };
 }
 
@@ -7648,7 +7752,7 @@ app.get('/api/admin/profit/export', async (req, reply) => {
       mode.rtp ?? '',
     ]),
     [],
-    ['Кейс', 'Цена', 'EV', 'RTP', 'Маржа %', 'Статус', 'Ожидаемый NET с 1 000'],
+    ['Кейс', 'Цена', 'EV', 'RTP', 'Маржа %', 'Статус', 'Ожидаемый NET с 1 000', 'Открытий', 'Факт RTP', 'Факт NET'],
     ...report.cases.map((row) => [
       row.name,
       row.price,
@@ -7657,10 +7761,23 @@ app.get('/api/admin/profit/export', async (req, reply) => {
       row.marginPercent,
       row.status,
       row.expectedNetPer1000,
+      row.realizedOpens ?? 0,
+      row.realizedRtp ?? '',
+      row.realizedNet ?? 0,
     ]),
   ];
   const stamp = report.generatedAt.slice(0, 10);
   return { filename: `profit-guard-${stamp}${tests ? '-tests' : ''}.csv`, csv: csvText(rows) };
+});
+
+/** Принудительное выравнивание всех кейсов под целевой RTP + включение замка прибыли. */
+app.post('/api/admin/profit/rebalance', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const current = profitGuardSetting();
+  if (!current.autoFit) saveProfitGuardSetting({ ...current, autoFit: true });
+  const result = await runProfitGuardJob();
+  const tests = (req.query as { tests?: string }).tests === '1';
+  return { ok: true, detail: result.detail, ...profitGuardPayload(tests) };
 });
 
 app.post('/api/admin/profit/autofit', async (req, reply) => {

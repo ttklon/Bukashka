@@ -142,7 +142,8 @@ export function Battle({ id }: { id: string }) {
             </span>
             <h1>{battle.caseName}</h1>
             <p>
-              {battle.players.length} из {battle.seats} мест · банк {money(battle.totalValue)} ₽ ·{' '}
+              {battle.players.length} из {battle.seats} мест · банк {money(battle.totalValue)} капель ·{' '}
+              {battle.rule === 'crazy' ? 'крейзи (меньше берёт всё) · ' : ''}
               {battle.visibility === 'private' ? 'приватное лобби' : 'открытое лобби'}
             </p>
           </div>

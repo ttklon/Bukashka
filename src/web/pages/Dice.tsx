@@ -12,6 +12,7 @@ import { Link } from '../lib/router.tsx';
 import { loseSound, tick, winSound } from '../lib/sound.ts';
 import { useApp } from '../state.tsx';
 import { DropGlyph } from '../components/Coins.tsx';
+import { BalanceRoundBar } from '../components/RoundMoneyBar.tsx';
 
 interface DiceConfig {
   minStake: number;
@@ -241,11 +242,14 @@ export function Dice() {
               <Info size={13} aria-hidden="true" /> шанс {chance}% · множитель ×{multiplier.toFixed(2)}
             </span>
             {result && (
-              <b className={result.payout > 0 ? 'fairGood' : 'fairBad'}>
-                {result.payout > 0 ? `+${money(result.payout)}` : `−${money(result.stake)}`}
+              <b className={result.payout > result.stake ? 'fairGood' : 'fairBad'}>
+                {result.payout > result.stake
+                  ? `+${money(result.payout - result.stake)}`
+                  : `−${money(result.stake - result.payout)}`}
               </b>
             )}
           </div>
+          {result && <BalanceRoundBar stake={result.stake} payout={result.payout} balance={result.balance} />}
         </section>
 
         <aside className="diceControls">

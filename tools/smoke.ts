@@ -97,11 +97,12 @@ interface UserPayload {
 interface BattleView {
   id: string;
   caseName?: string;
+  rule?: 'high' | 'crazy';
   status: 'waiting' | 'finished' | 'cancelled';
   winnerId: string | null;
   winnerName: string | null;
   seed: string | null;
-  players: { userId: string; name: string; item?: { name: string } | null }[];
+  players: { userId: string; name: string; value?: number; item?: { name: string } | null }[];
 }
 
 const results: { name: string; ok: boolean; detail: string }[] = [];
@@ -181,9 +182,21 @@ async function main() {
     `${cases.filter((entry) => entry.risk?.level === 'low').length} ровных · ${cases.filter((entry) => entry.risk?.level === 'mid').length} средних · ${cases.filter((entry) => entry.risk?.level === 'high').length} хайролл`,
   );
   check(
-    'каталог: свои обложки поверх Steam',
-    cases.filter((entry) => entry.image.startsWith('/art/cases/')).length >= 30,
-    `${cases.filter((entry) => entry.image.startsWith('/art/cases/')).length} обложек`,
+    'каталог: свои обложки покрывают все 42 кейса',
+    cases.length === 42 && cases.every((entry) => entry.image.startsWith('/art/cases/')),
+    `${cases.filter((entry) => entry.image.startsWith('/art/cases/')).length}/${cases.length} обложек`,
+  );
+  const sampleCase = await new Client().get<{
+    contents?: { ticketFrom?: number; ticketTo?: number }[];
+  }>(`/api/cases/${cases[0]?.id ?? ''}`);
+  const sampleItems = sampleCase.data.contents ?? [];
+  check(
+    'кейс: билетная сетка 1–100 000 на каждом предмете',
+    sampleCase.status === 200 &&
+      sampleItems.length > 0 &&
+      sampleItems[0]?.ticketFrom === 1 &&
+      sampleItems[sampleItems.length - 1]?.ticketTo === 100_000,
+    `${sampleItems.length} предметов · 1..${sampleItems[sampleItems.length - 1]?.ticketTo ?? '?'}`,
   );
   check(
     'каталог: подборки по оружию',
@@ -454,6 +467,26 @@ async function main() {
       bobAfterJoin.balance === bobStart.balance - cheapest.price,
     `${finished.winnerName} · банк ${totalItems} скина`,
   );
+
+  // Крейзи-баттл: побеждает самый дешёвый дроп стола.
+  const crazyCreated = await alice.post<{ battle: BattleView & { rule?: string } }>('/api/battles', {
+    caseId: cheapest.id,
+    seats: 2,
+    rule: 'crazy',
+  });
+  if (crazyCreated.status === 200) {
+    const crazyId = crazyCreated.data.battle.id;
+    await bob.post(`/api/battles/${crazyId}/join`);
+    const crazyDone = await waitBattle(alice, crazyId);
+    const vals = (crazyDone.players ?? []).map((p) => p.value ?? 0);
+    const minVal = Math.min(...vals);
+    const winPlayer = (crazyDone.players ?? []).find((p) => p.userId === crazyDone.winnerId);
+    check(
+      'баттл: режим Крейзи (меньше берёт всё)',
+      crazyDone.status === 'finished' && crazyDone.rule === 'crazy' && (winPlayer?.value ?? -1) === minVal,
+      `победитель с дропом ${winPlayer?.value ?? '?'} из [${vals.join(', ')}]`,
+    );
+  }
 
   // Набор на вывод: три дешёвых дропа складываются в одну заявку.
   const { client: bundleUser } = await login('Смоук Набор');
@@ -1389,6 +1422,23 @@ async function main() {
     check('партнёры: проверка только с токеном', reviewAnon.status === 401, `код ${reviewAnon.status}`);
     const digestAnon = await new Client().get('/api/admin/digest');
     check('дайджест: только с токеном', digestAnon.status === 401, `код ${digestAnon.status}`);
+
+    const rebalanceAnon = await new Client().post('/api/admin/profit/rebalance', {});
+    check('замок прибыли rebalance: только с токеном', rebalanceAnon.status === 401, `код ${rebalanceAnon.status}`);
+    const rebalance = await new Client().post<{
+      ok?: boolean;
+      autoFit?: boolean;
+      unitEconomics?: { effectiveEdgePct?: number; guaranteedPositive?: boolean };
+    }>('/api/admin/profit/rebalance', {}, { 'x-admin-token': ADMIN_TOKEN });
+    check(
+      'админка: rebalance и юнит-экономика владельца',
+      rebalance.status === 200 &&
+        rebalance.data.ok === true &&
+        rebalance.data.autoFit === true &&
+        typeof rebalance.data.unitEconomics?.effectiveEdgePct === 'number' &&
+        rebalance.data.unitEconomics.effectiveEdgePct > 5,
+      `маржа с выкупом +${rebalance.data.unitEconomics?.effectiveEdgePct ?? '?'}%`,
+    );
   } else {
     skip('админка', 'нет SMOKE_ADMIN_TOKEN');
   }

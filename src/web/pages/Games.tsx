@@ -1,16 +1,5 @@
-import { useEffect, useState } from 'react';
-import {
-  ArrowLeftRight,
-  Bomb,
-  Dices,
-  Gamepad2,
-  Layers,
-  Rocket,
-  RotateCw,
-  ShieldCheck,
-  Sparkles,
-  Swords,
-} from 'lucide-react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { Gamepad2, ShieldCheck } from 'lucide-react';
 import { Link } from '../lib/router.tsx';
 import { api } from '../lib/api.ts';
 import { useApp } from '../state.tsx';
@@ -29,7 +18,7 @@ interface GameCard {
   title: string;
   kicker: string;
   text: string;
-  icon: typeof Rocket;
+  art: string;
   accent: string;
   limits?: (stats: GameStats) => string;
   returnPct?: (stats: GameStats) => number | undefined;
@@ -37,21 +26,36 @@ interface GameCard {
 
 const GAMES: GameCard[] = [
   {
-    to: '/wheel',
-    title: 'Колесо',
-    kicker: 'новое',
-    text: 'Восемь секторов с честной шириной. От «мимо» до ×10 — один спин и мгновенная выплата.',
-    icon: RotateCw,
+    to: '/battles',
+    title: 'Баттлы кейсов',
+    kicker: '2–4 игрока · Крейзи',
+    text: 'Синхронное вскрытие одного кейса: классика (дороже берёт всё) или перевёрнутый Крейзи-режим.',
+    art: '/art/modes/battles.jpg',
     accent: '#ff3d6e',
-    limits: (stats) => `${stats.wheel?.minStake ?? 10}–${stats.wheel?.maxStake ?? 20_000}`,
-    returnPct: (stats) => stats.wheel?.rtp,
+  },
+  {
+    to: '/upgrade',
+    title: 'Апгрейд',
+    kicker: 'до 4 скинов · ×50',
+    text: 'Обмен предметов инвентаря на дорогой скин с фиксированным шансом в калибровочном кольце.',
+    art: '/art/modes/upgrade.jpg',
+    accent: '#86df5a',
+    returnPct: (stats) => (stats.upgrade?.edge === undefined ? undefined : 1 - stats.upgrade.edge),
+  },
+  {
+    to: '/contract',
+    title: 'Контракты',
+    kicker: '3–10 скинов',
+    text: 'Сборка мелких дропов в один предмет каталога внутри открытой ценовой вилки.',
+    art: '/art/modes/contract.jpg',
+    accent: '#f2c14e',
   },
   {
     to: '/crash',
     title: 'Краш',
-    kicker: 'авто-кэшаут',
-    text: 'Множитель растёт каждую миллисекунду. Заберите до скрытой точки — или наблюдайте, как она сгорает.',
-    icon: Rocket,
+    kicker: 'авто-кэшаут до ×100',
+    text: 'Экспоненциальный рост множителя в реальном времени — забирайте выплату в любой момент до срыва.',
+    art: '/art/modes/crash.jpg',
     accent: '#ff7a45',
     limits: (stats) => `${stats.crash?.minStake ?? 10}–${stats.crash?.maxStake ?? 20_000}`,
     returnPct: (stats) => stats.crash?.rtp,
@@ -59,9 +63,9 @@ const GAMES: GameCard[] = [
   {
     to: '/mines',
     title: 'Мины',
-    kicker: '5×5',
-    text: 'Открывайте клетки и забирайте выплату до финала. Чем больше мин — тем выше множитель.',
-    icon: Bomb,
+    kicker: 'поле 5×5',
+    text: 'Двадцать пять ячеек сейфа: каждый открытый кристалл умножает банк, кэшаут доступен после первого хода.',
+    art: '/art/modes/mines.jpg',
     accent: '#86df5a',
     limits: (stats) => `${stats.mines?.minStake ?? 10}–${stats.mines?.maxStake ?? 20_000}`,
     returnPct: (stats) => stats.mines?.rtp,
@@ -69,47 +73,32 @@ const GAMES: GameCard[] = [
   {
     to: '/plinko',
     title: 'Плинко',
-    kicker: '3 риска',
-    text: 'Шарик, 12 рядов и 13 слотов. Низкий, средний или высокий риск — таблица выплат видна заранее.',
-    icon: Sparkles,
+    kicker: '12 рядов · 3 риска',
+    text: 'Пирамида штифтов и 13 слотов выплат с переключением волатильности от ровной до экстремальной.',
+    art: '/art/modes/plinko.jpg',
     accent: '#f2c14e',
     limits: (stats) => `${stats.plinko?.minStake ?? 10}–${stats.plinko?.maxStake ?? 20_000}`,
     returnPct: (stats) => stats.plinko?.rtp,
   },
   {
+    to: '/wheel',
+    title: 'Колесо',
+    kicker: '8 секторов · до ×10',
+    text: 'Восемь калиброванных секторов с открытыми вероятностями и мгновенным расчётом чистого итога.',
+    art: '/art/modes/wheel.jpg',
+    accent: '#ff3d6e',
+    limits: (stats) => `${stats.wheel?.minStake ?? 10}–${stats.wheel?.maxStake ?? 20_000}`,
+    returnPct: (stats) => stats.wheel?.rtp,
+  },
+  {
     to: '/dice',
     title: 'Кости',
-    kicker: 'шанс 2–95%',
-    text: 'Выберите сторону и шанс: низкий шанс платит больше. Граница и множитель видны до броска.',
-    icon: Dices,
-    accent: '#74c0fc',
+    kicker: 'диапазон 2–95%',
+    text: 'Точная настройка порога броска 0–100: чем уже выбранный коридор, тем выше множитель выплаты.',
+    art: '/art/modes/dice.jpg',
+    accent: '#86df5a',
     limits: (stats) => `${stats.dice?.minStake ?? 10}–${stats.dice?.maxStake ?? 20_000}`,
     returnPct: (stats) => stats.dice?.rtp,
-  },
-  {
-    to: '/upgrade',
-    title: 'Апгрейд',
-    kicker: 'до 4 предметов',
-    text: 'Обменяйте несколько скинов на один дорогой. Шанс считается от стоимости, а не «на глаз».',
-    icon: ArrowLeftRight,
-    accent: '#c77dff',
-    returnPct: (stats) => (stats.upgrade?.edge === undefined ? undefined : 1 - stats.upgrade.edge),
-  },
-  {
-    to: '/battles',
-    title: 'Баттлы',
-    kicker: '2–4 игрока',
-    text: 'Один кейс, общий сид и победитель, который забирает всё. Приватные лобби и живые зрители.',
-    icon: Swords,
-    accent: '#ff9f1c',
-  },
-  {
-    to: '/contract',
-    title: 'Раскладки',
-    kicker: 'вилка 60–120%',
-    text: 'Соберите один скин из нескольких. Итоговая стоимость — доля от набора, видимая до сборки.',
-    icon: Layers,
-    accent: '#8e8b83',
   },
 ];
 
@@ -128,29 +117,29 @@ export function Games() {
     <div className="container page gamesPage">
       <div className="minesHead">
         <div>
-          <span className="eyebrow">Играть</span>
-          <h1>Все режимы в одном месте</h1>
+          <span className="eyebrow">Игровая арена</span>
+          <h1>Восемь режимов на одном балансе</h1>
           <p>
-            Кейсы, апгрейд, мины, плинко, кости, колесо, краш и баттлы. У каждого режима — понятные правила,
-            лимиты и проверяемый результат. Выбирайте по настроению.
+            В каждом раунде сразу видны списанная ставка, валовая выплата и чистый результат по счёту — без скрытых
+            удержаний и двусмысленных множителей.
           </p>
         </div>
         <Link className="btn btnSm" to="/fair">
-          <ShieldCheck size={15} /> Как проверять
+          <ShieldCheck size={15} /> Проверка HMAC
         </Link>
       </div>
 
       <div className="gamesHero">
         <div className="gamesHeroMark" aria-hidden="true">
-          <Gamepad2 size={28} />
+          <Gamepad2 size={26} />
         </div>
         <div>
-          <b>Один баланс — все режимы</b>
-          <p>Капли общие: выигрыш из колеса можно сразу поставить в краш или потратить на кейс.</p>
+          <b>Единый кошелёк для скинов и быстрых раундов</b>
+          <p>Продайте дроп из кейса на баланс или отправьте его напрямую в апгрейд, контракт либо баттл.</p>
         </div>
         {user ? (
           <button className="btn btnGreen" onClick={() => setDepositOpen(true)}>
-            Пополнить
+            Пополнить счёт
           </button>
         ) : (
           <Link className="btn btnPrimary" to="/bonus">
@@ -161,23 +150,27 @@ export function Games() {
 
       <div className="gamesGrid">
         {GAMES.map((game) => {
-          const Icon = game.icon;
+          const value = game.returnPct?.(stats);
           return (
-            <Link className="gameHubCard" to={game.to} key={game.to} style={{ '--game-accent': game.accent } as React.CSSProperties}>
-              <span className="gameHubIcon" aria-hidden="true">
-                <Icon size={21} />
-              </span>
-              <span className="gameHubKicker">{game.kicker}</span>
-              <b>{game.title}</b>
-              <p>{game.text}</p>
-              <span className="gameHubMeta">
-                {game.limits && <em>{game.limits(stats)} капель</em>}
-                {(() => {
-                  const value = game.returnPct?.(stats);
-                  return value === undefined ? null : <em className="gameHubRtp">возврат {Math.round(value * 100)}%</em>;
-                })()}
-                <i>Играть →</i>
-              </span>
+            <Link
+              className="gameHubCard gameHubCardVisual"
+              to={game.to}
+              key={game.to}
+              style={{ '--game-accent': game.accent } as CSSProperties}
+            >
+              <div className="gameHubArtWrap">
+                <img className="gameHubArt" src={game.art} alt="" loading="lazy" decoding="async" />
+                <span className="gameHubKicker">{game.kicker}</span>
+              </div>
+              <div className="gameHubBody">
+                <b>{game.title}</b>
+                <p>{game.text}</p>
+                <span className="gameHubMeta">
+                  {game.limits && <em>{game.limits(stats)} капель</em>}
+                  {value !== undefined && <em className="gameHubRtp">RTP {Math.round(value * 100)}%</em>}
+                  <i>Открыть →</i>
+                </span>
+              </div>
             </Link>
           );
         })}
@@ -185,15 +178,15 @@ export function Games() {
 
       <section className="panel gamesFoot">
         <div>
-          <span className="eyebrow">Честность</span>
-          <h2>Ролл можно пересчитать</h2>
+          <span className="eyebrow">Криптографическая проверка</span>
+          <h2>Каждый исход воспроизводится в браузере</h2>
           <p>
-            До игры вы видите хеш серверного сида, после ротации — сам сид. Формула и проверка для каждого
-            режима лежат на `/fair`, а исход считается на сервере, а не в анимации.
+            Хеш серверного сида публикуется до ставки, сам сид раскрывается при ротации. Любой спин, бросок или
+            открытие кейса проверяется через Web Crypto на странице честности.
           </p>
         </div>
         <Link className="btn" to="/fair">
-          Открыть проверку
+          Проверить раунд
         </Link>
       </section>
     </div>

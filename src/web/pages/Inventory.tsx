@@ -673,7 +673,11 @@ export function Inventory() {
           </button>
         </div>
         <p className="tradeRules">
-          Минимум к выводу — {money(rules.minValue)} капель · одновременно {rules.maxActive} заявки ·{' '}
+          Минимум к выводу — {money(rules.minValue)} капель ·{' '}
+          {rules.etaSource === 'observed' && rules.etaHours
+            ? `медиана выдачи ${rules.etaHours} ч (${rules.etaSample ?? 0} заявок)`
+            : `отправка до ${rules.etaHours ?? 48} ч`}{' '}
+          · одновременно {rules.maxActive} заявки ·{' '}
           {rules.holdHours > 0 ? `новый предмет держим ${rules.holdHours} ч` : 'без дополнительного удержания'} ·{' '}
           {rules.minDeposit > 0 ? `вывод после пополнения на ${money(rules.minDeposit)}` : 'пополнение не требуется'}
           {rules.kycThreshold > 0 ? ` · от ${money(rules.kycThreshold)} — проверка личности` : ''}

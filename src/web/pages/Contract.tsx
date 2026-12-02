@@ -7,6 +7,7 @@ import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
 import { Coins } from '../components/Coins.tsx';
+import { ItemRoundBar } from '../components/RoundMoneyBar.tsx';
 
 const MIN_ITEMS = 3;
 const MAX_ITEMS = 10;
@@ -73,18 +74,19 @@ export function Contract() {
 
   return (
     <div className="container page">
-      <div className="upgradeHead">
-        <div>
-          <span className="eyebrow">Раскладки</span>
-          <h1>Собрать один предмет из нескольких</h1>
+      <div className="upgradeHead modeHeroBand">
+        <img className="modeHeroArt" src="/art/modes/contract.jpg" alt="" loading="eager" decoding="async" />
+        <div className="modeHeroCopy">
+          <span className="eyebrow">Контракт</span>
+          <h1>Один крупный скин из нескольких</h1>
           <p>
-            Кладёте от {MIN_ITEMS} до {MAX_ITEMS} предметов — получаете один из каталога. Стоимость результата
-            выбирается в вилке {Math.round(BAND_LOW * 100)}–{Math.round(BAND_HIGH * 100)}% от суммы, в среднем{' '}
-            {Math.round(BAND_MEAN * 100)}%. Условия видны до сборки.
+            От {MIN_ITEMS} до {MAX_ITEMS} предметов из инвентаря превращаются в один скин в вилке{' '}
+            {Math.round(BAND_LOW * 100)}–{Math.round(BAND_HIGH * 100)}% от суммы набора (средний возврат{' '}
+            {Math.round(BAND_MEAN * 100)}%).
           </p>
         </div>
         <Link className="btn btnSm" to="/fair">
-          Как считается ролл
+          Проверить ролл
         </Link>
       </div>
 
@@ -274,6 +276,13 @@ export function Contract() {
                 <Coins value={result.item.item.price} size={12} />
               </div>
             </div>
+            <ItemRoundBar
+              spent={result.stakeValue}
+              itemValue={result.item.item.price}
+              sellbackRate={economy.sellbackRate}
+              spentLabel="вложили"
+              gotLabel="скином"
+            />
             <p className="modalNote">
               Предмет уже в инвентаре. Отсюда можно сразу отправить его в апгрейд или вывести в Steam.
             </p>

@@ -116,7 +116,7 @@ export function ProfitGuardPanel({
           <span>Прогноз на 30 дней</span>
           <b className={positive ? 'moneyPlus' : 'moneyMinus'}>{signed(report.projection.monthlyNet)}</b>
           <small>
-            по темпу {signed(report.projection.avgDailyNet)} в день · ориентир, не обещание
+            средний темп {signed(report.projection.avgDailyNet)} в день за 7 сут.
           </small>
         </div>
         <div className="profitStats">
@@ -127,8 +127,8 @@ export function ProfitGuardPanel({
           </div>
           <div>
             <span>Оставляет 1 000</span>
-            <b>{money(report.projection.edgePer1000)}</b>
-            <small>до бонусов</small>
+            <b className="moneyPlus">+{money(report.projection.edgePer1000)}</b>
+            <small>с учётом выкупа скинов</small>
           </div>
           <div>
             <span>Окупает бонусы</span>
@@ -144,6 +144,31 @@ export function ProfitGuardPanel({
           </div>
         </div>
       </div>
+
+      {report.unitEconomics && (
+        <div className="profitEconomics" aria-label="Гарантированная математика владельца">
+          <div>
+            <span>Каталожный RTP</span>
+            <b>{report.unitEconomics.catalogRtpPct.toFixed(1)}%</b>
+            <small>маржа витрины {report.unitEconomics.catalogEdgePct.toFixed(1)}%</small>
+          </div>
+          <div>
+            <span>Реальный возврат</span>
+            <b>{report.unitEconomics.effectiveRtpPct.toFixed(1)}%</b>
+            <small>выкуп {report.unitEconomics.sellbackPct}% ({report.unitEconomics.sellbackSharePct}% дропов)</small>
+          </div>
+          <div>
+            <span>Маржа владельца</span>
+            <b className="moneyPlus">+{report.unitEconomics.effectiveEdgePct.toFixed(1)}%</b>
+            <small>чистая после бонусов: {report.unitEconomics.netEdgeAfterBonusesPct.toFixed(1)}%</small>
+          </div>
+          <div>
+            <span>Прокрутка депозита</span>
+            <b>×{report.unitEconomics.turnoverMultiplier.toFixed(1)}</b>
+            <small>{report.unitEconomics.guaranteedPositive ? 'плюсовое МО на дистанции' : 'проверьте бонусы'}</small>
+          </div>
+        </div>
+      )}
 
       <div className="profitStatusLine">
         <span className="profitLock">
@@ -172,6 +197,10 @@ export function ProfitGuardPanel({
                   <b>{row.name}</b>
                   <small>
                     {money(row.price)} · ×{row.multiplier}
+                    {row.realizedOpens ? ` · откр. ${money(row.realizedOpens)}` : ''}
+                    {row.realizedRtp !== null && row.realizedRtp !== undefined
+                      ? ` · факт ${(row.realizedRtp * 100).toFixed(1)}%`
+                      : ''}
                   </small>
                 </span>
                 <span className={`profitRtp is-${row.status}`}>{pct(row.rtp)}</span>

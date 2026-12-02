@@ -7,6 +7,7 @@ import { Link } from '../lib/router.tsx';
 import { loseSound, tick, winSound } from '../lib/sound.ts';
 import { useApp } from '../state.tsx';
 import { DropGlyph } from '../components/Coins.tsx';
+import { BalanceRoundBar } from '../components/RoundMoneyBar.tsx';
 
 interface PlinkoConfig {
   rows: number;
@@ -31,6 +32,7 @@ interface PlinkoFeedEntry {
 interface PlinkoResult {
   path: ('left' | 'right')[];
   slot: number;
+  stake: number;
   multiplier: number;
   payout: number;
   balance: number;
@@ -79,8 +81,8 @@ export function Plinko() {
     if (reduceMotion) {
       setBall({ left: ((payload.slot + 0.5) / 13) * 100, top: 86 });
       setResult(payload);
-      if (payload.payout > 0) winSound(payload.multiplier >= 10 ? 'Extraordinary' : 'Classified');
-      else loseSound();
+      if (payload.payout > payload.stake) winSound(payload.multiplier >= 10 ? 'Extraordinary' : 'Classified');
+      else if (payload.payout < payload.stake) loseSound();
       void refresh();
       void load();
       return;
@@ -97,8 +99,8 @@ export function Plinko() {
         if (index === payload.path.length - 1) {
           setAnimating(false);
           setResult(payload);
-          if (payload.payout > 0) winSound(payload.multiplier >= 10 ? 'Extraordinary' : 'Classified');
-          else loseSound();
+          if (payload.payout > payload.stake) winSound(payload.multiplier >= 10 ? 'Extraordinary' : 'Classified');
+          else if (payload.payout < payload.stake) loseSound();
           void refresh();
           void load();
         }
@@ -210,11 +212,15 @@ export function Plinko() {
               <Info size={13} aria-hidden="true" /> максимум ×{bestChance.toFixed(2)} · лимит {money(config?.minStake ?? 0)}–{money(config?.maxStake ?? 0)}
             </span>
             {result && (
-              <b className={result.payout > 0 ? 'fairGood' : 'fairBad'}>
-                {result.payout > 0 ? `+${money(result.payout)}` : 'мимо'} · ×{result.multiplier.toFixed(2)}
+              <b className={result.payout > result.stake ? 'fairGood' : result.payout < result.stake ? 'fairBad' : ''}>
+                ×{result.multiplier.toFixed(2)} ·{' '}
+                {result.payout >= result.stake
+                  ? `+${money(result.payout - result.stake)}`
+                  : `−${money(result.stake - result.payout)}`}
               </b>
             )}
           </div>
+          {result && <BalanceRoundBar stake={result.stake} payout={result.payout} balance={result.balance} />}
         </section>
 
         <aside className="plinkoControls">

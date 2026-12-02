@@ -19,8 +19,8 @@ test('у каждого кейса есть риск и он согласова�
   }
 });
 
-test('свои обложки существуют и не подменяют чужие кейсы', () => {
-  assert.ok(Object.keys(CASE_ART_OVERRIDES).length >= 30);
+test('свои обложки покрывают все 42 кейса каталога', () => {
+  assert.equal(Object.keys(CASE_ART_OVERRIDES).length, 42);
   const ids = new Set(listCases().map((entry) => entry.id));
   for (const [id, path] of Object.entries(CASE_ART_OVERRIDES)) {
     assert.ok(ids.has(id), `${id}: кейса нет в каталоге`);
