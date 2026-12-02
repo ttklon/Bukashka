@@ -67,6 +67,16 @@ export const CASE_ART_OVERRIDES: Record<string, string> = {
   'crate-4698': '/art/cases/fracture.jpg',
   'crate-4598': '/art/cases/prisma.jpg',
   'crate-4695': '/art/cases/prisma-2.jpg',
+  'crate-4548': '/art/cases/danger-zone.jpg',
+  'crate-4482': '/art/cases/horizon.jpg',
+  'crate-4017': '/art/cases/huntsman.jpg',
+  'crate-4187': '/art/cases/operation-wildfire.jpg',
+  'crate-4010': '/art/cases/csgo-weapon-3.jpg',
+  'crate-4186': '/art/cases/revolver.jpg',
+  'crate-4790': '/art/cases/operation-riptide.jpg',
+  'crate-4233': '/art/cases/chroma-3.jpg',
+  'crate-4061': '/art/cases/chroma.jpg',
+  'crate-4011': '/art/cases/operation-phoenix.jpg',
 };
 
 /** Риск кейса: кратность топ-дропа к цене, а не «на глаз». */

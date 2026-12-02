@@ -313,6 +313,10 @@ export function Profile() {
   const facts = data?.facts;
   const unlocked = data?.unlocked ?? 0;
   const total = data?.total ?? 0;
+  // Проданный предмет уже учтён в stats.won по полной цене, но на баланс пришло
+  // только soldPayout. Итог считаем по факту, иначе профиль завышает результат.
+  const realized = user.stats.won - (user.stats.soldValue ?? 0) + (user.stats.soldPayout ?? 0);
+  const realizedNet = realized - user.stats.spent;
 
   return (
     <div className="container page profilePage">
@@ -446,16 +450,16 @@ export function Profile() {
           <span>Выпало</span>
           <b>{money(user.stats.won)}</b>
         </div>
-        <div className={user.stats.won - user.stats.spent >= 0 ? 'moneyPlus' : 'moneyMinus'}>
+        <div className={realizedNet >= 0 ? 'moneyPlus' : 'moneyMinus'}>
           <span>Итог по играм</span>
           <b>
-            {user.stats.won - user.stats.spent > 0 ? '+' : ''}
-            {money(user.stats.won - user.stats.spent)}
+            {realizedNet > 0 ? '+' : ''}
+            {money(realizedNet)}
           </b>
         </div>
         <div>
           <span>Возврат ставок</span>
-          <b>{user.stats.spent > 0 ? `${Math.round((user.stats.won / user.stats.spent) * 100)}%` : '—'}</b>
+          <b>{user.stats.spent > 0 ? `${Math.round((realized / user.stats.spent) * 100)}%` : '—'}</b>
         </div>
         <div>
           <span>Пополнено</span>

@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowUpRight, Lock, RefreshCw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Download, Lock, RefreshCw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import type { ProfitGuardReport } from '../../shared/profit.ts';
 import { money } from '../lib/format.ts';
 
@@ -35,12 +35,14 @@ export function ProfitGuardPanel({
   onAutofit,
   onToggleAutoFit,
   onToggleTests,
+  onExport,
 }: {
   report: ProfitGuardReport | null;
   busy: boolean;
   onAutofit: () => void;
   onToggleAutoFit: () => void;
   onToggleTests: () => void;
+  onExport: () => void;
 }) {
   if (!report) {
     return (
@@ -73,6 +75,15 @@ export function ProfitGuardPanel({
           </span>
         </div>
         <div className="adminHeadActions">
+          <button
+            type="button"
+            className="btn btnSm"
+            onClick={onExport}
+            disabled={busy}
+            title="Скачать статус, прогноз и маржу каждого кейса в CSV"
+          >
+            <Download size={14} /> CSV
+          </button>
           <button
             type="button"
             className={`btn btnSm ${report.tests ? 'isActive' : ''}`}

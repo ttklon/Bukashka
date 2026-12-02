@@ -11,6 +11,7 @@ import { useCountUp } from './lib/useCountUp.ts';
 import { getVolume, setVolume } from './lib/sound.ts';
 import { Sidebar } from './components/Sidebar.tsx';
 import { LiveTicker } from './components/LiveTicker.tsx';
+import { WalletMenu } from './components/WalletMenu.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { Home } from './pages/Home.tsx';
 
@@ -18,6 +19,7 @@ import { Home } from './pages/Home.tsx';
  * Тяжёлые страницы грузим отдельными чанками: на первом экране нужен только
  * каталог, а админка, честность и баттлы подтянутся по клику.
  */
+const Support = lazy(() => import('./pages/Support.tsx').then((module) => ({ default: module.Support })));
 const CasePage = lazy(() => import('./pages/CasePage.tsx').then((module) => ({ default: module.CasePage })));
 const Inventory = lazy(() => import('./pages/Inventory.tsx').then((module) => ({ default: module.Inventory })));
 const Profile = lazy(() => import('./pages/Profile.tsx').then((module) => ({ default: module.Profile })));
@@ -67,6 +69,7 @@ function Header() {
   const { user, setAuthOpen, setDepositOpen } = useApp();
   const [searchOpen, setSearchOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [walletOpen, setWalletOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const balance = useCountUp(user?.balance ?? 0);
   const path = usePath();
@@ -90,6 +93,7 @@ function Header() {
 
   useEffect(() => {
     setMoreOpen(false);
+    setWalletOpen(false);
   }, [path]);
 
   useEffect(() => {
@@ -122,6 +126,7 @@ function Header() {
     { to: '/inventory', label: 'Инвентарь', group: 'Смотреть' },
     { to: '/fair', label: 'Честность и проверки', group: 'Смотреть' },
     { to: '/guides', label: 'Гайды', group: 'Смотреть' },
+    { to: '/support', label: 'Поддержка', group: 'Помощь' },
   ];
 
   return (
@@ -205,10 +210,21 @@ function Header() {
                   <span>{user.vip.tier.name}</span>
                 </Link>
               )}
-              <span className="headerBalance" title="Баланс">
-                <DropGlyph size={13} />
-                {money(balance)}
-              </span>
+              <div className="headerWallet" onMouseDown={(event) => event.stopPropagation()}>
+                <button
+                  type="button"
+                  className={`headerBalance${walletOpen ? ' isOpen' : ''}`}
+                  title="Кошелёк: баланс, инвентарь и дропы за день"
+                  aria-haspopup="dialog"
+                  aria-expanded={walletOpen}
+                  onClick={() => setWalletOpen((value) => !value)}
+                >
+                  <DropGlyph size={13} />
+                  {money(balance)}
+                  <ChevronDown size={12} aria-hidden="true" />
+                </button>
+                <WalletMenu open={walletOpen} onClose={() => setWalletOpen(false)} />
+              </div>
               <button className="btn btnGreen btnSm headerDeposit" onClick={() => setDepositOpen(true)}>
                 <Plus size={14} />
                 Пополнить
@@ -529,8 +545,8 @@ function Footer() {
               </span>
             </Link>
             <p>
-              Кейсы Counter-Strike 2: реальные скины, понятные правила и продажа в один клик. Капли — внутренняя
-              валюта 1:1 к рублю, вывести можно только скины.
+              Кейсы Counter-Strike 2: реальные скины, цена и шанс до покупки, продажа на баланс в один клик.
+              Капли — внутренняя валюта 1:1 к рублю, вывести можно только скины.
             </p>
           </div>
           <div className="footerCols">
@@ -566,7 +582,7 @@ function Footer() {
               <Link to="/legal">Правила</Link>
               <Link to="/status">Статус сервиса</Link>
               <Link to="/admin">Админка</Link>
-              <a href="mailto:support@bubsdrop.fan">Поддержка</a>
+              <Link to="/support">Поддержка</Link>
             </nav>
           </div>
         </div>
@@ -918,6 +934,7 @@ function Routes() {
   if (path === '/inventory') return <Inventory />;
   if (path === '/profile') return <Profile />;
   if (path === '/status') return <Status />;
+  if (path === '/support') return <Support />;
   if (path === '/fair') return <Fair />;
   if (path === '/how') return <HowItWorks />;
   if (path === '/guides') return <Guides />;

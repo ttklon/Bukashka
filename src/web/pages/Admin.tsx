@@ -677,6 +677,25 @@ export function Admin() {
     }
   };
 
+  const exportProfit = async () => {
+    if (!token) return;
+    try {
+      const query = `/api/admin/profit/export${profitTests ? '?tests=1' : ''}`;
+      const data = await api.get<{ filename: string; csv: string }>(query, adminHeaders(token));
+      const url = URL.createObjectURL(new Blob([data.csv], { type: 'text/csv;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = data.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('CSV замка прибыли скачан', 'ok');
+    } catch (error) {
+      fail(error);
+    }
+  };
+
   const runProfitAutofit = async () => {
     if (!token) return;
     setProfitBusy(true);
@@ -1335,6 +1354,7 @@ export function Admin() {
           onAutofit={() => void runProfitAutofit()}
           onToggleAutoFit={() => void toggleProfitAutoFit()}
           onToggleTests={() => void loadProfit(!profitTests)}
+          onExport={() => void exportProfit()}
         />
       )}
 

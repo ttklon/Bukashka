@@ -32,6 +32,7 @@ interface FairStats {
   players: number;
   inventoryValue: number;
   biggest: number;
+  payout?: { etaHours: number; source: 'rule' | 'observed'; medianHours: number | null; sample: number; minValue: number };
 }
 
 const SORTS: { key: Sort; label: string }[] = [
@@ -116,7 +117,7 @@ function stateFromUrl() {
 }
 
 /**
- * Первые шаги нового игрока: 18+, бонус, первый кейс, инвентарь. Полоса исчезает
+ * Первые шаги нового игрока: бонус, первый кейс, инвентарь. Полоса исчезает
  * сама после прохождения или по кнопке; состояние «скрыто» хранится локально,
  * а прогресс считается по серверным полям профиля, а не по кликам в браузере.
  */
@@ -129,7 +130,6 @@ function Onboarding() {
   if (!user || hidden) return null;
 
   const steps = [
-    { label: 'Подтвердить 18+', done: Boolean(user.ageConfirmedAt), to: null },
     { label: 'Забрать каплю дня', done: Boolean(user.dailyClaimedAt), to: '/bonus' },
     { label: `Открыть первый кейс · гарантия ${economy.firstCaseGuaranteePercent}%`, done: user.stats.opened > 0, to: '/' },
     { label: 'Заглянуть в инвентарь', done: user.inventory.length > 0, to: '/inventory' },
@@ -150,7 +150,7 @@ function Onboarding() {
         </span>
         <div>
           <b>Старт: {done} из {steps.length}</b>
-          <span>Четыре шага — и вы в игре. Ничего не сгорает, бонусы остаются на балансе.</span>
+          <span>Три шага — и вы в игре. Бонусы остаются на балансе, предметы не сгорают.</span>
         </div>
         <button className="iconBtn" onClick={dismiss} aria-label="Скрыть подсказку">
           <X size={15} />
@@ -445,8 +445,8 @@ export function Home() {
               <a className="btn btnPrimary" href="#catalog">
                 Выбрать кейс
               </a>
-              <Link className="btn" to="/fair">
-                Как считается дроп
+              <Link className="btn" to="/daily">
+                Забрать кейс дня
               </Link>
             </div>
             <div className="homeHeroProof">
@@ -455,13 +455,21 @@ export function Home() {
               </span>
               <span>
                 <b>{fair?.rtp ?? Math.round(economy.targetRtp * 100)}%</b>{' '}
-                {fair?.rtp ? 'фактический возврат' : 'цель возврата'}
+                {fair?.rtp ? 'фактический возврат' : 'возврат по каталогу'}
+              </span>
+              <span>
+                <b>
+                  {fair?.payout?.sample && fair.payout.medianHours !== null
+                    ? `${fair.payout.medianHours} ч`
+                    : `${fair?.payout?.etaHours ?? 48} ч`}
+                </b>{' '}
+                {fair?.payout?.sample ? 'медиана вывода' : 'вывод в Steam'}
               </span>
               <span>
                 <b>{economy.firstCaseGuaranteePercent}%</b> возврат первого кейса
               </span>
               <span>
-                <b>1 клик</b> продажа на баланс
+                <b>{Math.round(economy.sellbackRate * 100)}%</b> продажа на баланс
               </span>
             </div>
           </div>
@@ -540,7 +548,7 @@ export function Home() {
         <img className="vaultArt" src="/art/hero-vault.jpg" alt="" loading="lazy" decoding="async" />
         <div className="vaultCopy">
           <span className="vaultKicker">предметы, а не очки</span>
-          <h2 id="vault-title">Скин остаётся у вас, пока вы сами не решите его продать</h2>
+          <h2 id="vault-title">Скин — ваш актив, а не строчка в статистике</h2>
           <p>
             Каждый дроп — вещь в инвентаре с ценой и историей. Продажа в один клик возвращает{' '}
             {Math.round(economy.sellbackRate * 100)}% на баланс, остальное можно вывести или обменять в баттле.

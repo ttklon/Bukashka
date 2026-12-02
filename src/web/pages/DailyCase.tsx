@@ -308,8 +308,16 @@ export function DailyCase() {
             </div>
           ) : (
             <>
-              <span className="dailyActionKicker">{ready ? 'готово к открытию' : 'сейчас закрыто'}</span>
-              <h2>{ready ? 'Заберите кейс' : 'Сначала условия'}</h2>
+              <span className="dailyActionKicker">{ready ? 'готово к открытию' : 'кейс дня'}</span>
+              <h2>
+                {ready
+                  ? 'Заберите кейс'
+                  : !data?.depositReady
+                    ? 'Пополните баланс'
+                    : !data?.wagerReady
+                      ? 'Доберите оборот'
+                      : 'Кейс уже получен'}
+              </h2>
               <p>
                 {ready
                   ? 'Один клик — один предмет. Цена кейса 0 капель, предмет остаётся в инвентаре.'
@@ -362,7 +370,7 @@ export function DailyCase() {
           <ul>
             <li>Пополните баланс от {money(rules.minDeposit)} — один раз, без подписки и автосписаний.</li>
             <li>Наберите {money(rules.minWager)} оборота в любом режиме: кейсы, апгрейды, баттлы, мини-игры.</li>
-            <li>Открывайте кейс дня раз в {rules.cooldownHours} ч. Предмет сразу в инвентаре, без отыгрыша.</li>
+            <li>Открывайте кейс дня раз в {rules.cooldownHours} ч. Предмет сразу в инвентаре.</li>
           </ul>
         </div>
       </section>

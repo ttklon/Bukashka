@@ -159,6 +159,12 @@ async function main() {
     stats.data.economy?.firstCaseGuaranteePercent === 110,
     `${stats.data.economy?.firstCaseGuaranteePercent ?? '?'}% цены`,
   );
+  const payoutStat = (stats.data as { payout?: { etaHours?: number; minValue?: number } }).payout;
+  check(
+    'вывод: срок и минимум в публичном stats',
+    typeof payoutStat?.etaHours === 'number' && payoutStat.etaHours > 0 && payoutStat.minValue === 100,
+    `срок ${payoutStat?.etaHours ?? '?'} ч · минимум ${payoutStat?.minValue ?? '?'}`,
+  );
   check(
     'платежи: два канала',
     payMethods.some((entry) => entry.id === 'yookassa') && payMethods.some((entry) => entry.id === 'cryptopay'),
@@ -176,7 +182,7 @@ async function main() {
   );
   check(
     'каталог: свои обложки поверх Steam',
-    cases.filter((entry) => entry.image.startsWith('/art/cases/')).length >= 20,
+    cases.filter((entry) => entry.image.startsWith('/art/cases/')).length >= 30,
     `${cases.filter((entry) => entry.image.startsWith('/art/cases/')).length} обложек`,
   );
   check(
@@ -188,6 +194,25 @@ async function main() {
   if (!cheapest) throw new Error('каталог пуст');
 
   const { client: alice, user: aliceStart } = await login('Смоук Алиса');
+  const wallet = await alice.get<{
+    balance?: number;
+    inventory?: { count?: number; value?: number };
+    today?: { stakes?: number; drops?: number; bonus?: number; net?: number };
+    lifetime?: { realized?: number; net?: number };
+    payout?: { etaHours?: number; minValue?: number };
+  }>('/api/me/wallet');
+  check(
+    'кошелёк: баланс, инвентарь и итог дня',
+    wallet.status === 200 &&
+      wallet.data.balance === aliceStart.balance &&
+      (wallet.data.inventory?.value ?? -1) >= 0 &&
+      wallet.data.today?.net ===
+        (wallet.data.today?.drops ?? 0) + (wallet.data.today?.bonus ?? 0) - (wallet.data.today?.stakes ?? 0) &&
+      (wallet.data.payout?.etaHours ?? 0) > 0,
+    `баланс ${wallet.data.balance ?? '?'} · инвентарь ${wallet.data.inventory?.count ?? '?'} · итог ${wallet.data.today?.net ?? '?'}`,
+  );
+  const walletGuest = await new Client().get('/api/me/wallet');
+  check('кошелёк: только для профиля', walletGuest.status === 401, `код ${walletGuest.status}`);
   check(
     'вход и 18+',
     aliceStart.balance >= 5000 && Boolean(aliceStart.ageConfirmedAt),
@@ -966,6 +991,17 @@ async function main() {
       'замок прибыли: тестовые включаются отдельным флагом',
       profitTests.status === 200 && profitTests.data.tests === true,
       `профилей ${profitTests.data.week?.active ?? 0} · tests ${profitTests.data.tests ?? '?'}`,
+    );
+    const profitCsv = await new Client().get<{ filename?: string; csv?: string }>(
+      '/api/admin/profit/export',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'замок прибыли: CSV для владельца',
+      profitCsv.status === 200 &&
+        Boolean(profitCsv.data.filename?.endsWith('.csv')) &&
+        (profitCsv.data.csv ?? '').includes('Ожидаемый NET с 1 000'),
+      `${profitCsv.data.filename ?? '?'} · ${(profitCsv.data.csv ?? '').length} симв.`,
     );
     const profitDenied = await new Client().get('/api/admin/profit');
     check('замок прибыли: только с токеном', profitDenied.status === 401, `код ${profitDenied.status}`);

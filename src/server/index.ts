@@ -1372,6 +1372,16 @@ app.get('/api/stats', async (req, reply) =>
       },
     ],
   },
+  payout: (() => {
+    const eta = payoutEtaNow();
+    return {
+      etaHours: eta.effectiveHours,
+      source: eta.source,
+      medianHours: eta.medianHours,
+      sample: eta.sample,
+      minValue: WITHDRAW_MIN,
+    };
+  })(),
   steam: { login: Boolean(process.env.STEAM_REALM), deposits: true, apiKey: Boolean(process.env.STEAM_API_KEY) },
   devLogin: DEV_LOGIN,
   }, 10));
@@ -1412,6 +1422,78 @@ app.get('/api/me', async (req, reply) => {
   const user = currentUser(req);
   if (!user) return reply.status(401).send({ error: 'Гость', code: 'unauthorized' });
   return { user: publicUser(user) };
+});
+
+/**
+ * Кошелёк игрока: одна выдача вместо трёх запросов. Показывает не «сколько
+ * выпало», а сколько осталось: дропы, продажи, бонусы и ставки. Только свои
+ * данные, без чужих сумм.
+ */
+app.get('/api/me/wallet', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const now = new Date();
+  const start = new Date(now);
+  start.setUTCHours(0, 0, 0, 0);
+  const today = { stakes: 0, drops: 0, bonus: 0, sales: 0, deposits: 0, opens: 0 };
+  for (const entry of user.ledger) {
+    const at = new Date(entry.at).getTime();
+    if (!Number.isFinite(at) || at < start.getTime() || at > now.getTime()) continue;
+    if ((entry.kind === 'purchase' || entry.kind === 'battle' || entry.kind === 'game') && entry.amount < 0) {
+      today.stakes += -entry.amount;
+    } else if (entry.kind === 'bonus' && entry.amount > 0 && entry.note !== 'стартовый баланс' && entry.note !== 'пополнение предпросмотра') {
+      today.bonus += entry.amount;
+    } else if (entry.kind === 'sale' && entry.amount > 0) {
+      today.sales += entry.amount;
+    } else if (entry.kind === 'deposit' && entry.amount > 0) {
+      today.deposits += entry.amount;
+    }
+  }
+  for (const entry of user.history) {
+    if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice', 'wheel', 'crash'].includes(entry.kind)) continue;
+    const at = new Date(entry.at).getTime();
+    if (!Number.isFinite(at) || at < start.getTime() || at > now.getTime()) continue;
+    if (entry.value > 0) today.drops += entry.value;
+    if (entry.kind === 'open') today.opens += 1;
+  }
+  const withdrawn = user.withdrawals
+    .filter((request) => request.status === 'done' || request.status === 'sent')
+    .reduce((sum, request) => sum + withdrawalValue(request), 0);
+  const soldValue = user.stats.soldValue ?? 0;
+  const soldPayout = user.stats.soldPayout ?? 0;
+  const realized = user.stats.won - soldValue + soldPayout;
+  const payout = payoutEtaNow();
+  return {
+    balance: Math.round(user.balance),
+    inventory: { count: user.inventory.length, value: Math.round(inventoryValueOf(user)) },
+    lifetime: {
+      deposited: Math.round(user.depositedTotal),
+      withdrawn: Math.round(withdrawn),
+      spent: Math.round(user.stats.spent),
+      won: Math.round(user.stats.won),
+      soldValue: Math.round(soldValue),
+      soldPayout: Math.round(soldPayout),
+      bonus: Math.round(user.stats.bonusValue ?? 0),
+      realized: Math.round(realized),
+      net: Math.round(realized - user.stats.spent),
+    },
+    today: {
+      stakes: Math.round(today.stakes),
+      drops: Math.round(today.drops),
+      bonus: Math.round(today.bonus),
+      sales: Math.round(today.sales),
+      deposits: Math.round(today.deposits),
+      opens: today.opens,
+      net: Math.round(today.drops + today.bonus - today.stakes),
+    },
+    limits: user.limits,
+    payout: {
+      etaHours: payout.effectiveHours,
+      source: payout.source,
+      medianHours: payout.medianHours,
+      sample: payout.sample,
+    },
+  };
 });
 
 /** Включение публичной витрины — только сам игрок, с записью в аудит. */
@@ -6292,6 +6374,17 @@ app.get('/api/fair/stats', async (req, reply) => {
     biggest,
     prices: priceSource,
     economy: publicEconomy(economy()),
+    // Факт по выдачам, а не обещание: медиана считается по завершённым заявкам.
+    payout: (() => {
+      const eta = payoutEtaNow();
+      return {
+        etaHours: eta.effectiveHours,
+        source: eta.source,
+        medianHours: eta.medianHours,
+        sample: eta.sample,
+        minValue: WITHDRAW_MIN,
+      };
+    })(),
   }, 60);
 });
 
@@ -7524,6 +7617,50 @@ app.get('/api/admin/profit', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const tests = (req.query as { tests?: string }).tests === '1';
   return profitGuardPayload(tests);
+});
+
+/** Выгрузка для владельца: статус, прогноз, режимы и каждый кейс с маржой. */
+app.get('/api/admin/profit/export', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const tests = (req.query as { tests?: string }).tests === '1';
+  const report = profitGuardPayload(tests);
+  const rows: unknown[][] = [
+    ['Замок прибыли', 'сформирован', report.generatedAt],
+    ['Статус', report.status.level, report.status.headline],
+    ['Цель RTP', report.targetRtp, 'Потолок', report.maxRtp],
+    ['Окно', tests ? 'с тестовыми профилями' : 'только боевые профили'],
+    [],
+    ['Прогноз', 'значение'],
+    ['NET за 7 дней', report.week.net],
+    ['Маржа за 7 дней', report.week.margin ?? ''],
+    ['Средний NET в день', report.projection.avgDailyNet],
+    ['Прогноз на 30 дней', report.projection.monthlyNet],
+    ['Оставляет с 1 000', report.projection.edgePer1000],
+    ['Окупаемость бонусов, оборот', report.projection.breakEvenTurnover],
+    [],
+    ['Режим', 'Тип', 'Ставки', 'Выплаты', 'NET', 'RTP'],
+    ...report.modes.map((mode) => [
+      mode.label,
+      mode.cash ? 'деньги' : 'предметы',
+      mode.stake,
+      mode.payout,
+      mode.net,
+      mode.rtp ?? '',
+    ]),
+    [],
+    ['Кейс', 'Цена', 'EV', 'RTP', 'Маржа %', 'Статус', 'Ожидаемый NET с 1 000'],
+    ...report.cases.map((row) => [
+      row.name,
+      row.price,
+      row.ev,
+      row.rtp,
+      row.marginPercent,
+      row.status,
+      row.expectedNetPer1000,
+    ]),
+  ];
+  const stamp = report.generatedAt.slice(0, 10);
+  return { filename: `profit-guard-${stamp}${tests ? '-tests' : ''}.csv`, csv: csvText(rows) };
 });
 
 app.post('/api/admin/profit/autofit', async (req, reply) => {
@@ -9574,9 +9711,13 @@ app.post('/api/admin/ledger/repair', async (req, reply) => {
 const SHELL_PATH = `${DIST}/index.html`;
 const PAGE_META: Record<string, { title: string; description: string }> = {
   '/': {
-    title: 'BUBS DROP — кейсы CS2 с понятными правилами',
+    title: 'BUBS DROP — кейсы CS2: цена, шанс и дроп до покупки',
     description:
-      'Открывай кейсы Counter-Strike 2: реальные скины, прозрачные правила и продажа в один клик. Состав и вероятности — до покупки.',
+      'Открывай кейсы Counter-Strike 2: реальные скины, цена и шанс топ-дропа до покупки, продажа на баланс в один клик и вывод в Steam.',
+  },
+  '/support': {
+    title: 'Поддержка BUBS DROP — пополнение, вывод и дропы',
+    description: 'Обращения по пополнению, выводу скинов в Steam, бонусам и результатам открытий. История ответов хранится в профиле.',
   },
   '/games': {
     title: 'Игры BUBS DROP — колесо, краш, мины, плинко и кости',
@@ -10254,6 +10395,7 @@ app.get('/sitemap.xml', async (req, reply) => {
     '/battles',
     '/top',
     '/status',
+    '/support',
     '/race',
     '/bonus',
     '/rewards',
