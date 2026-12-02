@@ -34,11 +34,13 @@ export function ProfitGuardPanel({
   busy,
   onAutofit,
   onToggleAutoFit,
+  onToggleTests,
 }: {
   report: ProfitGuardReport | null;
   busy: boolean;
   onAutofit: () => void;
   onToggleAutoFit: () => void;
+  onToggleTests: () => void;
 }) {
   if (!report) {
     return (
@@ -66,10 +68,21 @@ export function ProfitGuardPanel({
           <span className="pnlEyebrow">owner mode</span>
           <h2>Замок прибыли</h2>
           <span className="historyHint">
-            RTP не выше {pct(report.maxRtp, 0)} · цель {pct(report.targetRtp, 0)} · авто-fit {report.autoFit ? 'включён' : 'выключен'}
+            RTP не выше {pct(report.maxRtp, 0)} · цель {pct(report.targetRtp, 0)} · авто-fit {report.autoFit ? 'включён' : 'выключен'} ·{' '}
+            {report.tests ? 'с тестовыми профилями' : 'только боевые профили'}
           </span>
         </div>
         <div className="adminHeadActions">
+          <button
+            type="button"
+            className={`btn btnSm ${report.tests ? 'isActive' : ''}`}
+            onClick={onToggleTests}
+            disabled={busy}
+            aria-pressed={report.tests}
+            title="Тестовые профили QA и dev-стенда не должны давать ложную минусовую маржу"
+          >
+            {report.tests ? 'с тестовыми' : 'только боевые'}
+          </button>
           <button
             type="button"
             className={`btn btnSm ${report.autoFit ? 'isActive' : ''}`}

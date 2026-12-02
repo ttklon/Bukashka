@@ -480,6 +480,7 @@ export function Admin() {
   const [pnlAutoTested, setPnlAutoTested] = useState(false);
   const [profit, setProfit] = useState<ProfitGuardReport | null>(null);
   const [profitBusy, setProfitBusy] = useState(false);
+  const [profitTests, setProfitTests] = useState(false);
   const [economyBusy, setEconomyBusy] = useState<'save' | 'reset' | null>(null);
 
   const fail = useCallback(
@@ -627,7 +628,7 @@ export function Admin() {
           api.get<AdminGiftReport>(`/api/admin/gifts?days=${giftDays}`, adminHeaders(key)).catch(() => null),
           api.get<AdminRiskPayload>('/api/admin/risk', adminHeaders(key)).catch(() => null),
           api.get<OwnerPnlReport>('/api/admin/pnl?days=14', adminHeaders(key)).catch(() => null),
-          api.get<ProfitGuardReport>('/api/admin/profit', adminHeaders(key)).catch(() => null),
+          api.get<ProfitGuardReport>(`/api/admin/profit${profitTests ? '?tests=1' : ''}`, adminHeaders(key)).catch(() => null),
         ]);
         setOverview(head);
         setUsers(list.users);
@@ -658,15 +659,30 @@ export function Admin() {
         fail(error);
       }
     },
-    [fail, giftDays],
+    [fail, giftDays, profitTests],
   );
+
+  const loadProfit = async (tests: boolean) => {
+    if (!token) return;
+    setProfitTests(tests);
+    setProfitBusy(true);
+    try {
+      setProfit(
+        await api.get<ProfitGuardReport>(`/api/admin/profit${tests ? '?tests=1' : ''}`, adminHeaders(token)),
+      );
+    } catch (error) {
+      fail(error);
+    } finally {
+      setProfitBusy(false);
+    }
+  };
 
   const runProfitAutofit = async () => {
     if (!token) return;
     setProfitBusy(true);
     try {
       const data = await api.post<ProfitGuardReport & { detail?: string }>(
-        '/api/admin/profit/autofit',
+        `/api/admin/profit/autofit${profitTests ? '?tests=1' : ''}`,
         {},
         adminHeaders(token),
       );
@@ -684,7 +700,7 @@ export function Admin() {
     setProfitBusy(true);
     try {
       const data = await api.post<ProfitGuardReport>(
-        '/api/admin/profit/guard',
+        `/api/admin/profit/guard${profitTests ? '?tests=1' : ''}`,
         { autoFit: !profit.autoFit },
         adminHeaders(token),
       );
@@ -1318,6 +1334,7 @@ export function Admin() {
           busy={profitBusy}
           onAutofit={() => void runProfitAutofit()}
           onToggleAutoFit={() => void toggleProfitAutoFit()}
+          onToggleTests={() => void loadProfit(!profitTests)}
         />
       )}
 

@@ -51,6 +51,8 @@ export interface ProfitGuardReport {
   generatedAt: string;
   targetRtp: number;
   maxRtp: number;
+  /** true — в окна включены тестовые профили; по умолчанию только боевые. */
+  tests: boolean;
   autoFit: boolean;
   lastFitAt: string | null;
   status: {

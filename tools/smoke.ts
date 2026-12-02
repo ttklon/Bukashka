@@ -958,6 +958,15 @@ async function main() {
         profitCases.every((row) => (row.rtp ?? 0) <= 0.9801),
       `кейсов ${profitCases.length} · в коридоре ${profit.data.coverage?.ok ?? '?'} · потолок ${profit.data.maxRtp ?? '?'} · режимы ${profit.data.modesScope ?? '?'}`,
     );
+    const profitTests = await new Client().get<{ tests?: boolean; week?: { active?: number } }>(
+      '/api/admin/profit?tests=1',
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'замок прибыли: тестовые включаются отдельным флагом',
+      profitTests.status === 200 && profitTests.data.tests === true,
+      `профилей ${profitTests.data.week?.active ?? 0} · tests ${profitTests.data.tests ?? '?'}`,
+    );
     const profitDenied = await new Client().get('/api/admin/profit');
     check('замок прибыли: только с токеном', profitDenied.status === 401, `код ${profitDenied.status}`);
     const profitFit = await new Client().post<{ detail?: string; coverage?: { published?: number } }>(

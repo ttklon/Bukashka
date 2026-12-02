@@ -82,7 +82,7 @@ import {
 } from '../shared/withdraw-bundle.ts';
 import { caseMastery } from '../shared/case-mastery.ts';
 import { buildDepositFunnel } from '../shared/deposit-funnel.ts';
-import { buildOwnerPnl, pnlCsv, type OwnerPnlAccount, type OwnerPnlReport } from '../shared/owner-pl.ts';
+import { buildOwnerPnl, isTestAccountName, pnlCsv, type OwnerPnlAccount, type OwnerPnlReport } from '../shared/owner-pl.ts';
 import { depositTimeline, depositReviewHours } from '../shared/deposit-status.ts';
 import { depositRiskScore } from '../shared/deposit-risk.ts';
 import { maskIp } from '../shared/sessions.ts';
@@ -7339,8 +7339,8 @@ function saveProfitGuardSetting(next: ProfitGuardSetting) {
   saveSetting('profit_guard', next);
 }
 
-function profitWindow(startMs: number): ProfitWindow {
-  const window = moneyWindow(startMs);
+function profitWindow(startMs: number, tests = false): ProfitWindow {
+  const window = moneyWindow(startMs, Date.now(), { tests });
   const net = window.stakes - window.payout - window.bonuses;
   return {
     stakes: Math.round(window.stakes),
@@ -7390,12 +7390,13 @@ async function runProfitGuardJob(): Promise<{ ok: boolean; detail: string }> {
   };
 }
 
-function profitGuardPayload(): ProfitGuardReport {
+function profitGuardPayload(tests = false): ProfitGuardReport {
   const now = new Date();
   const startOfDay = new Date(now);
   startOfDay.setUTCHours(0, 0, 0, 0);
-  const today = profitWindow(startOfDay.getTime());
-  const week = profitWindow(now.getTime() - 7 * 86_400_000);
+  const today = profitWindow(startOfDay.getTime(), tests);
+  const week = profitWindow(now.getTime() - 7 * 86_400_000, tests);
+  const accounts = tests ? allUsers() : allUsers().filter((user) => !isTestAccountName(user.name));
   const targetRtp = economy().targetRtp;
   const health = caseHealthPayload();
   const published = health.cases.filter((row) => row.published !== false);
@@ -7420,7 +7421,7 @@ function profitGuardPayload(): ProfitGuardReport {
   // пожизненную книгу и подписываем это в интерфейсе.
   const weekModes = trackedModesRange(now.getTime() - 7 * 86_400_000, now.getTime());
   const lifetimeModes: Partial<Record<PlayMode, { stake: number; payout: number }>> = {};
-  for (const user of allUsers()) {
+  for (const user of accounts) {
     for (const mode of PLAY_MODES) {
       const row = user.stats.modes?.[mode];
       if (!row) continue;
@@ -7431,7 +7432,7 @@ function profitGuardPayload(): ProfitGuardReport {
   }
   // Сегодняшний неполный день не выдаём за неделю: если ни одного полного дня
   // с книгой режимов ещё нет, честно показываем пожизненный срез.
-  const completeModeDay = recentTrackedDays(7).some(({ day }) =>
+  const completeModeDay = !tests && recentTrackedDays(7).some(({ day }) =>
     Object.values(day.modes ?? {}).some((row) => (row?.stake ?? 0) > 0),
   );
   const modeSource = completeModeDay ? weekModes : lifetimeModes;
@@ -7493,6 +7494,7 @@ function profitGuardPayload(): ProfitGuardReport {
     generatedAt: new Date().toISOString(),
     targetRtp,
     maxRtp: MAX_CASE_RTP,
+    tests,
     autoFit: setting.autoFit,
     lastFitAt: setting.lastFitAt,
     status: { level, headline, notes: notes.slice(0, 4) },
@@ -7520,13 +7522,15 @@ function profitGuardPayload(): ProfitGuardReport {
 
 app.get('/api/admin/profit', async (req, reply) => {
   if (adminDenied(req, reply)) return;
-  return profitGuardPayload();
+  const tests = (req.query as { tests?: string }).tests === '1';
+  return profitGuardPayload(tests);
 });
 
 app.post('/api/admin/profit/autofit', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const result = await runProfitGuardJob();
-  return { ok: true, detail: result.detail, ...profitGuardPayload() };
+  const tests = (req.query as { tests?: string }).tests === '1';
+  return { ok: true, detail: result.detail, ...profitGuardPayload(tests) };
 });
 
 app.post('/api/admin/profit/guard', async (req, reply) => {
@@ -7544,7 +7548,8 @@ app.post('/api/admin/profit/guard', async (req, reply) => {
       detail: body.autoFit ? 'авто-fit включён' : 'авто-fit выключен',
     });
   }
-  return { ok: true, ...profitGuardPayload() };
+  const tests = (req.query as { tests?: string }).tests === '1';
+  return { ok: true, ...profitGuardPayload(tests) };
 });
 
 /* ─────────────────────────── конструктор кейсов ─────────────────────────── */
@@ -11118,11 +11123,15 @@ app.post('/api/admin/race/settle', async (req, reply) => {
 });
 
 /** Деньги за окно времени: та же логика, что в сериях, но без разбивки по дням. */
-function moneyWindow(fromMs: number, toMs = Date.now()) {
-  if (fromMs >= moneyTrackingSince().getTime()) {
+function moneyWindow(fromMs: number, toMs = Date.now(), options: { tests?: boolean } = {}) {
+  const withTests = options.tests !== false;
+  const users = withTests
+    ? allUsers()
+    : allUsers().filter((user) => !isTestAccountName(user.name));
+  if (fromMs >= moneyTrackingSince().getTime() && withTests) {
     const tracked = trackedRange(fromMs, toMs);
     let newUsers = 0;
-    for (const user of allUsers()) {
+    for (const user of users) {
       if (user.createdAt && new Date(user.createdAt).getTime() >= fromMs && new Date(user.createdAt).getTime() <= toMs) {
         newUsers += 1;
       }
@@ -11136,7 +11145,7 @@ function moneyWindow(fromMs: number, toMs = Date.now()) {
   let bonuses = 0;
   let deposits = 0;
   let newUsers = 0;
-  for (const user of allUsers()) {
+  for (const user of users) {
     if (user.createdAt && new Date(user.createdAt).getTime() >= fromMs) newUsers += 1;
     for (const entry of user.ledger) {
       const at = new Date(entry.at).getTime();
