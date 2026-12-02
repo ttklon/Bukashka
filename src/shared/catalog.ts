@@ -42,11 +42,21 @@ export const priceSource = {
  * если картинки нет или она не загрузилась, каталог продолжает работать.
  * Файлы — 900×900, сжаты в JPEG q86, без текста и чужих логотипов.
  */
+/**
+ * Свои обложки вместо общих Steam-рендеров. Названия файлов — темы кейсов,
+ * а не копии брендов: каждый образ сгенерирован под палитру площадки.
+ */
 export const CASE_ART_OVERRIDES: Record<string, string> = {
   'crate-4089': '/art/cases/chroma-2.jpg',
   'crate-4288': '/art/cases/glove-case.jpg',
   'crate-4880': '/art/cases/revolution.jpg',
   'crate-4747': '/art/cases/snakebite.jpg',
+  'crate-4002': '/art/cases/esports-2013.jpg',
+  'crate-4352': '/art/cases/operation-hydra.jpg',
+  'crate-4471': '/art/cases/clutch.jpg',
+  'crate-4717': '/art/cases/broken-fang.jpg',
+  'crate-4846': '/art/cases/recoil.jpg',
+  'crate-4005': '/art/cases/esports-winter.jpg',
 };
 
 /** Риск кейса: кратность топ-дропа к цене, а не «на глаз». */

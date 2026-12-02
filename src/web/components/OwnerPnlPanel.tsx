@@ -12,6 +12,14 @@ const levelLabel: Record<OwnerPnlReport['status']['level'], string> = {
   warming: 'мало данных',
 };
 
+const modeLabel: Record<OwnerPnlReport['modes'][number]['mode'], string> = {
+  cases: 'Кейсы',
+  games: 'Мини-игры',
+  battles: 'Баттлы',
+  upgrade: 'Апгрейд',
+  contract: 'Раскладка',
+};
+
 const dayLabel = (iso: string) => {
   const date = new Date(`${iso}T00:00:00Z`);
   return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -139,6 +147,36 @@ export function OwnerPnlPanel({
         <div><span>Рефералы</span><b className="moneyMinus">−{money(report.referralCost)}</b></div>
         <div><span>Касса</span><b>{money(report.cash)}</b></div>
         <div><span>Капитал</span><b className={report.equity >= 0 ? 'moneyPlus' : 'moneyMinus'}>{money(report.equity)}</b></div>
+      </div>
+
+      <div className="pnlModes" aria-label="Маржа по режимам">
+        <div className="pnlBlockHead">
+          <div>
+            <h3>Где остаётся маржа</h3>
+            <span>
+              остаток = ставки − выплаты · предметы не входят в денежный GGR · у профилей до P30 разбивки нет,
+              новые ставки считаются сразу
+            </span>
+          </div>
+        </div>
+        <div className="pnlModeGrid">
+          {report.modes.map((row) => (
+            <article className={`pnlMode is-${row.cash ? 'cash' : 'items'}`} key={row.mode}>
+              <span>
+                {modeLabel[row.mode]} <em>{row.cash ? 'деньги' : 'предметы'}</em>
+              </span>
+              <b className={row.net >= 0 ? 'moneyPlus' : 'moneyMinus'}>
+                {row.stake > 0 ? signed(row.net) : '—'}
+              </b>
+              <small>
+                {row.stake > 0
+                  ? `${money(row.stake)} ставок · RTP ${pct(row.rtp)}`
+                  : 'пока нет ставок'}
+              </small>
+              <i aria-hidden="true" style={{ width: `${row.stake > 0 ? Math.min(100, Math.max(2, (Math.abs(row.net) / Math.max(1, row.stake)) * 100)) : 2}%` }} />
+            </article>
+          ))}
+        </div>
       </div>
 
       <div className="pnlFlow">

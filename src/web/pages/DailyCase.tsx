@@ -143,24 +143,21 @@ export function DailyCase() {
           <h1>
             Кейс дня.
             <br />
-            <em>За оборот.</em>
+            <em>За игру.</em>
           </h1>
           <p>
-            Один бесплатный кейс после подтверждённого пополнения и оборота. Это не лотерея за вход и не
-            «подарок», который потом отыгрывается: условия и вероятности открыты заранее, как и у платных кейсов.
+            Один бесплатный кейс в сутки после первого пополнения. Предмет сразу падает в инвентарь — продать
+            или оставить решаете вы.
           </p>
           <div className="dailyHeroMeta">
             <span>
-              <ShieldCheck size={13} aria-hidden="true" /> депозит от {money(rules.minDeposit)}
+              <Wallet size={13} aria-hidden="true" /> пополнение от {money(rules.minDeposit)}
             </span>
             <span>
-              <Timer size={13} aria-hidden="true" /> кулдаун {rules.cooldownHours} ч
+              <ArrowRight size={13} aria-hidden="true" /> оборот {money(rules.minWager)}
             </span>
             <span>
-              <Sparkles size={13} aria-hidden="true" /> без отыгрыша
-            </span>
-            <span>
-              <CalendarCheck size={13} aria-hidden="true" /> серия {data?.streak ?? 0} · выдач {data?.claims ?? 0}
+              <Timer size={13} aria-hidden="true" /> раз в {rules.cooldownHours} ч
             </span>
           </div>
         </div>
@@ -193,7 +190,7 @@ export function DailyCase() {
             <p>
               {data?.depositReady
                 ? `Пополнено ${money(data.deposited)} — условие закрыто.`
-                : 'Засчитывается только оплата через провайдера, а не ручное начисление.'}
+                : 'Любое пополнение через кассу засчитывается сразу.'}
             </p>
           </div>
           {!data?.depositReady && (
@@ -217,7 +214,7 @@ export function DailyCase() {
             <p>
               {data?.wagerReady
                 ? 'Оборот с прошлой выдачи набран.'
-                : 'Считаются ставки в кейсах, апгрейдах, раскладках и быстрых режимах.'}
+                : 'Кейсы, апгрейды, баттлы и мини-игры идут в оборот.'}
             </p>
             <span className="dailyProgress" aria-hidden="true">
               <i style={{ width: `${Math.round((data?.wagerProgress ?? 0) * 100)}%` }} />
@@ -249,7 +246,7 @@ export function DailyCase() {
               <h2 id="daily-pool-title">Что внутри</h2>
             </div>
             <span className="dailyPoolHint">
-              {data?.case?.items ?? 0} предметов · шансы честные
+              {data?.case?.items ?? 0} предметов · топ-дроп {data?.case?.top?.[0]?.chance ?? '—'}%
             </span>
           </div>
           {data?.case?.top?.length ? (
@@ -276,8 +273,7 @@ export function DailyCase() {
             </div>
           )}
           <p className="dailyPoolNote">
-            Показаны предметы разных редкостей — от базовых до самых редких. В ролле участвуют{' '}
-            {data?.case?.items ?? 0} предметов, без подкрутки под игрока и без «почти выиграл».
+            Топ-предметы пула. Кейс стоит 0 капель — предмет остаётся в инвентаре.
           </p>
         </section>
 
@@ -322,7 +318,7 @@ export function DailyCase() {
                     : !data?.depositReady
                       ? 'После первого подтверждённого пополнения кейс станет доступен — без подписки и таймера на оплату.'
                       : !data?.wagerReady
-                        ? 'До кейса осталось немного оборота. Это не дополнительная покупка: ставки и так идут в игру.'
+                        ? `До кейса — ${money(data?.wagerLeft ?? 0)} оборота. Он набирается обычной игрой.`
                         : 'Кейс уже получен. Возвращайтесь после кулдауна.'}
               </p>
               {user && result === null && data?.available && (
@@ -346,10 +342,10 @@ export function DailyCase() {
                 </span>
               )}
               <span className="dailyActionFoot">
-                <ShieldCheck size={12} /> без списания баланса
+                <ShieldCheck size={12} /> цена кейса 0 капель
               </span>
               <span className="dailyActionFoot">
-                <CalendarCheck size={12} /> серия — отметка привычки, без дополнительных выплат
+                <CalendarCheck size={12} /> серия {data?.streak ?? 0} · выдач {data?.claims ?? 0}
               </span>
             </>
           )}
@@ -358,15 +354,15 @@ export function DailyCase() {
 
       <section className="dailyFine">
         <div className="dailyFineMark" aria-hidden="true">
-          <ShieldCheck size={18} />
-          <span>честно</span>
+          <Gift size={18} />
+          <span>0 капель</span>
         </div>
         <div>
-          <h2>Почему такие условия</h2>
+          <h2>Как забрать</h2>
           <ul>
-            <li>Кейс открывается за оборот, а не за деньги: условия видны заранее, отыгрыша нет. Один профиль — один кейс в 24 часа.</li>
-            <li>Депозит от {money(rules.minDeposit)} отсекает пустые профили и мультиаккаунты. Один профиль — один кейс в 24 часа.</li>
-            <li>Предмет зачисляется в инвентарь. Его можно продать или вывести по общим правилам, шансы не меняются от баланса.</li>
+            <li>Пополните баланс от {money(rules.minDeposit)} — один раз, без подписки и автосписаний.</li>
+            <li>Наберите {money(rules.minWager)} оборота в любом режиме: кейсы, апгрейды, баттлы, мини-игры.</li>
+            <li>Открывайте кейс дня раз в {rules.cooldownHours} ч. Предмет сразу в инвентаре, без отыгрыша.</li>
           </ul>
         </div>
       </section>

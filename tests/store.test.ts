@@ -14,6 +14,33 @@ test('новый пользователь начинается с нуля и п
   assert.equal(user.limits.dailySpend, 0);
 });
 
+test('нормализация профиля не теряет счётчики режимов и продаж', () => {
+  const user = store.createUser({ name: 'Счётчики' });
+  user.stats.battles = 3;
+  user.stats.sales = 4;
+  user.stats.soldValue = 1000;
+  user.stats.soldPayout = 900;
+  user.stats.bonusValue = 50;
+  user.stats.upgradeWon = 200;
+  user.stats.modes = {
+    cases: { stake: 1000, payout: 940 },
+    games: { stake: 300, payout: 285 },
+    upgrade: { stake: 200, payout: 150 },
+  };
+  const normalized = store.normalizeUser(user);
+  assert.equal(normalized.stats.battles, 3);
+  assert.equal(normalized.stats.sales, 4);
+  assert.equal(normalized.stats.soldValue, 1000);
+  assert.equal(normalized.stats.soldPayout, 900);
+  assert.equal(normalized.stats.bonusValue, 50);
+  assert.equal(normalized.stats.upgradeWon, 200);
+  assert.deepEqual(normalized.stats.modes, {
+    cases: { stake: 1000, payout: 940 },
+    games: { stake: 300, payout: 285 },
+    upgrade: { stake: 200, payout: 150 },
+  });
+});
+
 test('applyBalance пишет остаток после каждой операции', () => {
   const user = store.createUser({ name: 'Леджер' });
   store.applyBalance(user, 1000, 'deposit', 'платёж');

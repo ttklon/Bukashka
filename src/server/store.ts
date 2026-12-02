@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { PLAY_MODES } from '../shared/types.ts';
 import type {
   AuditEntry,
   Battle,
@@ -52,8 +53,23 @@ const emptyState: Persisted = {
   settings: {},
 };
 
+/** Книга режимов: чистим мусор из старых JSON, чтобы P&L не считал NaN. */
+function normalizeModes(raw: User['stats']['modes']): User['stats']['modes'] {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: NonNullable<User['stats']['modes']> = {};
+  for (const mode of PLAY_MODES) {
+    const row = raw[mode];
+    if (!row || typeof row !== 'object') continue;
+    out[mode] = {
+      stake: Math.max(0, Math.round(Number(row.stake) || 0)),
+      payout: Math.max(0, Math.round(Number(row.payout) || 0)),
+    };
+  }
+  return out;
+}
+
 /** Состояние из старой версии могло не знать про поля профиля — добиваем дефолтами. */
-function normalizeUser(raw: User): User {
+export function normalizeUser(raw: User): User {
   /** Старые профили не знали createdAt — берём самую раннюю дату из их же записей. */
   const earliest = raw.createdAt
     ? raw.createdAt
@@ -70,13 +86,23 @@ function normalizeUser(raw: User): User {
     tradeUrl: raw.tradeUrl ?? '',
     inventory: raw.inventory ?? [],
     history: raw.history ?? [],
+    // Сохраняем все пожизненные счётчики: раньше нормализация молча теряла
+    // battles/sales/bonusValue/upgradeWon после рестарта, и P&L «худел» на глазах.
     stats: {
+      ...(raw.stats ?? {}),
       opened: raw.stats?.opened ?? 0,
       spent: raw.stats?.spent ?? 0,
       won: raw.stats?.won ?? 0,
       best: raw.stats?.best ?? 0,
       upgrades: raw.stats?.upgrades ?? 0,
       contracts: raw.stats?.contracts ?? 0,
+      battles: Math.max(0, Math.round(Number(raw.stats?.battles) || 0)),
+      sales: Math.max(0, Math.round(Number(raw.stats?.sales) || 0)),
+      soldValue: Math.max(0, Math.round(Number(raw.stats?.soldValue) || 0)),
+      soldPayout: Math.max(0, Math.round(Number(raw.stats?.soldPayout) || 0)),
+      bonusValue: Math.max(0, Math.round(Number(raw.stats?.bonusValue) || 0)),
+      upgradeWon: Math.max(0, Math.round(Number(raw.stats?.upgradeWon) || 0)),
+      modes: normalizeModes(raw.stats?.modes),
     },
     publicProfile: raw.publicProfile === true,
     dailyClaimedAt: raw.dailyClaimedAt ?? null,

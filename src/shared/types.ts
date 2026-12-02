@@ -207,6 +207,16 @@ export interface ReferralPayout {
   source?: string | null;
 }
 
+/** Режимы, по которым владелец видит отдельный оборот и выплаты. */
+export const PLAY_MODES = ['cases', 'games', 'battles', 'upgrade', 'contract'] as const;
+export type PlayMode = (typeof PLAY_MODES)[number];
+
+export interface ModeStats {
+  /** Ставка: деньги для кейсов/игр/баттлов, стоимость предметов для обменов. */
+  stake: number;
+  payout: number;
+}
+
 export interface User {
   id: string;
   createdAt: string | null;
@@ -234,6 +244,8 @@ export interface User {
     bonusValue?: number;
     /** Выигрыши в апгрейде: это обмен предметами, а не ставка деньгами — в GGR не входят. */
     upgradeWon?: number;
+    /** Пожизненная арифметика по режимам: владелец видит, где именно остаётся маржа. */
+    modes?: Partial<Record<PlayMode, ModeStats>>;
   };
   clientSeed: string;
   serverSeedHash: string;
@@ -458,6 +470,8 @@ export interface DropEvent {
   avatar: string;
   item: Item;
   caseName: string;
+  /** Цена входа: нужна для множителя дропа в живой ленте. */
+  casePrice?: number;
   at: string;
 }
 

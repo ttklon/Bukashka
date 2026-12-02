@@ -176,7 +176,7 @@ async function main() {
   );
   check(
     'каталог: свои обложки поверх Steam',
-    cases.filter((entry) => entry.image.startsWith('/art/cases/')).length >= 4,
+    cases.filter((entry) => entry.image.startsWith('/art/cases/')).length >= 10,
     `${cases.filter((entry) => entry.image.startsWith('/art/cases/')).length} обложек`,
   );
   check(
@@ -837,6 +837,7 @@ async function main() {
       ownerMargin?: number | null;
       status?: { level?: string };
       series?: unknown[];
+      modes?: { mode?: string; stake?: number; net?: number }[];
       excludedAccounts?: number;
     }>('/api/admin/pnl?days=14&tests=1', { 'x-admin-token': ADMIN_TOKEN });
     check(
@@ -846,8 +847,10 @@ async function main() {
         typeof pnl.data.netRevenue === 'number' &&
         typeof pnl.data.liability === 'number' &&
         typeof pnl.data.status?.level === 'string' &&
-        Array.isArray(pnl.data.series),
-      `net ${pnl.data.netRevenue ?? '?'} · маржа ${pnl.data.ownerMargin ?? '—'} · статус ${pnl.data.status?.level ?? '?'}`,
+        Array.isArray(pnl.data.series) &&
+        (pnl.data.modes ?? []).length === 5 &&
+        (pnl.data.modes ?? []).some((row) => (row.stake ?? 0) > 0),
+      `net ${pnl.data.netRevenue ?? '?'} · маржа ${pnl.data.ownerMargin ?? '—'} · статус ${pnl.data.status?.level ?? '?'} · режимов ${pnl.data.modes?.length ?? 0}`,
     );
     const pnlReal = await new Client().get<{ accounts?: number; excludedAccounts?: number }>(
       '/api/admin/pnl?days=14',
@@ -869,6 +872,7 @@ async function main() {
       pnlExport.status === 200 &&
         (pnlExport.data.filename ?? '').endsWith('.csv') &&
         (pnlExport.data.csv ?? '').includes('NET;') &&
+        (pnlExport.data.csv ?? '').includes('Режим;Тип;Ставки;Выплаты;Остаток;RTP') &&
         (pnlExport.data.csv ?? '').includes('День;Депозиты;Оборот'),
       `${pnlExport.data.filename ?? '—'} · ${pnlExport.data.csv?.length ?? 0} симв.`,
     );

@@ -19,6 +19,7 @@ import type {
   InventoryItem,
   NotificationItem,
   OpenResult,
+  PlayMode,
   Ticket,
   SteamAsset,
   ReferralPayout,
@@ -503,6 +504,19 @@ function recordWager(user: User, amount: number) {
 /** Действие для ежедневного квеста: не пишет в хранилище, это делает вызывающий. */
 function trackAction(user: User, metric: QuestMetric, amount = 1) {
   user.quests = trackQuest(user.quests, metric, amount);
+}
+
+/**
+ * Арифметика владельца по режимам. Ставки и выплаты пишутся отдельными
+ * вызовами: ставка — в момент списания, выплата — в момент начисления.
+ * Отрицательные значения допустимы только для возвратов (отмена баттла,
+ * зависший раунд), иначе счётчик разъедется с балансом.
+ */
+function trackMode(user: User, mode: PlayMode, stake = 0, payout = 0) {
+  const book = user.stats.modes ?? (user.stats.modes = {});
+  const row = book[mode] ?? (book[mode] = { stake: 0, payout: 0 });
+  row.stake = Math.max(0, Math.round(row.stake + (Number(stake) || 0)));
+  row.payout = Math.max(0, Math.round(row.payout + (Number(payout) || 0)));
 }
 
 /** Приветственный бонус: один раз на профиль, только через леджер. */
@@ -3577,6 +3591,7 @@ app.post('/api/cases/:id/open', async (req, reply) => {
   user.inventory.unshift(inventoryItem);
   user.stats.opened += 1;
   user.stats.won += prize.price;
+  trackMode(user, 'cases', price, prize.price);
   user.stats.best = Math.max(user.stats.best, prize.price);
   bumpCaseStat(user, record.id, price, prize.price);
   recordFairReceipt(user, inventoryItem, roll, user.nonce, user.clientSeed, user.serverSeedHash);
@@ -3611,6 +3626,7 @@ app.post('/api/cases/:id/open', async (req, reply) => {
     avatar: user.avatar,
     item: prize,
     caseName: record.name,
+    casePrice: price,
     at: inventoryItem.obtainedAt,
   };
   pushFeed(drop);
@@ -3667,6 +3683,7 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
     user.inventory.unshift(inventoryItem);
     user.stats.opened += 1;
     user.stats.won += prize.price;
+    trackMode(user, 'cases', price, prize.price);
     user.stats.best = Math.max(user.stats.best, prize.price);
     bumpCaseStat(user, record.id, price, prize.price);
     recordFairReceipt(user, inventoryItem, roll, user.nonce, user.clientSeed, user.serverSeedHash);
@@ -3697,6 +3714,7 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
       avatar: user.avatar,
       item: prize,
       caseName: record.name,
+      casePrice: price,
       at: inventoryItem.obtainedAt,
     };
     pushFeed(drop);
@@ -3780,6 +3798,7 @@ app.post('/api/contract', async (req, reply) => {
   user.inventory.unshift(item);
   user.stats.contracts += 1;
   user.stats.won += target.price;
+  trackMode(user, 'contract', stakeValue, target.price);
   user.stats.best = Math.max(user.stats.best, target.price);
 
   trackAction(user, 'contracts', 1);
@@ -4385,6 +4404,7 @@ function settleBattle(battle: Battle) {
       });
     }
     owner.stats.won += battle.totalValue;
+    trackMode(owner, 'battles', 0, battle.totalValue);
     const best = Math.max(...battle.players.map((player) => player.value));
     owner.stats.best = Math.max(owner.stats.best, best);
     notify(owner, {
@@ -4411,6 +4431,7 @@ function settleBattle(battle: Battle) {
       avatar: player.avatar,
       item: player.item,
       caseName: `${battle.caseName} · баттл`,
+      casePrice: battle.price,
       at: new Date().toISOString(),
     };
     pushFeed(drop);
@@ -4435,6 +4456,7 @@ function refundBattle(battle: Battle, note: string) {
     if (!owner) continue;
     applyBalance(owner, battle.price, 'battle', note);
     owner.stats.spent = Math.max(0, owner.stats.spent - battle.price);
+    trackMode(owner, 'battles', -battle.price, 0);
     notify(owner, { kind: 'bonus', title: 'Баттл отменён, ставка возвращена', body: battle.caseName });
     updateUser(owner);
   }
@@ -4511,6 +4533,7 @@ app.post('/api/battles', async (req, reply) => {
 
   applyBalance(user, -price, 'battle', `баттл: ${record.name}`);
   user.stats.spent += price;
+  trackMode(user, 'battles', price, 0);
   recordWager(user, price);
   trackAction(user, 'battles', 1);
   updateUser(user);
@@ -4561,6 +4584,7 @@ function joinBattle(user: User, battle: Battle, reply: FastifyReply) {
 
   applyBalance(user, -battle.price, 'battle', `баттл: ${battle.caseName}`);
   user.stats.spent += battle.price;
+  trackMode(user, 'battles', battle.price, 0);
   recordWager(user, battle.price);
   trackAction(user, 'battles', 1);
   updateUser(user);
@@ -4636,6 +4660,7 @@ app.post('/api/battles/:id/leave', async (req, reply) => {
   battle.players.splice(index, 1);
   applyBalance(user, battle.price, 'battle', `выход из баттла: ${battle.caseName}`);
   user.stats.spent = Math.max(0, user.stats.spent - battle.price);
+  trackMode(user, 'battles', -battle.price, 0);
   updateUser(user);
   saveBattle(battle);
   broadcast({ type: 'battle', battle: publicBattle(battle) });
@@ -4688,6 +4713,7 @@ app.post('/api/upgrade', async (req, reply) => {
   const removed = new Set(unique);
   user.inventory = user.inventory.filter((entry) => !removed.has(entry.uid));
   user.stats.upgrades += 1;
+  trackMode(user, 'upgrade', stakeValue, won ? target.price : 0);
 
   let item;
   if (won) {
@@ -4821,6 +4847,7 @@ function minesFinish(game: MinesGame, status: MinesStatus, payout = 0) {
   if (status === 'expired') {
     applyBalance(user, game.stake, 'game', 'возврат: мины зависли');
     user.stats.spent = Math.max(0, user.stats.spent - game.stake);
+    trackMode(user, 'games', -game.stake, 0);
     addHistory(user, {
       id: randomUUID(),
       kind: 'mines',
@@ -4842,6 +4869,7 @@ function minesFinish(game: MinesGame, status: MinesStatus, payout = 0) {
   } else {
     applyBalance(user, payout, 'game', `мины: выплата ×${multiplier}`);
     user.stats.won += payout;
+    trackMode(user, 'games', 0, payout);
     user.stats.best = Math.max(user.stats.best, payout);
     addHistory(user, {
       id: randomUUID(),
@@ -4954,6 +4982,7 @@ app.post('/api/mines/start', async (req, reply) => {
   };
   applyBalance(user, -stake, 'game', `мины: ставка (${mineCount} мин)`);
   user.stats.spent += stake;
+  trackMode(user, 'games', stake, 0);
   recordWager(user, stake);
   counters.minesGames += 1;
   counters.minesWagered += stake;
@@ -5089,11 +5118,13 @@ app.post('/api/plinko', async (req, reply) => {
 
   applyBalance(user, -stake, 'game', `плинко: ставка (${risk})`);
   user.stats.spent += stake;
+  trackMode(user, 'games', stake, 0);
   recordWager(user, stake);
   counters.plinkoWagered += stake;
   if (payout > 0) {
     applyBalance(user, payout, 'game', `плинко: выплата ×${multiplier}`);
     user.stats.won += payout;
+    trackMode(user, 'games', 0, payout);
     user.stats.best = Math.max(user.stats.best, payout);
     counters.plinkoPayout += payout;
     if (payout > stake) {
@@ -5214,11 +5245,13 @@ app.post('/api/dice', async (req, reply) => {
 
   applyBalance(user, -stake, 'game', `кости: ставка ${chance}% ${direction}`);
   user.stats.spent += stake;
+  trackMode(user, 'games', stake, 0);
   recordWager(user, stake);
   counters.diceWagered += stake;
   if (payout > 0) {
     applyBalance(user, payout, 'game', `кости: выплата ×${multiplier.toFixed(2)}`);
     user.stats.won += payout;
+    trackMode(user, 'games', 0, payout);
     user.stats.best = Math.max(user.stats.best, payout);
     counters.dicePayout += payout;
     if (payout > stake) {
@@ -5340,10 +5373,12 @@ app.post('/api/wheel/spin', async (req, reply) => {
   counters.wheelWagered += stake;
   applyBalance(user, -stake, 'game', 'колесо: ставка');
   user.stats.spent += stake;
+  trackMode(user, 'games', stake, 0);
   recordWager(user, stake);
   if (payout > 0) {
     applyBalance(user, payout, 'game', `колесо: выплата ×${multiplier.toFixed(2)}`);
     user.stats.won += payout;
+    trackMode(user, 'games', 0, payout);
     user.stats.best = Math.max(user.stats.best, payout);
     counters.wheelPayout += payout;
     if (payout > stake) {
@@ -5499,6 +5534,7 @@ function settleCrashCashout(
   const payout = crashPayout(round.stake, multiplier);
   applyBalance(user, payout, 'game', `краш: выплата ×${multiplier.toFixed(2)}`);
   user.stats.won += payout;
+  trackMode(user, 'games', 0, payout);
   user.stats.best = Math.max(user.stats.best, payout);
   counters.crashPayout += payout;
   const result: CrashResult = {
@@ -5623,6 +5659,7 @@ app.post('/api/crash/start', async (req, reply) => {
 
   applyBalance(user, -stake, 'game', 'краш: ставка');
   user.stats.spent += stake;
+  trackMode(user, 'games', stake, 0);
   recordWager(user, stake);
   counters.crashWagered += stake;
   activeCrashIds.add(user.id);
@@ -6723,6 +6760,7 @@ function ownerPnlReport(query: OwnerPnlQuery): OwnerPnlReport {
       bonusValue: Math.max(user.stats.bonusValue ?? 0, ledgerBonus),
       referralEarned: user.referralEarned ?? 0,
       freeCaseValue: (user.freeCaseLog ?? []).reduce((sum, claim) => sum + claim.value, 0),
+      modes: user.stats.modes,
       ledger: user.ledger.map((entry) => ({ at: entry.at, kind: entry.kind, amount: entry.amount, note: entry.note })),
     };
   });

@@ -21,6 +21,13 @@ function account(overrides: Partial<OwnerPnlAccount> = {}): OwnerPnlAccount {
     bonusValue: 20,
     referralEarned: 5,
     freeCaseValue: 10,
+    modes: {
+      cases: { stake: 1000, payout: 940 },
+      games: { stake: 0, payout: 0 },
+      battles: { stake: 0, payout: 0 },
+      upgrade: { stake: 200, payout: 150 },
+      contract: { stake: 0, payout: 0 },
+    },
     ledger: [
       { at: at(1), kind: 'deposit', amount: 1000 },
       { at: at(1), kind: 'purchase', amount: -1000 },
@@ -69,6 +76,58 @@ test('P&L: GGR, sellback и бонусы не смешиваются', () => {
   assert.equal(report.liability, 600);
   assert.equal(report.cash, 1000);
   assert.equal(report.equity, 400);
+});
+
+test('P&L: режимы показывают, где остаётся маржа', () => {
+  const report = buildOwnerPnl(
+    [
+      account(),
+      account({
+        id: 'u-2',
+        name: 'Второй',
+        modes: {
+          cases: { stake: 500, payout: 600 },
+          games: { stake: 300, payout: 285 },
+          battles: { stake: 100, payout: 90 },
+          upgrade: { stake: 40, payout: 60 },
+          contract: { stake: 80, payout: 70 },
+        },
+      }),
+    ],
+    { now, days: 14 },
+  );
+  const byMode = Object.fromEntries(report.modes.map((row) => [row.mode, row]));
+  assert.equal(byMode.cases.stake, 1500);
+  assert.equal(byMode.cases.payout, 1540);
+  assert.equal(byMode.cases.net, -40);
+  assert.equal(byMode.cases.cash, true);
+  assert.equal(byMode.games.net, 15);
+  assert.equal(byMode.battles.net, 10);
+  assert.equal(byMode.upgrade.net, 30);
+  assert.equal(byMode.upgrade.cash, false);
+  assert.equal(byMode.contract.net, 10);
+  assert.equal(byMode.contract.rtp, 0.875);
+});
+
+test('P&L: убыточный режим поднимает наблюдение и называет причину', () => {
+  const report = buildOwnerPnl(
+    [
+      account({
+        spent: 10_000,
+        won: 1_000,
+        soldValue: 0,
+        soldPayout: 0,
+        bonusValue: 0,
+        freeCaseValue: 0,
+        referralEarned: 0,
+        modes: { cases: { stake: 10_000, payout: 12_000 } },
+      }),
+    ],
+    { now, days: 14 },
+  );
+  assert.ok(report.netRevenue > 0);
+  assert.equal(report.status.level, 'watch');
+  assert.ok(report.status.notes.some((note) => note.includes('«кейсы»')), report.status.notes.join(' | '));
 });
 
 test('P&L: выигрыш апгрейда не раздувает выплаты и RTP', () => {
@@ -131,4 +190,6 @@ test('P&L: CSV для бухгалтерии содержит NET и дневн�
   assert.match(csv, /День;Депозиты;Оборот/);
   assert.ok(csv.includes(new Date(at(1)).toISOString().slice(0, 10)));
   assert.ok(csv.includes('Игрок'));
+  assert.match(csv, /Режим;Тип;Ставки;Выплаты;Остаток;RTP/);
+  assert.match(csv, /cases;деньги;1000;940;60;94/);
 });

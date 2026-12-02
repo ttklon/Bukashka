@@ -3,16 +3,17 @@ import { LazyMotion, domAnimation, m } from 'motion/react';
 import { Check, Gift, Heart, Search, Sparkles, X } from 'lucide-react';
 import type { CaseSummary } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
-import { money, percent } from '../lib/format.ts';
+import { money, percent, RARITY_TINT, shortName } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { DropGlyph } from '../components/Coins.tsx';
 import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
+import { useFeed } from '../lib/feed.ts';
 import { partnerPercent } from '../../shared/partner.ts';
 import { CASE_TAGS } from '../../shared/case-tags.ts';
 import { readLocal, writeLocal } from '../lib/storage.ts';
 
-type Sort = 'popular' | 'cheap' | 'rich' | 'new';
+type Sort = 'popular' | 'cheap' | 'rich' | 'new' | 'risk';
 type RiskLevel = 'low' | 'mid' | 'high';
 
 const RISK_FILTERS: { id: RiskLevel; label: string; hint: string }[] = [
@@ -37,6 +38,7 @@ const SORTS: { key: Sort; label: string }[] = [
   { key: 'cheap', label: 'Дешевле' },
   { key: 'rich', label: 'Дороже' },
   { key: 'new', label: 'Новые' },
+  { key: 'risk', label: 'Ровные' },
 ];
 
 function CaseCard({
@@ -169,6 +171,68 @@ function Onboarding() {
   );
 }
 
+const ago = (iso: string) => {
+  const diff = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(diff) || diff < 0) return 'сейчас';
+  const minutes = Math.floor(diff / 60_000);
+  if (minutes < 1) return 'сейчас';
+  if (minutes < 60) return `${minutes} мин`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} ч`;
+};
+
+const wearLine = (item: { name: string; wear: string; float: number }) =>
+  `${/stattrak/i.test(item.name) ? 'ST · ' : ''}${item.wear} · ${Number(item.float || 0).toFixed(4)}`;
+
+/** Живая лента прямо на витрине: деньги и дропы видно без перехода в профиль. */
+function LiveWins() {
+  const drops = useFeed(14);
+  const best = drops.reduce((top, drop) => (drop.item.price > top ? drop.item.price : top), 0);
+  if (drops.length === 0) return null;
+  return (
+    <section className="liveWins" aria-labelledby="live-wins-title">
+      <div className="liveWinsHead">
+        <div>
+          <span className="liveWinsKicker">
+            <i aria-hidden="true" /> в эфире
+          </span>
+          <h2 id="live-wins-title">Дропы за последние минуты</h2>
+        </div>
+        <span className="liveWinsBest">
+          лучший в ленте <b>{money(best)}</b>
+        </span>
+      </div>
+      <div className="liveWinsRail">
+        {drops.map((drop) => (
+          <article
+            className="liveWin"
+            key={drop.id}
+            style={{ ['--tier' as string]: RARITY_TINT[drop.item.rarity] }}
+          >
+            <span className="liveWinTime">{ago(drop.at)}</span>
+            <div className="liveWinArt">
+              <img src={drop.item.image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />
+            </div>
+            <div className="liveWinCopy">
+              <b title={drop.item.name}>{shortName(drop.item.name)}</b>
+              <span>
+                {drop.userName} · {drop.caseName}
+              </span>
+              <small>{wearLine(drop.item)}</small>
+            </div>
+            <span className="liveWinPrice">
+              +{money(drop.item.price)}
+              {drop.casePrice && drop.casePrice > 0 ? (
+                <em>×{Math.max(0.1, Math.round((drop.item.price / drop.casePrice) * 10) / 10).toLocaleString('ru-RU')}</em>
+              ) : null}
+            </span>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function Home() {
   const economy = useEconomy();
   // Единый переключатель «меньше движения»; стартовое значение учитывает систему, но выбор в настройках главнее.
@@ -258,6 +322,7 @@ export function Home() {
     if (sort === 'cheap') list = [...list].sort((a, b) => a.price - b.price);
     if (sort === 'rich') list = [...list].sort((a, b) => b.topItem.price - a.topItem.price);
     if (sort === 'new') list = [...list].sort((a, b) => b.released.localeCompare(a.released));
+    if (sort === 'risk') list = [...list].sort((a, b) => (a.risk?.multiplier ?? 999) - (b.risk?.multiplier ?? 999));
     return list;
   }, [cases, query, sort, minPrice, maxPrice, tag, risk, onlyFavorites, favorites]);
 
@@ -281,8 +346,8 @@ export function Home() {
               <em>Забери скин.</em>
             </h1>
             <p>
-              Скины из Counter-Strike 2, понятный состав и правила до открытия. Дроп считает сервер — вы видите
-              результат, а не обещание.
+              {cases.length || 42} кейса с реальными скинами CS2. Цена, топ-дроп и шансы — на витрине. Открыл,
+              забрал в инвентарь или продал в один клик.
             </p>
             <div className="homeHeroActions">
               <a className="btn btnPrimary" href="#catalog">
@@ -348,11 +413,13 @@ export function Home() {
           </m.div>
         </section>
 
+        <LiveWins />
+
       <section className="playModes" aria-label="Во что играть">
         <a className="playMode playModeCases" href="#catalog">
           <span className="playModeKicker">01 · кейсы</span>
           <b>Открывай кейсы</b>
-          <p>{cases.length || '…'} наборов: от дешёвых до ножей. Состав и цена видны до клика.</p>
+          <p>{cases.length || '…'} наборов: от дешёвых до ножей. Цена от 45 капель, топ-дроп — до 51 800.</p>
           <em>Смотреть каталог</em>
         </a>
         <Link className="playMode playModeBattles" to="/battles">
@@ -632,7 +699,7 @@ export function Home() {
             </h2>
           </div>
           <p className="sectionNote">
-            Между нажатием и дропом — шесть секунд рулетки. Результат известен серверу до начала анимации.
+            Между нажатием и дропом — шесть секунд рулетки. Предмет сразу падает в инвентарь.
           </p>
         </div>
         <div className="steps">
@@ -640,15 +707,14 @@ export function Home() {
             <span className="stepNum">01</span>
             <h3>Смотрите содержимое</h3>
             <p>
-              В кейсе — реальные скины. Состав, цена и правила видны до открытия, без скрытых условий.
+              В кейсе — реальные скины. Состав, цена и шанс топ-дропа — на карточке кейса.
             </p>
           </article>
           <article className="step">
             <span className="stepNum">02</span>
             <h3>Открываете кейс</h3>
             <p>
-              Результат определяет сервер в момент открытия. Рулетка показывает уже готовый дроп — в браузере ничего
-              не подкручивается.
+              Рулетка показывает уже готовый дроп, а не решает исход на экране. Хеш и nonce сохраняются в профиле.
             </p>
           </article>
           <article className="step">
@@ -670,8 +736,7 @@ export function Home() {
               Понятно до первого клика
             </h2>
             <p>
-              Цена, состав и правила есть на странице каждого кейса. Результат считает сервер, история дропов и проверка
-              сидов доступны в профиле — без мелкого шрифта.
+              Цена, состав и шансы — на странице каждого кейса. История дропов и проверка сидов доступны в профиле.
             </p>
             <Link className="btn btnSm" to="/fair">
               Правила и вероятности

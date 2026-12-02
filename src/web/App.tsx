@@ -476,6 +476,9 @@ function FeedStrip() {
             <b>
               <DropGlyph size={10} />
               {money(drop.item.price)}
+              {drop.casePrice && drop.casePrice > 0 ? (
+                <em>×{Math.max(0.1, Math.round((drop.item.price / drop.casePrice) * 10) / 10).toLocaleString('ru-RU')}</em>
+              ) : null}
             </b>
           </div>
         ))}

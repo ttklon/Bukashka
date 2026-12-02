@@ -8,7 +8,7 @@
  * прозрачны, а расхождение с леджером всегда можно увидеть в сверке.
  */
 
-import type { LedgerKind } from './types.ts';
+import { PLAY_MODES, type LedgerKind, type PlayMode } from './types.ts';
 
 export interface OwnerPnlLedgerRow {
   at: string;
@@ -34,6 +34,7 @@ export interface OwnerPnlAccount {
   bonusValue: number;
   referralEarned: number;
   freeCaseValue: number;
+  modes?: Partial<Record<PlayMode, { stake: number; payout: number }>>;
   ledger: OwnerPnlLedgerRow[];
 }
 
@@ -66,6 +67,16 @@ export interface OwnerPnlPlayer {
   won: number;
 }
 
+export interface OwnerPnlMode {
+  mode: PlayMode;
+  /** Деньги (true) или предметы (false): обмены не входят в денежный GGR. */
+  cash: boolean;
+  stake: number;
+  payout: number;
+  net: number;
+  rtp: number | null;
+}
+
 export interface OwnerPnlReport {
   targetRtp: number;
   sellbackRate: number;
@@ -94,6 +105,7 @@ export interface OwnerPnlReport {
   expectedMarginAllSold: number;
   expectedNetPer1000: number;
   status: { level: 'ok' | 'watch' | 'risk' | 'warming'; headline: string; notes: string[] };
+  modes: OwnerPnlMode[];
   series: OwnerPnlSeriesPoint[];
   topContributors: OwnerPnlPlayer[];
   topWinners: OwnerPnlPlayer[];
@@ -161,6 +173,13 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
   let inventory = 0;
   let ledgerRows = 0;
   let oldestLedger = Number.POSITIVE_INFINITY;
+  const modeBook: Record<PlayMode, { stake: number; payout: number }> = {
+    cases: { stake: 0, payout: 0 },
+    games: { stake: 0, payout: 0 },
+    battles: { stake: 0, payout: 0 },
+    upgrade: { stake: 0, payout: 0 },
+    contract: { stake: 0, payout: 0 },
+  };
 
   const players: OwnerPnlPlayer[] = [];
   const byDay = new Map<string, OwnerPnlSeriesPoint>();
@@ -181,6 +200,13 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
     const pending = Math.max(0, safe(account.withdrawnPending));
     const wallet = safe(account.balance);
     const stock = Math.max(0, safe(account.inventoryValue));
+
+    for (const mode of PLAY_MODES) {
+      const row = account.modes?.[mode];
+      if (!row) continue;
+      modeBook[mode].stake += Math.max(0, safe(row.stake));
+      modeBook[mode].payout += Math.max(0, safe(row.payout));
+    }
 
     turnover += spent;
     prizeValue += won;
@@ -242,6 +268,17 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
   const expectedMarginAllSold = 1 - targetRtp + targetRtp * (1 - sellbackRate);
   const expectedNetPer1000 = Math.round(1000 * expectedMarginAllSold);
   const ledgerCoverageDays = Number.isFinite(oldestLedger) ? Math.max(0, Math.round((now - oldestLedger) / DAY)) : 0;
+  const modes: OwnerPnlMode[] = PLAY_MODES.map((mode) => {
+    const row = modeBook[mode];
+    return {
+      mode,
+      cash: mode === 'cases' || mode === 'games' || mode === 'battles',
+      stake: row.stake,
+      payout: row.payout,
+      net: row.stake - row.payout,
+      rtp: row.stake > 0 ? row.payout / row.stake : null,
+    };
+  });
 
   const notes: string[] = [];
   let level: OwnerPnlReport['status']['level'] = 'ok';
@@ -262,6 +299,28 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
     level = 'watch';
     headline = 'Фактический RTP выше цели';
     notes.push(`Факт ${pct(nominalRtp)} против цели ${pct(targetRtp)}: это может быть дисперсия, но цены стоит проверить.`);
+  }
+  const modeNames: Record<PlayMode, string> = {
+    cases: 'кейсы',
+    games: 'мини-игры',
+    battles: 'баттлы',
+    upgrade: 'апгрейд',
+    contract: 'раскладка',
+  };
+  const cashModes = modes.filter((row) => row.cash && row.stake >= 5_000);
+  const leaking = [...cashModes].sort((a, b) => a.net - b.net)[0];
+  const leading = [...cashModes].sort((a, b) => b.net - a.net)[0];
+  if (leaking && leaking.net < 0) {
+    if (level === 'ok') {
+      level = 'watch';
+      headline = 'Один режим тянет вниз';
+    }
+    notes.push(
+      `«${modeNames[leaking.mode]}»: остаток ${Math.round(leaking.net)} при обороте ${Math.round(leaking.stake)} — проверьте цену и выплаты режима.`,
+    );
+  }
+  if (leading && leading.net > 0) {
+    notes.push(`«${modeNames[leading.mode]}» приносит больше всех: ${Math.round(leading.net)} с ${Math.round(leading.stake)} оборота.`);
   }
   if (level === 'ok') notes.push(`Цель ${pct(targetRtp)}: на 1 000 оборота ожидаем ${Math.round(1000 * (1 - targetRtp))} капель до бонусов.`);
   if (sellbackProfit > 0) notes.push(`Sellback принёс ${Math.round(sellbackProfit)} капель: продажа по ${pct(sellbackRate)} дешевле стоимости скина.`);
@@ -304,6 +363,7 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
     expectedMarginAllSold,
     expectedNetPer1000,
     status: { level, headline, notes: notes.slice(0, 5) },
+    modes,
     series,
     topContributors,
     topWinners,
@@ -347,6 +407,12 @@ export function pnlCsv(report: OwnerPnlReport): string {
     `Капитал;${csvNumber(report.equity)}`,
     `Цель RTP;${csvNumber(report.targetRtp * 100)}`,
     `Sellback ставка;${csvNumber(report.sellbackRate * 100)}`,
+    '',
+    'Режим;Тип;Ставки;Выплаты;Остаток;RTP',
+    ...report.modes.map(
+      (row) =>
+        `${row.mode};${row.cash ? 'деньги' : 'предметы'};${csvNumber(row.stake)};${csvNumber(row.payout)};${csvNumber(row.net)};${csvNumber(row.rtp === null ? null : row.rtp * 100)}`,
+    ),
     '',
     'День;Депозиты;Оборот;Бонусы;Продажи (приблизительно)',
     ...report.series.map(
