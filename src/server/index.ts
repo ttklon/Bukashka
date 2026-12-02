@@ -10532,6 +10532,13 @@ function ownerDigestText(): string {
     })),
   );
   if (marginStreak) alerts.splice(anyPaymentsConfigured() ? 1 : 0, 0, marginStreak.text);
+  const profit = profitGuardPayload(false);
+  if (profit.status.level === 'risk' || profit.status.level === 'watch') {
+    const projection = profit.projection.monthlyNet;
+    alerts.push(
+      `Прибыль: ${profit.status.headline.toLowerCase()} · прогноз ${projection >= 0 ? '+' : '−'}${Math.abs(projection)} за 30 дн`,
+    );
+  }
   const lastFull = recentDays.at(-1)?.day;
   const modeRows = lastFull
     ? PLAY_MODES.map((mode) => {
