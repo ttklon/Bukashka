@@ -102,9 +102,9 @@ export function OwnerPnlPanel({
             onClick={onIncludeTest}
             type="button"
             aria-pressed={includeTest}
-            title="Показать смоук и QA-профили стенда"
+            title="Показать автоматические смоук-профили"
           >
-            тестовые
+            смоук-боты
           </button>
           <button className="btn btnSm" onClick={onExport} type="button" title="Скачать P&L для бухгалтерии">
             CSV
@@ -285,7 +285,7 @@ export function OwnerPnlPanel({
             <small className="pnlHidden">
               {report.accounts === 0
                 ? `Реальных игроков пока нет. ${report.excludedAccounts} тестовых профилей скрыто — включите «тестовые», чтобы увидеть их цифры.`
-                : `${report.excludedAccounts} тестовых профилей стенда не входят в расчёт`}
+                : `${report.excludedAccounts} смоук-ботов исключено из бизнес-отчёта`}
             </small>
           ) : null}
           <div className="pnlExpectation">

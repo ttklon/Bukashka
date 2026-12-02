@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Info, Layers, X } from 'lucide-react';
+import { Layers, X } from 'lucide-react';
 import type { ContractResult, InventoryItem } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money, RARITY_RU, RARITY_TINT, shortName } from '../lib/format.ts';
@@ -8,6 +8,7 @@ import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
 import { Coins } from '../components/Coins.tsx';
 import { ItemRoundBar } from '../components/RoundMoneyBar.tsx';
+import { inspectSkinPattern } from '../../shared/cs2-pattern.ts';
 
 const MIN_ITEMS = 3;
 const MAX_ITEMS = 10;
@@ -126,10 +127,29 @@ export function Contract() {
           </div>
 
           <div className="contractPickerHead">
-            <h2>Инвентарь</h2>
-            <span>
-              выбрано {stake.length} из {MAX_ITEMS}
-            </span>
+            <h2>Склад скинов</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {inv.length >= MIN_ITEMS && (
+                <button
+                  type="button"
+                  className="btn btnSm"
+                  onClick={() => {
+                    const cheapest = [...inv].sort((a, b) => a.item.price - b.item.price).slice(0, Math.min(5, inv.length));
+                    setStake(cheapest);
+                  }}
+                >
+                  Автовыбор {Math.min(5, inv.length)} скинов
+                </button>
+              )}
+              {stake.length > 0 && (
+                <button type="button" className="btn btnSm" onClick={() => setStake([])}>
+                  Сбросить ({stake.length})
+                </button>
+              )}
+              <span>
+                {stake.length} из {MAX_ITEMS}
+              </span>
+            </div>
           </div>
 
           {inv.length === 0 ? (
@@ -205,41 +225,10 @@ export function Contract() {
           </button>
           <p className="upgradeHint">
             {stake.length < MIN_ITEMS
-              ? `Добавьте ещё ${MIN_ITEMS - stake.length}`
-              : 'Результат фиксируется сервером в момент сборки.'}
+              ? `Добавьте ещё ${MIN_ITEMS - stake.length} или нажмите «Автовыбор»`
+              : 'Криптографический билет фиксируется сервером в момент сборки.'}
           </p>
         </aside>
-      </div>
-
-      <div className="contractNotes">
-        <div className="panel">
-          <h2>
-            <Info size={15} aria-hidden="true" /> Что происходит с предметами
-          </h2>
-          <ol className="upgradeSteps">
-            <li>Выбранные предметы списываются из инвентаря в момент сборки.</li>
-            <li>Сервер выбирает долю от суммы в вилке {Math.round(BAND_LOW * 100)}–{Math.round(BAND_HIGH * 100)}%.</li>
-            <li>Из каталога берётся предмет с ближайшей ценой к этой доле.</li>
-            <li>Результат сразу попадает в инвентарь: его можно продать или вывести.</li>
-          </ol>
-        </div>
-        <div className="panel">
-          <h2>
-            <Layers size={15} aria-hidden="true" /> Зачем это нужно
-          </h2>
-          <p>
-            Раскладка убирает «хвосты»: десяток мелких скинов превращается в один, который уже проходит минимум на
-            вывод или тянет на цель в апгрейде. Вилка возврата видна до нажатия.
-          </p>
-          <div className="inlineActions">
-            <Link className="btn btnSm" to="/upgrade">
-              В апгрейд <ArrowRight size={13} />
-            </Link>
-            <Link className="btn btnSm" to="/inventory">
-              Инвентарь
-            </Link>
-          </div>
-        </div>
       </div>
 
       {result && (
@@ -270,7 +259,9 @@ export function Contract() {
             >
               <img loading="lazy" decoding="async" src={result.item.item.image} alt={result.item.item.name} referrerPolicy="no-referrer" />
               <div>
-                <span className="resultKicker">{RARITY_RU[result.item.item.rarity]}</span>
+                <span className="resultKicker">
+                  {RARITY_RU[result.item.item.rarity]} · {inspectSkinPattern(result.item.item).label}
+                </span>
                 <b>{shortName(result.item.item.name)}</b>
                 <Coins value={result.item.item.price} size={12} />
               </div>

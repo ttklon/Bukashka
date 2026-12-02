@@ -12,6 +12,7 @@ import { addRecent, readRecent, writeRecent, type RecentDrop } from '../lib/rece
 import { readLocal, writeLocal } from '../lib/storage.ts';
 import { buildDemoReel, drawCaseItem } from '../../shared/demo-draw.ts';
 import { buildCaseTicketTable } from '../../shared/ticket-ranges.ts';
+import { inspectSkinPattern } from '../../shared/cs2-pattern.ts';
 import { WearFloatBar } from '../components/WearFloatBar.tsx';
 
 const TIER_ORDER: Rarity[] = ['Extraordinary', 'Covert', 'Classified', 'Restricted', 'Mil-Spec Grade'];
@@ -415,6 +416,9 @@ function OpeningOverlay({
                 <h2 className="resultName">{shortName(result.item.item.name)}</h2>
                 <div className="resultMeta">
                   <span>{WEAR_RU[result.item.item.wear] ?? result.item.item.wear}</span>
+                  <span style={{ color: 'var(--gold)', fontWeight: 600 }}>
+                    {inspectSkinPattern(result.item.item).label}
+                  </span>
                   <Coins value={result.item.item.price} size={12} />
                 </div>
                 <WearFloatBar

@@ -304,7 +304,7 @@ export function Inventory() {
     try {
       const data = await api.post<{ spentToday: number; lossToday: number }>('/api/me/limits', { [kind]: value });
       setToday({ spent: data.spentToday, loss: data.lossToday });
-      const label = kind === 'dailySpend' ? 'Дневной лимит трат' : 'Лимит проигрыша';
+      const label = kind === 'dailySpend' ? 'Дневной бюджет' : 'Дневной порог';
       toast(value > 0 ? `${label}: ${money(value)} капель` : `${label} снят`, 'ok');
       void refresh();
     } catch (error) {

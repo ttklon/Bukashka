@@ -19,15 +19,16 @@ const PeekCaseContext = createContext<{
   onToggleFav: () => undefined,
 });
 
-type PriceBand = 'all' | 'flash' | 'low' | 'mid' | 'high';
+type PriceBand = 'all' | 'flash' | 'knives' | 'rifles' | 'low' | 'high';
 type SortBy = 'popular' | 'price-asc' | 'price-desc' | 'max-desc';
 
 const BANDS: { id: PriceBand; label: string }[] = [
   { id: 'all', label: 'Все полки' },
-  { id: 'flash', label: 'Горячая ротация' },
-  { id: 'low', label: 'До 65' },
-  { id: 'mid', label: '65 — 250' },
-  { id: 'high', label: 'Хайролл 250+' },
+  { id: 'flash', label: 'Скидки −%' },
+  { id: 'knives', label: '★ Ножи и Перчатки' },
+  { id: 'rifles', label: 'AWP · AK-47 · M4' },
+  { id: 'low', label: 'До 75' },
+  { id: 'high', label: 'Сейфы 250+' },
 ];
 
 const SORTS: { id: SortBy; label: string }[] = [
@@ -110,6 +111,13 @@ export function Home() {
   const [query, setQuery] = useState('');
   const [hideRecent, setHideRecent] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [sprint, setSprint] = useState<{
+    title: string;
+    endsAt: string;
+    prizePool: number;
+    leaders: { rank: number; name: string; points: number; reward: number }[];
+    me: { name: string; points: number } | null;
+  } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -119,6 +127,16 @@ export function Home() {
       .then((data) => alive && setCases(data.cases))
       .catch(() => undefined)
       .finally(() => alive && setLoading(false));
+    api
+      .get<{
+        title: string;
+        endsAt: string;
+        prizePool: number;
+        leaders: { rank: number; name: string; points: number; reward: number }[];
+        me: { name: string; points: number } | null;
+      }>('/api/drop-sprint')
+      .then((data) => alive && setSprint(data))
+      .catch(() => undefined);
     return () => {
       alive = false;
     };
@@ -169,11 +187,34 @@ export function Home() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = cases.filter((item) => {
+      const topName = (item.topItem?.name ?? '').toLowerCase();
+      const fullText = `${item.name.toLowerCase()} ${topName} ${(item.tags ?? []).join(' ').toLowerCase()}`;
       if (band === 'flash' && !item.flash) return false;
-      if (band === 'low' && item.price > 65) return false;
-      if (band === 'mid' && (item.price <= 65 || item.price > 250)) return false;
-      if (band === 'high' && item.price <= 250) return false;
-      if (q && !item.name.toLowerCase().includes(q) && !(item.topItem?.name.toLowerCase().includes(q) ?? false)) {
+      if (band === 'knives') {
+        const hasKnifeOrGlove =
+          topName.includes('★') ||
+          fullText.includes('нож') ||
+          fullText.includes('перчат') ||
+          fullText.includes('karambit') ||
+          fullText.includes('butterfly') ||
+          fullText.includes('bayonet') ||
+          fullText.includes('gloves') ||
+          item.price >= 220;
+        if (!hasKnifeOrGlove) return false;
+      }
+      if (band === 'rifles') {
+        const hasRifle =
+          fullText.includes('awp') ||
+          fullText.includes('ak-47') ||
+          fullText.includes('m4a1') ||
+          fullText.includes('m4a4') ||
+          fullText.includes('снайп') ||
+          fullText.includes('винтов');
+        if (!hasRifle) return false;
+      }
+      if (band === 'low' && item.price > 75) return false;
+      if (band === 'high' && item.price < 250) return false;
+      if (q && !item.name.toLowerCase().includes(q) && !topName.includes(q)) {
         return false;
       }
       return true;
@@ -359,6 +400,44 @@ export function Home() {
           </div>
         </Link>
       </nav>
+
+      {/* Живой Дроп-Спринт 24ч — соревнование охотников за скинами */}
+      {sprint && (
+        <section className="dropSprintBanner" aria-label="Дроп-Спринт 24ч">
+          <img className="dropSprintBg" src="/art/modes/drop-sprint.jpg" alt="" loading="lazy" decoding="async" />
+          <div className="dropSprintBody">
+            <div>
+              <span className="eyebrow" style={{ color: '#c8ff2e' }}>
+                ТУРНИР ДНЯ · ДО ФИНАЛА {formatCountdown(sprint.endsAt, nowMs)}
+              </span>
+              <h2>{sprint.title}</h2>
+              <p>
+                Призовой банк <b>{money(sprint.prizePool)}</b> капель распределяется автоматически среди топ-5 за
+                открытия кейсов и апгрейды.
+              </p>
+            </div>
+            <div className="dropSprintStats">
+              {sprint.leaders[0] && (
+                <div className="dropSprintStat">
+                  <span>Лидер #1</span>
+                  <b>{sprint.leaders[0].name}</b>
+                  <small>{money(sprint.leaders[0].points)} очк.</small>
+                </div>
+              )}
+              {sprint.me && (
+                <div className="dropSprintStat">
+                  <span>Ваши очки</span>
+                  <b>{money(sprint.me.points)}</b>
+                  <small>в зачёте дня</small>
+                </div>
+              )}
+              <Link className="btn btnPrimary btnSm" to="/race">
+                Таблица лидеров <ArrowRight size={13} />
+              </Link>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Недавние личные выбитые скины */}
       {personalDrops.length > 0 && (

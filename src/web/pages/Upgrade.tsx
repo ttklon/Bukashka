@@ -9,6 +9,7 @@ import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
 import { Coins, DropGlyph } from '../components/Coins.tsx';
 import { ItemRoundBar } from '../components/RoundMoneyBar.tsx';
+import { inspectSkinPattern } from '../../shared/cs2-pattern.ts';
 
 const MIN_CHANCE = 0.01;
 const MAX_CHANCE = 0.9;
@@ -223,6 +224,7 @@ export function Upgrade() {
   const [displayChance, setDisplayChance] = useState(0);
   const [result, setResult] = useState<UpgradeResult | null>(null);
   const [edge, setEdge] = useState(0.05);
+  const [hotTargets, setHotTargets] = useState<Item[]>([]);
   const frameRef = useRef(0);
 
   useEffect(() => {
@@ -246,6 +248,25 @@ export function Upgrade() {
   useEffect(() => {
     setDisplayChance(chance);
   }, [chance]);
+
+  useEffect(() => {
+    const base = Math.max(80, stakeValue || 150);
+    const params = new URLSearchParams({
+      min: String(Math.round(base * 1.4)),
+      max: String(Math.round(base * 12)),
+      limit: '6',
+    });
+    let alive = true;
+    void api
+      .get<{ items: Item[] }>(`/api/items?${params}`)
+      .then((res) => {
+        if (alive) setHotTargets(res.items.slice(0, 6));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [stakeValue]);
 
   const toggleStake = (entry: InventoryItem) => {
     if (phase === 'rolling') return;
@@ -548,7 +569,7 @@ export function Upgrade() {
               <img loading="lazy" decoding="async" src={target.image} alt={target.name} referrerPolicy="no-referrer" />
               <b>{shortName(target.name)}</b>
               <span className="targetMeta">
-                {RARITY_RU[target.rarity]} · {WEAR_RU[target.wear] ?? target.wear}
+                {RARITY_RU[target.rarity]} · {WEAR_RU[target.wear] ?? target.wear} · {inspectSkinPattern(target).label}
               </span>
               <Coins value={target.price} size={12} />
               <button
@@ -607,21 +628,40 @@ export function Upgrade() {
           )}
         </section>
 
-        <section className="panel upgradePanel" aria-label="Как это работает">
+        <section className="panel upgradePanel" aria-label="Быстрые цели под вашу ставку">
           <div className="upgradePanelHead">
-            <h2>Как считается</h2>
+            <h2>Подходящие скины CS2</h2>
+            <span>в 1 клик под вашу ставку</span>
           </div>
-          <ol className="upgradeSteps">
-            <li>
-              Шанс виден в кольце до запуска: чем дороже цель, тем он ниже. После клика шанс не меняется.
-            </li>
-            <li>Потолок 90%: цель дороже набора — шанс ниже.</li>
-            <li>Результат определяет сервер в момент запуска — анимация только показывает его.</li>
-            <li>Прошло — предмет в инвентаре. Нет — предметы уходят, как в кейсе.</li>
-          </ol>
-          <p className="upgradeNote">
-            Цены берутся из рынка Steam. Если предмет только появился и цены ещё нет, работает оценка по редкости.
-          </p>
+          {hotTargets.length === 0 ? (
+            <div className="empty small">
+              <p>Откройте полный каталог из 2 500+ скинов и выберите точную цель.</p>
+              <button type="button" className="btn btnSm" onClick={() => setPickerOpen(true)}>
+                Открыть каталог целей
+              </button>
+            </div>
+          ) : (
+            <div className="invPicker">
+              {hotTargets.map((item) => {
+                const pat = inspectSkinPattern(item);
+                const selected = target?.id === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`pickItem${selected ? ' active' : ''}`}
+                    style={{ ['--tier' as string]: RARITY_TINT[item.rarity] }}
+                    onClick={() => setTarget(item)}
+                  >
+                    <img src={item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                    <span>{shortName(item.name)}</span>
+                    <small style={{ fontSize: 10, color: 'var(--muted)' }}>{pat.label}</small>
+                    <Coins value={item.price} size={9} />
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
       </div>
 

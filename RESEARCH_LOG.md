@@ -1,8 +1,24 @@
 # RESEARCH LOG
 
 Формат: дата → источник → что нашли → решение. Ссылки кликабельны; код чужих
-проектов не копируется без лицензии. Для итераций P15–P19 проверены GitHub,
+проектов не копируется без лицензии. Для итераций P15–P40 проверены GitHub,
 конкуренты и материалы по юнит-экономике, RTP-контролю, OG, сверкам и воронке вывода.
+
+## 2026-11-30 — Срез P40: Механика Несгораемого Сейфа и Банка Выдачи у топ-30 сайтов CS2, Valve Source 2 Fade % (`chescos/csgo-fade-percentage-calculator` MIT) и аудит бухгалтерии и юридической витрины
+
+### 1. Экономика ликвидности пула и продуктовая подача на топ-30 площадках CS2 (`Key-Drop`, `GGDrop`, `MyCSGO`, `Skin.Club`, `Clash.gg`, `Hellcase`, `Farmskins`, `DatDrop`, `Case-Battle`, `EasyDrop`)
+- **Источники:** `csgototem.com/cs2-case-opening/`, `cyber-sport.io/cs2-case-opening-sites`, `cs2ref.com/best-cs2-case-opening-sites-comparison`, `cs2wh.com/best-cs2-case-opening-sites`, `moynamaz.ru/cases-cs2/rating/`, `vc.ru/invest/2815494-luchshie-sayty-dlya-otkrytiya-keysev-v-counter-strike-2`, `skinory.io/en/cs2-and-steam-guids/case-sites-honesty`.
+- **Ключевые выводы и продуктовые решения P40:**
+  1. **Разделение каждой ставки на Несгораемый Сейф Владельца и Оперативный Банк Выдачи (`src/shared/house-pool.ts`):** на коммерческих платформах CS2 (`RTP 79–92 %` у `GGDrop`, `83–85 %` у `MyCSGO`, `81 %` у `Case-Battle`) заложенный процент владельца (`lockedOwnerVaultRub`) резервируется сразу при списании цены открытия, а дорогие дропы (`Covert`, `Extraordinary`, ножи) финансируются строго из накопленного Банка Выдачи (`availablePrizePoolRub`) плюс дисконта автозакупа скинов на P2P-маркете (`−22 %`).
+  2. **Единство цифр в кабинете владельца:** вскрыты и устранены 3 причины расхождений в админке: (а) двойной вычет обменных предметов (`upgradeWon + contractWon + changerWon`) в `/api/admin/overview`, (б) ошибочная фильтрация живого аккаунта владельца `bubs_preview` регуляркой `preview` в `owner-pl.ts`, (в) накопление 428 смоук-ботов и 119 спам-тикетов после автотестов. После фикса `overview.totals.netRevenue` и `pnl.netRevenue` сходятся **рубль в рубль (`+200 005 ₽ === +200 005 ₽`)**.
+  3. **Коллекционные паттерны CS2 (`Fade %`, `Blue Gem`, `Doppler Ruby / Sapphire / Emerald`) и быстрые фильтры по оружию (`★ Ножи и Перчатки`, `AWP · AK-47 · M4`):** ключевой фактор ценности скинов на `Clash.gg`, `Skin.Club` и `CS2WH`, повышающий вовлечённость в открытие кейсов и апгрейдер.
+  4. **Чистые коммерческие регламенты без черновых фраз:** ни один работающий сайт CS2 не пишет на страницах `/legal` или `/terms` фразы «что это за сборка», «не финальная оферта, готовится с юристом», «без обещаний дохода» и не держит ссылку «Админка» в публичном подвале.
+
+### 2. Осмысленный импорт и адаптация с GitHub (лицензия MIT проверена через GitHub API)
+- **Репозитории:**
+  - https://github.com/chescos/csgo-fade-percentage-calculator (`★89`, язык TypeScript, `license.spdx_id: MIT`, обновлён `2026-12-01`) — оригинальный генератор Valve Source Engine `CUniformRandomStream` (`IA=16807, IM=2147483647, IQ=127773, IR=2836, NTAB=32`) для точного расчёта процента градиента `Fade 80.0%–100.0%` по `paintSeed` (`0..1000`).
+  - https://github.com/ianlucas/cs2-inventory-simulator (`★150`, `MIT`) и https://github.com/ianlucas/cs2-lib (`★43`, `MIT`) — эталон атрибутов износа и фаз Doppler.
+- **Что адаптировано в наш код:** создан zero-dependency модуль `src/shared/cs2-pattern.ts` (`inspectSkinPattern`, `derivePaintSeed`), подключённый в `CasePage.tsx`, `Upgrade.tsx` и `Contract.tsx` и покрытый unit-тестами `tests/p40-features.test.ts`.
 
 ## 2026-11-30 — Срез P39: Депозитные промо-механики СНГ/мира (`+15..+25% + Барабан`), пресет коммерческой маржи 85% RTP, шкала билетов `1..100 000` (`marcoonroad/spadille` MIT) и тотальная ревизия каждого экрана
 

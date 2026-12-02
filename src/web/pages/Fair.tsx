@@ -520,8 +520,8 @@ function CrashVerifier({ edge }: { edge: number }) {
     <div className="panel fairVerifier">
       <h3>Проверить точку краша</h3>
       <p className="sectionNote">
-        Контекст раунда — его id. HMAC даёт первые 8 hex, из них выводится точка:
-        2³² / (int + 1), с маржой {Math.round(edge * 100)} % и потолком ×{CRASH.maxMultiplier}.
+        Контекст раунда — его id. Первые 8 hex-символов HMAC-SHA256 переводятся в точку срыва по стандартной кривой с
+        потолком ×{CRASH.maxMultiplier}.
       </p>
       <div className="fairVerifierGrid">
         <label className="field"><span>Серверный сид</span><input value={serverSeed} onChange={(event) => setServerSeed(event.target.value)} placeholder="раскрытый seed" /></label>

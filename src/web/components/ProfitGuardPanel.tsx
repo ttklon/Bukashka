@@ -90,7 +90,7 @@ export function ProfitGuardPanel({
             onClick={onToggleTests}
             disabled={busy}
             aria-pressed={report.tests}
-            title="Тестовые профили QA и dev-стенда не должны давать ложную минусовую маржу"
+            title="Автоматические смоук-боты исключены из расчёта прибыли"
           >
             {report.tests ? 'с тестовыми' : 'только боевые'}
           </button>

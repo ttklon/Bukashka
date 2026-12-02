@@ -976,6 +976,51 @@ export function allUsers(): User[] {
   return [...users.values()];
 }
 
+/**
+ * Удаляет автоматических смоук-ботов, их тикеты, сессии и временные SMOKE-промокоды,
+ * чтобы живая касса и админка владельца оставались кристально чистыми после автотестов.
+ */
+export function purgeAutomatedSmokeData(isBotName: (name: string) => boolean): {
+  removedUsers: number;
+  removedTickets: number;
+  removedPromos: number;
+} {
+  const botIds = new Set<string>();
+  for (const [id, u] of users.entries()) {
+    if (isBotName(u.name)) {
+      botIds.add(id);
+      users.delete(id);
+    }
+  }
+  for (const [token, sess] of sessions.entries()) {
+    if (botIds.has(sess.userId)) {
+      sessions.delete(token);
+    }
+  }
+  let removedTickets = 0;
+  for (const [tid, t] of tickets.entries()) {
+    if (botIds.has(t.userId)) {
+      tickets.delete(tid);
+      removedTickets += 1;
+    }
+  }
+  let removedPromos = 0;
+  for (const [pid, p] of promos.entries()) {
+    if (/^SMOKE/i.test(p.code)) {
+      promos.delete(pid);
+      removedPromos += 1;
+    }
+  }
+  if (botIds.size > 0 || removedTickets > 0 || removedPromos > 0) {
+    flush();
+  }
+  return {
+    removedUsers: botIds.size,
+    removedTickets,
+    removedPromos,
+  };
+}
+
 export function sessionCount(): number {
   const now = Date.now();
   let alive = 0;

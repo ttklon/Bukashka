@@ -492,6 +492,7 @@ export function Admin() {
   const [profitBusy, setProfitBusy] = useState(false);
   const [profitTests, setProfitTests] = useState(false);
   const [economyBusy, setEconomyBusy] = useState<'save' | 'reset' | null>(null);
+  const [adminTab, setAdminTab] = useState<'treasury' | 'cases' | 'promo' | 'payments' | 'ops' | 'all'>('treasury');
 
   const fail = useCallback(
     (error: unknown) => {
@@ -1271,17 +1272,16 @@ export function Admin() {
   }
 
   return (
-    <div className="container page">
+    <div className="container page adminWorkspace" data-admin-tab={adminTab}>
       <div className="adminHead" id="admin-top">
         <div>
-          <span className="eyebrow">Служебное</span>
-          <h1>Админка</h1>
+          <span className="eyebrow">Коммерческий пульт владельца</span>
+          <h1>Кабинет управления и касса</h1>
           <p>
-            Сводка, поиск по пользователям, корректировка баланса с записью в аудит.
+            Единый контур прибыли, 42 кейса CS2, промокоды к депозиту, P2P-выводы и аналитика реальных игроков.
             {overview?.totals.adminGate && (
               <span className="adminGateStats">
-                {' '}· админка: {overview.totals.adminGate.ok} ок · {overview.totals.adminGate.failed} ошибок ·{' '}
-                {overview.totals.adminGate.limited} 429
+                {' '}· сессии пульта: {overview.totals.adminGate.ok} ок
               </span>
             )}
           </p>
@@ -1312,44 +1312,68 @@ export function Admin() {
         </div>
       </div>
 
-      <nav
-        className="adminJump"
-        aria-label="Разделы админки"
-        onKeyDown={(event) => {
-          if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
-          const links = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>('a'));
-          const current = links.indexOf(document.activeElement as HTMLAnchorElement);
-          if (current < 0) return;
-          event.preventDefault();
-          const next =
-            event.key === 'Home'
-              ? 0
-              : event.key === 'End'
-                ? links.length - 1
-                : (current + (event.key === 'ArrowRight' ? 1 : -1) + links.length) % links.length;
-          links[next]?.focus();
-          links[next]?.click();
-        }}
-      >
-        {ADMIN_SECTIONS.map(([id, label]) => (
-          <a
-            key={id}
-            href={`#${id}`}
-            className={activeSection === id ? 'isOn' : ''}
-            aria-current={activeSection === id ? 'location' : undefined}
-            onClick={() => setActiveSection(id)}
+      <div className="adminTabBar" role="tablist" aria-label="Рабочие вкладки кабинета владельца">
+        {[
+          { id: 'treasury' as const, label: 'Касса, Сейф и P&L' },
+          { id: 'cases' as const, label: 'Кейсы и RTP (42)' },
+          { id: 'promo' as const, label: 'Промо, Партнёры и Бонусы' },
+          { id: 'payments' as const, label: 'Платежи, Выводы и Риск' },
+          { id: 'ops' as const, label: 'Игроки, Поддержка и Узлы' },
+          { id: 'all' as const, label: 'Показать всё' },
+        ].map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={adminTab === item.id}
+            className={`adminTabBtn${adminTab === item.id ? ' isActive' : ''}`}
+            onClick={() => setAdminTab(item.id)}
           >
-            {label}
-          </a>
+            {item.label}
+          </button>
         ))}
-        <span className="adminJumpHint">← →</span>
-      </nav>
+      </div>
+
+      {adminTab === 'all' && (
+        <nav
+          className="adminJump"
+          aria-label="Быстрые якоря разделов"
+          onKeyDown={(event) => {
+            if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+            const links = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>('a'));
+            const current = links.indexOf(document.activeElement as HTMLAnchorElement);
+            if (current < 0) return;
+            event.preventDefault();
+            const next =
+              event.key === 'Home'
+                ? 0
+                : event.key === 'End'
+                  ? links.length - 1
+                  : (current + (event.key === 'ArrowRight' ? 1 : -1) + links.length) % links.length;
+            links[next]?.focus();
+            links[next]?.click();
+          }}
+        >
+          {ADMIN_SECTIONS.map(([id, label]) => (
+            <a
+              key={id}
+              href={`#${id}`}
+              className={activeSection === id ? 'isOn' : ''}
+              aria-current={activeSection === id ? 'location' : undefined}
+              onClick={() => setActiveSection(id)}
+            >
+              {label}
+            </a>
+          ))}
+        </nav>
+      )}
 
       {token && (
         <AdminTreasuryPanel
           headers={adminHeaders(token)}
           onApplied={() => {
             void loadProfit(profitTests);
+            void load(token, query);
           }}
         />
       )}

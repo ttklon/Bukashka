@@ -1785,6 +1785,51 @@ async function main() {
         `чистая прибыль +${cohortRes.data.cohort?.netOwnerCashProfitRub ?? 0} ₽ (${cohortRes.data.cohort?.netOwnerRoiPct ?? 0}%)`,
       );
     }
+
+    // P40 проверки: Дроп-Спринт 24ч, Несгораемый Сейф Владельца и авто-очистка смоук-ботов
+    const sprintRes = await new Client().get<{
+      title?: string;
+      prizePool?: number;
+      secondsLeft?: number;
+      leaders?: unknown[];
+    }>('/api/drop-sprint');
+    check(
+      'P40 · Живой Дроп-Спринт 24ч отдаёт призовой банк и таймер',
+      sprintRes.status === 200 &&
+        Boolean(sprintRes.data.title) &&
+        (sprintRes.data.prizePool ?? 0) >= 1500 &&
+        Array.isArray(sprintRes.data.leaders),
+      `банк ${sprintRes.data.prizePool ?? 0} · сек до финала ${sprintRes.data.secondsLeft ?? 0}`,
+    );
+
+    if (ADMIN_TOKEN) {
+      const treasuryP40 = await new Client().get<{
+        housePool?: {
+          lockedProfitSharePct: number;
+          lockedOwnerVaultRub: number;
+          availablePrizePoolRub: number;
+          knifePoolState: string;
+        };
+      }>('/api/admin/treasury', { 'x-admin-token': ADMIN_TOKEN });
+      check(
+        'P40 · Несгораемый сейф владельца и оперативный банк выдачи активны в кассе',
+        treasuryP40.status === 200 &&
+          Boolean(treasuryP40.data.housePool) &&
+          (treasuryP40.data.housePool?.lockedProfitSharePct ?? 0) >= 6,
+        `сейф ${treasuryP40.data.housePool?.lockedOwnerVaultRub ?? 0} ₽ (${treasuryP40.data.housePool?.lockedProfitSharePct ?? 0}%) · пул ${treasuryP40.data.housePool?.availablePrizePoolRub ?? 0} ₽`,
+      );
+
+      const purgeRes = await new Client().post<{
+        ok?: boolean;
+        removedUsers?: number;
+        removedTickets?: number;
+      }>('/api/admin/cleanup-smoke', {}, { 'x-admin-token': ADMIN_TOKEN });
+      check(
+        'P40 · Авто-очистка смоук-ботов после прогона держит живую кассу чистой',
+        purgeRes.status === 200 && purgeRes.data.ok === true && (purgeRes.data.removedUsers ?? 0) > 0,
+        `очищено ботов: ${purgeRes.data.removedUsers ?? 0} · тикетов: ${purgeRes.data.removedTickets ?? 0}`,
+      );
+    }
   }
 
   const failed = results.filter((entry) => !entry.ok);

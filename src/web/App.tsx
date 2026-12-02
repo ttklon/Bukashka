@@ -113,20 +113,18 @@ function Header() {
   }, [moreOpen]);
 
   const secondaryPaths = [
-    { to: '/games', label: 'Все режимы', group: 'Играть' },
-    { to: '/contract', label: 'Раскладки', group: 'Играть' },
-    { to: '/bonus', label: 'Бонусы', group: 'Играть' },
+    { to: '/games', label: 'Быстрые режимы', group: 'Играть' },
+    { to: '/daily', label: 'Ежедневный сейф', group: 'Играть' },
+    { to: '/race', label: 'Дроп-Спринт и гонка', group: 'Играть' },
     { to: '/rewards', label: 'Награды и квесты', group: 'Играть' },
     { to: '/vip', label: 'VIP-клуб', group: 'Играть' },
-    { to: '/race', label: 'Гонка недели', group: 'Играть' },
-    { to: '/daily', label: 'Кейс дня', group: 'Играть' },
     { to: '/partners', label: 'Партнёрам', group: 'Заработать' },
     { to: '/stream', label: 'Стримерам', group: 'Заработать' },
     { to: '/top', label: 'Топ дропов', group: 'Смотреть' },
-    { to: '/inventory', label: 'Инвентарь', group: 'Смотреть' },
-    { to: '/fair', label: 'Честность и проверки', group: 'Смотреть' },
-    { to: '/guides', label: 'Гайды', group: 'Смотреть' },
-    { to: '/support', label: 'Поддержка', group: 'Помощь' },
+    { to: '/inventory', label: 'Склад скинов', group: 'Смотреть' },
+    { to: '/fair', label: 'Проверка Provably Fair', group: 'Смотреть' },
+    { to: '/guides', label: 'База скинов CS2', group: 'Смотреть' },
+    { to: '/support', label: 'Поддержка 24/7', group: 'Помощь' },
   ];
 
   return (
@@ -153,18 +151,17 @@ function Header() {
           <Link className="navLink" to="/upgrade" aria-current={isActive('/upgrade') ? 'page' : undefined}>
             Апгрейд
           </Link>
+          <Link className="navLink" to="/contract" aria-current={isActive('/contract') ? 'page' : undefined}>
+            Контракты
+          </Link>
           <Link className="navLink" to="/changer" aria-current={isActive('/changer') ? 'page' : undefined}>
             Обменник
           </Link>
           <Link className="navLink" to="/event" aria-current={isActive('/event') ? 'page' : undefined}>
             Операция
           </Link>
-          <Link
-            className="navLink"
-            to="/games"
-            aria-current={['/games', '/mines', '/plinko', '/dice', '/wheel', '/crash'].includes(path) ? 'page' : undefined}
-          >
-            Мини-игры
+          <Link className="navLink" to="/bonus" aria-current={isActive('/bonus') ? 'page' : undefined}>
+            Бонусы
           </Link>
           <div className="navMore" ref={moreRef}>
             <button
@@ -201,6 +198,16 @@ function Header() {
         <div className="headerActions">
           {user ? (
             <>
+              {user.steamId === 'dev-preview-owner' && (
+                <Link
+                  to="/admin"
+                  className="vipHeaderChip"
+                  title="Кабинет владельца: касса, P&L, пресеты RTP и пул выдачи"
+                  style={{ ['--vip-accent' as string]: '#c8ff2e' }}
+                >
+                  <span>Касса P&L</span>
+                </Link>
+              )}
               {user.vip && user.vip.tier.id !== 'starter' && (
                 <Link
                   to="/vip"
@@ -577,12 +584,11 @@ function Footer() {
               <Link to="/stream">Стримерам</Link>
               <Link to="/fair">Проверка честности</Link>
               <Link to="/terms">Соглашение</Link>
-              <Link to="/privacy">Данные</Link>
-              <Link to="/refunds">Оплата и возвраты</Link>
-              <Link to="/legal">Правила</Link>
-              <Link to="/status">Статус сервиса</Link>
-              <Link to="/admin">Админка</Link>
-              <Link to="/support">Поддержка</Link>
+              <Link to="/privacy">Конфиденциальность</Link>
+              <Link to="/refunds">Платежи и выводы</Link>
+              <Link to="/legal">Регламенты</Link>
+              <Link to="/status">Статус узлов</Link>
+              <Link to="/support">Поддержка 24/7</Link>
             </nav>
           </div>
         </div>
@@ -591,10 +597,10 @@ function Footer() {
             18+
           </span>
           <span>
-            Независимый проект, не связан с Valve Corporation. Counter-Strike и Steam — товарные знаки Valve. Каталог:
-            ByMykel/CSGO-API, изображения — Steam CDN.
+            Независимая платформа открытия коллекций CS2, не аффилирована с Valve Corporation. Counter-Strike 2 и Steam —
+            зарегистрированные товарные знаки Valve Corporation.
           </span>
-          <Link to="/legal">Правила сервиса</Link>
+          <Link to="/legal">Правила платформы</Link>
         </div>
       </div>
     </footer>

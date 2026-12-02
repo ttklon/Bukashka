@@ -15,6 +15,16 @@ interface TreasuryPayload {
     netCashPoolRub: number;
     shieldHeldCount: number;
   };
+  housePool?: {
+    poolGuardEnabled: boolean;
+    lockedProfitSharePct: number;
+    lockedOwnerVaultRub: number;
+    availablePrizePoolRub: number;
+    maxSingleDropCapRub: number;
+    estimatedOwnerNetCashRub: number;
+    knifePoolState: 'accumulating' | 'ready_covert' | 'ready_knives';
+    headline: string;
+  };
   activePreset: YieldPresetId | null;
   presets: {
     id: YieldPresetId;
@@ -63,6 +73,18 @@ export function AdminTreasuryPanel({
   const [cohortReport, setCohortReport] = useState<{
     cohort: CohortSimulationResult;
   } | null>(null);
+  const [purgeBusy, setPurgeBusy] = useState(false);
+
+  const purgeSmoke = async () => {
+    setPurgeBusy(true);
+    try {
+      await api.post('/api/admin/cleanup-smoke', {}, headers);
+      await load();
+      onApplied?.();
+    } finally {
+      setPurgeBusy(false);
+    }
+  };
 
   const runCohortSim = async () => {
     setCohortBusy(true);
@@ -154,6 +176,57 @@ export function AdminTreasuryPanel({
           </div>
         </div>
       </div>
+
+      {data.housePool && (
+        <div className="ownerVaultPanel" aria-label="Несгораемый сейф владельца и оперативный банк выдачи">
+          <div className="ownerVaultHeader">
+            <div>
+              <b>Несгораемый сейф владельца + Оперативный банк выдачи</b>
+              <span>{data.housePool.headline}</span>
+            </div>
+            <button
+              type="button"
+              className="btn btnSm"
+              onClick={() => void purgeSmoke()}
+              disabled={purgeBusy}
+              title="Удалить автоматические смоук-аккаунты и их тестовые тикеты"
+            >
+              {purgeBusy ? 'Очистка…' : 'Очистить смоук-ботов'}
+            </button>
+          </div>
+          <div className="ownerVaultGrid">
+            <div className="ownerVaultCard isVault">
+              <span>Несгораемый сейф ({data.housePool.lockedProfitSharePct}% с оборота)</span>
+              <strong>+{money(data.housePool.lockedOwnerVaultRub)} ₽</strong>
+              <small>Фиксируется сразу до розыгрыша и не расходуется на призы</small>
+            </div>
+            <div className="ownerVaultCard">
+              <span>Оперативный банк выдачи (Пул)</span>
+              <strong>{money(data.housePool.availablePrizePoolRub)} ₽</strong>
+              <small>Потолок единичного дропа из пула: до {money(data.housePool.maxSingleDropCapRub)} ₽</small>
+            </div>
+            <div className="ownerVaultCard">
+              <span>Статус выдачи редких скинов</span>
+              <strong>
+                {data.housePool.knifePoolState === 'ready_knives'
+                  ? '★ Ножи открыты из пула'
+                  : data.housePool.knifePoolState === 'ready_covert'
+                    ? 'Тайное открыто · копим ножи'
+                    : 'Накопление резерва пула'}
+              </strong>
+              <small>Крупные скины оплачиваются накопленным пулом игроков</small>
+            </div>
+            <div className="ownerVaultCard isNet">
+              <span>Расчётный чистый кэш владельца</span>
+              <strong className={data.housePool.estimatedOwnerNetCashRub >= 0 ? 'moneyPlus' : 'moneyMinus'}>
+                {data.housePool.estimatedOwnerNetCashRub >= 0 ? '+' : ''}
+                {money(data.housePool.estimatedOwnerNetCashRub)} ₽
+              </strong>
+              <small>С учётом оптового закупа скинов (−22%) и эквайринга (3.2%)</small>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="treasuryPresets">
         {data.presets.map((preset) => {

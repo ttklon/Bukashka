@@ -104,7 +104,15 @@ import {
 } from '../shared/withdraw-bundle.ts';
 import { caseMastery } from '../shared/case-mastery.ts';
 import { buildDepositFunnel } from '../shared/deposit-funnel.ts';
-import { buildOwnerPnl, isTestAccountName, pnlCsv, type OwnerPnlAccount, type OwnerPnlReport } from '../shared/owner-pl.ts';
+import {
+  buildOwnerPnl,
+  isAutomatedSmokeAccountName,
+  isTestAccountName,
+  pnlCsv,
+  type OwnerPnlAccount,
+  type OwnerPnlReport,
+} from '../shared/owner-pl.ts';
+import { computeHousePoolSnapshot, type HousePoolSnapshot } from '../shared/house-pool.ts';
 import { depositTimeline, depositReviewHours } from '../shared/deposit-status.ts';
 import { depositRiskScore } from '../shared/deposit-risk.ts';
 import { maskIp } from '../shared/sessions.ts';
@@ -229,6 +237,7 @@ import {
   pendingChanges,
   ledgerPending,
   promoByCode,
+  purgeAutomatedSmokeData,
   pushFeed,
   reconcileLedger,
   revokeUserSessions,
@@ -518,17 +527,77 @@ let autoRtpCache: { at: number; baseTarget: number; effective: EconomyConfig } =
   effective: economyConfig,
 };
 
+function liveHousePoolSnapshot(baseTargetRtp = economyConfig.targetRtp): HousePoolSnapshot {
+  let grossStakesRub = 0;
+  let grossPayoutsRub = 0;
+  let realDepositsRub = 0;
+  let sellbackSavedRub = 0;
+  let exchangeBurnSavedRub = 0;
+  let bonusSpendRub = 0;
+
+  for (const u of allUsers()) {
+    if (isTestAccountName(u.name)) continue;
+    const spent = Math.max(0, Math.round(u.stats.spent ?? 0));
+    const won = Math.max(0, Math.round(u.stats.won ?? 0));
+    const upgWon = Math.min(won, Math.max(0, Math.round(u.stats.upgradeWon ?? 0)));
+    const extraExWon = Math.min(
+      Math.max(0, won - upgWon),
+      Math.max(0, Math.round(u.stats.contractWon ?? 0)) + Math.max(0, Math.round(u.stats.changerWon ?? 0)),
+    );
+    const cashWon = Math.max(0, won - upgWon - extraExWon);
+    grossStakesRub += spent;
+    grossPayoutsRub += cashWon;
+    realDepositsRub += Math.max(0, Math.round(u.depositedTotal ?? 0));
+
+    const soldVal = Math.max(0, Math.round(u.stats.soldValue ?? 0));
+    const soldPaid = Math.min(soldVal, Math.max(0, Math.round(u.stats.soldPayout ?? 0)));
+    sellbackSavedRub += Math.max(0, soldVal - soldPaid);
+
+    const contractMode = u.stats.modes?.contract;
+    const upgradeMode = u.stats.modes?.upgrade;
+    if (contractMode && contractMode.stake > contractMode.payout) {
+      exchangeBurnSavedRub += contractMode.stake - contractMode.payout;
+    }
+    if (upgradeMode && upgradeMode.stake > upgradeMode.payout) {
+      exchangeBurnSavedRub += upgradeMode.stake - upgradeMode.payout;
+    }
+
+    for (const entry of u.ledger) {
+      if (
+        entry.kind === 'bonus' &&
+        entry.amount > 0 &&
+        entry.note !== 'стартовый баланс' &&
+        entry.note !== 'пополнение предпросмотра'
+      ) {
+        bonusSpendRub += entry.amount;
+      }
+    }
+  }
+
+  return computeHousePoolSnapshot({
+    grossStakesRub,
+    grossPayoutsRub,
+    realDepositsRub,
+    sellbackSavedRub,
+    exchangeBurnSavedRub,
+    bonusSpendRub,
+    targetRtp: baseTargetRtp,
+    poolGuardEnabled: true,
+  });
+}
+
 function liveEffectiveEconomy(): EconomyConfig {
   const now = Date.now();
   if (
     now - autoRtpCache.at > 15_000 ||
     autoRtpCache.baseTarget !== economyConfig.targetRtp
   ) {
+    const pool = liveHousePoolSnapshot(economyConfig.targetRtp);
     const realWin = moneyWindow(now - 7 * 86_400_000, now, { tests: false });
     const snap = evaluateAutoRtpController({
       enabled: true,
       targetRtp: economyConfig.targetRtp,
-      realTurnover: realWin.stakes,
+      realTurnover: Math.max(realWin.stakes, pool.lockedOwnerVaultRub > 0 ? Math.round(pool.lockedOwnerVaultRub / Math.max(0.06, 1 - economyConfig.targetRtp)) : 0),
       realCashPaidPrizes: realWin.payout,
       bonusSpend: realWin.bonuses,
     });
@@ -7756,11 +7825,22 @@ app.get('/api/admin/pnl/export', async (req, reply) => {
 
 app.get('/api/admin/overview', async (req, reply) => {
   if (adminDenied(req, reply)) return;
-  const users = allUsers();
+  const q = (req.query ?? {}) as { tests?: string };
+  const includeTests = q.tests === '1' || q.tests === 'true';
+  const allAccounts = allUsers();
+  const users = includeTests ? allAccounts : allAccounts.filter((user) => !isTestAccountName(user.name));
   const ipIndex = sameIpIndex(users);
   const regIp = regIpIndex(users);
   const spentTotal = users.reduce((sum, user) => sum + user.stats.spent, 0);
-  const wonTotal = users.reduce((sum, user) => sum + user.stats.won, 0);
+  const wonTotal = users.reduce((sum, user) => {
+    const rawWon = Math.max(0, user.stats.won ?? 0);
+    const upgWon = Math.min(rawWon, Math.max(0, user.stats.upgradeWon ?? 0));
+    const exWon = Math.min(
+      Math.max(0, rawWon - upgWon),
+      Math.max(0, user.stats.contractWon ?? 0) + Math.max(0, user.stats.changerWon ?? 0),
+    );
+    return sum + Math.max(0, rawWon - upgWon - exWon);
+  }, 0);
   const bonusCost = users.reduce(
     (sum, user) =>
       sum +
@@ -7770,9 +7850,11 @@ app.get('/api/admin/overview', async (req, reply) => {
         .reduce((inner, entry) => inner + entry.amount, 0),
     0,
   );
+  const realUserIds = new Set(users.map((u) => u.id));
   return {
     totals: {
       users: users.length,
+      excludedSmokeUsers: allAccounts.length - users.length,
       blocked: users.filter((user) => user.blocked).length,
       sessions: sessionCount(),
       balance: users.reduce((sum, user) => sum + user.balance, 0),
@@ -7786,7 +7868,7 @@ app.get('/api/admin/overview', async (req, reply) => {
       won: wonTotal,
       deposits: users.reduce((sum, user) => sum + user.depositedTotal, 0),
       bonusCost,
-      /** Маржа после выдачи скинов и всех бонусов — то, что реально остаётся до расходов на вывод. */
+      /** Чистая операционная выручка кассы (совпадает со строкой P&L по денежным играм). */
       netRevenue: spentTotal - wonTotal - bonusCost,
       funnel: {
         registered: users.length,
@@ -7798,8 +7880,8 @@ app.get('/api/admin/overview', async (req, reply) => {
         (sum, user) => sum + user.withdrawals.filter((request) => request.status === 'pending' || request.status === 'sent').length,
         0,
       ),
-      pendingDeposits: allDeposits().filter((deposit) => deposit.status === 'pending').length,
-      openTickets: allTickets().filter((ticket) => ticket.status !== 'closed').length,
+      pendingDeposits: allDeposits().filter((deposit) => deposit.status === 'pending' && realUserIds.has(deposit.userId)).length,
+      openTickets: allTickets().filter((ticket) => ticket.status !== 'closed' && realUserIds.has(ticket.userId)).length,
       kycThreshold: KYC_THRESHOLD,
       kycPending: users.filter((user) => user.kyc.status === 'pending').length,
       multiIp: [...regIp.values()].filter((count) => count >= 3).reduce((sum, count) => sum + count, 0),
@@ -8004,6 +8086,7 @@ app.get('/api/admin/economy', async (req, reply) => {
 function buildTreasuryAdminPayload(customDepositsRub?: number, customDiscount?: number) {
   const eco = economy();
   const pool = currentHouseCashPool();
+  const housePool = liveHousePoolSnapshot(eco.targetRtp);
   const depositsBase = customDepositsRub ?? 500_000;
   const discount = customDiscount ?? 0.22;
   const simulation = simulateOwnerCashflow({
@@ -8021,6 +8104,7 @@ function buildTreasuryAdminPayload(customDepositsRub?: number, customDiscount?: 
 
   return {
     pool,
+    housePool,
     activePreset,
     presets: Object.values(YIELD_PRESETS).map((preset) => ({
       id: preset.id,
@@ -8052,6 +8136,64 @@ function buildTreasuryAdminPayload(customDepositsRub?: number, customDiscount?: 
     profitValve: currentProfitValve(),
   };
 }
+
+app.post('/api/admin/cleanup-smoke', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const result = purgeAutomatedSmokeData(isAutomatedSmokeAccountName);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'admin',
+    action: 'smoke_purged',
+    detail: `удалено ботов: ${result.removedUsers}, тикетов: ${result.removedTickets}, промо: ${result.removedPromos}`,
+  });
+  return { ok: true, ...result };
+});
+
+app.get('/api/drop-sprint', async (req) => {
+  const me = currentUser(req);
+  const now = Date.now();
+  const slotEndMs = Math.ceil(now / 86_400_000) * 86_400_000;
+  const housePool = liveHousePoolSnapshot(economy().targetRtp);
+  // Призовой фонд строго ограничен 1.5% от несгораемого сейфа владельца (коммерчески безрисково!)
+  const dynamicPool = Math.min(25_000, Math.max(1_500, Math.round(housePool.lockedOwnerVaultRub * 0.015) || 1_500));
+  const shares = [0.45, 0.25, 0.15, 0.1, 0.05];
+
+  const contenders = allUsers()
+    .filter((u) => !isTestAccountName(u.name) && (u.stats.opened > 0 || u.stats.upgrades > 0 || u.stats.spent > 0))
+    .map((u) => {
+      const points = Math.round(u.stats.spent / 10) + u.stats.opened * 12 + u.stats.upgrades * 18;
+      return {
+        id: u.id,
+        name: u.name,
+        avatar: u.avatar,
+        opened: u.stats.opened,
+        upgrades: u.stats.upgrades,
+        bestDrop: u.stats.best,
+        points,
+      };
+    })
+    .filter((row) => row.points > 0)
+    .sort((a, b) => b.points - a.points)
+    .slice(0, 10)
+    .map((row, idx) => ({
+      rank: idx + 1,
+      ...row,
+      reward: idx < shares.length ? Math.round(dynamicPool * (shares[idx] ?? 0)) : 0,
+    }));
+
+  const myPoints = me ? Math.round(me.stats.spent / 10) + me.stats.opened * 12 + me.stats.upgrades * 18 : 0;
+
+  return {
+    title: 'Дроп-Спринт 24ч · Охота за Скинами',
+    endsAt: new Date(slotEndMs).toISOString(),
+    secondsLeft: Math.max(1, Math.round((slotEndMs - now) / 1000)),
+    prizePool: dynamicPool,
+    formulaNote: '+10 очков за каждые 100 оборота · +12 за кейс · +18 за апгрейд',
+    leaders: contenders,
+    me: me ? { name: me.name, points: myPoints } : null,
+  };
+});
 
 app.get('/api/admin/treasury', async (req, reply) => {
   if (adminDenied(req, reply)) return;

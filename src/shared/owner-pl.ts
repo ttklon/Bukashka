@@ -139,7 +139,15 @@ const TEST_RUN = /p\d{2}/i;
 export const isTestAccountName = (name: string): boolean => {
   const clean = name.trim();
   if (!clean) return true;
+  // Живой профиль предпросмотра владельца (`bubs_preview`) намеренно оставляем в реальной статистике P&L!
+  if (clean.toLowerCase() === 'bubs_preview') return false;
   return TEST_ACCOUNT.test(clean) || TEST_RUN.test(clean) || /^(mines|dice)/i.test(clean) || /(test|tester)$/i.test(clean);
+};
+
+export const isAutomatedSmokeAccountName = (name: string): boolean => {
+  const clean = name.trim();
+  if (!clean || clean.toLowerCase() === 'bubs_preview') return false;
+  return /^(смоук|smoke|p\d{2}promo|p\d{2}_)/i.test(clean) || TEST_ACCOUNT.test(clean) || TEST_RUN.test(clean);
 };
 
 const dayKey = (at: string): string | null => {
