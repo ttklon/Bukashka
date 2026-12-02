@@ -61,7 +61,7 @@ export function EventPass() {
           </span>
           <h1>Проходи рубежи операции за открытия кейсов, баттлы и апгрейды</h1>
           <p>
-            Каждые 10 капель игрового оборота приносят 1 очко операции. Открывай 8 ступеней с мгновенными каплями на
+            Каждые 1Бесплатно игрового оборота приносят 1 очко операции. Открывай 8 ступеней с мгновенными на счёт на
             баланс и персональными VIP-купонами до +30% к пополнению.
           </p>
         </div>
@@ -75,7 +75,7 @@ export function EventPass() {
       <section className="panel eventProgressCard" aria-label="Прогресс операции">
         <div className="eventProgressHead">
           <div>
-            <span>Текущий оборот сезона: <b>{money(state?.wagered ?? 0)}</b> капель</span>
+            <span>Текущий оборот сезона: <b>{money(state?.wagered ?? 0)}</b> ₽</span>
             {state?.nextTierPoints ? (
               <small>До следующей ступени: {money(Math.max(0, state.nextTierPoints - state.points))} очк.</small>
             ) : (
@@ -119,7 +119,7 @@ export function EventPass() {
               {tier.rewardKind === 'coupon' ? <Sparkles size={16} /> : <Trophy size={16} />}
               <b>{tier.rewardLabel}</b>
             </div>
-            <small className="eventTierSub">Оборот от {money(tier.wagerRequired)} капель</small>
+            <small className="eventTierSub">Оборот от {money(tier.wagerRequired)} ₽</small>
 
             {tier.claimed ? (
               <span className="eventTierDone">

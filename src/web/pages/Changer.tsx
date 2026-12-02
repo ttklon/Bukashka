@@ -186,7 +186,7 @@ export function Changer() {
               compact
             />
             <p>
-              Стоимость предмета: <b>{money(swapped.item.item.price)}</b> капель
+              Стоимость предмета: <b>{money(swapped.item.item.price)}</b> ₽
               {swapped.cashTopUp > 0 ? ` · доплата с баланса ${money(swapped.cashTopUp)}` : ''}
               {swapped.cashChange > 0 ? ` · сдача +${money(swapped.cashChange)} на баланс` : ''}
             </p>
@@ -296,13 +296,13 @@ export function Changer() {
             <div className="changerSideBox">
               <span>Отдаёте</span>
               <b>{selectedEntries.length} шт.</b>
-              <small>{money(grossSelected)} капель</small>
+              <small>{money(grossSelected)} ₽</small>
             </div>
             <ArrowRightLeft size={18} className="changerSwapArrow" aria-hidden="true" />
             <div className="changerSideBox isTarget">
               <span>Получаете</span>
               <b>{target ? shortName(target.name) : 'Выберите скин'}</b>
-              <small>{target ? `${money(target.price)} капель` : 'справа в каталоге'}</small>
+              <small>{target ? `${money(target.price)} ₽` : 'справа в каталоге'}</small>
             </div>
           </div>
 
@@ -345,9 +345,9 @@ export function Changer() {
           {quote && !quote.ok && selectedEntries.length > 0 && (
             <p className="changerReasonNote">
               {quote.reason === 'target_too_cheap'
-                ? `Минимальная цена цели для выбранного набора — от ${money(Math.ceil(quote.exchangeCredit * 0.5))} капель.`
+                ? `Минимальная цена цели для выбранного набора — от ${money(Math.ceil(quote.exchangeCredit * 0.5))} ₽.`
                 : quote.reason === 'insufficient_balance'
-                  ? `Не хватает ${money(quote.cashTopUp - (user?.balance ?? 0))} капель на счёте для доплаты.`
+                  ? `Не хватает ${money(quote.cashTopUp - (user?.balance ?? 0))} ₽ на счёте для доплаты.`
                   : 'Проверьте выбранные предметы.'}
             </p>
           )}

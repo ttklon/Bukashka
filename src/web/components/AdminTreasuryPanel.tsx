@@ -6,6 +6,8 @@ import { resetEconomyCache } from '../lib/economy.ts';
 import { simulateOwnerCashflow, type YieldPresetId } from '../../shared/treasury-engine.ts';
 import type { MonteCarloAuditResult, WholesaleSkinQuote } from '../../shared/wholesale-pricer.ts';
 import type { CohortSimulationResult } from '../../shared/ticket-ranges.ts';
+import type { GlobalSolvencyReport } from '../../shared/house-pool.ts';
+import type { SkinProcurementRoute } from '../../shared/cs2-venue-router.ts';
 
 interface TreasuryPayload {
   pool: {
@@ -15,6 +17,8 @@ interface TreasuryPayload {
     netCashPoolRub: number;
     shieldHeldCount: number;
   };
+  solvency?: GlobalSolvencyReport;
+  procurementSample?: SkinProcurementRoute[];
   housePool?: {
     poolGuardEnabled: boolean;
     lockedProfitSharePct: number;
@@ -222,9 +226,37 @@ export function AdminTreasuryPanel({
                 {data.housePool.estimatedOwnerNetCashRub >= 0 ? '+' : ''}
                 {money(data.housePool.estimatedOwnerNetCashRub)} ₽
               </strong>
-              <small>С учётом оптового закупа скинов (−22%) и эквайринга (3.2%)</small>
+              <small>С учётом оптового закупа скинов (−24% P2P) и эквайринга (3.2%)</small>
             </div>
           </div>
+
+          {data.solvency && (
+            <div className="solvencyEquationBar" style={{ marginTop: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+                <div>
+                  <b style={{ color: 'var(--ink)' }}>
+                    Математический замок выплат: {data.solvency.formulaSummary}
+                  </b>
+                  <small style={{ display: 'block', color: 'var(--ink-dim)', marginTop: 2 }}>
+                    Ни один игрок и ни одна серия открытий не может вывести со склада больше, чем суммарно внесли реальными деньгами все игроки минус ваш 20% сейф (загрузка пула: {data.solvency.utilizationPct}%).
+                  </small>
+                </div>
+                <span className="treasuryPresetBadge" style={{ whiteSpace: 'nowrap' }}>
+                  Гарантированный кэш: {money(data.solvency.guaranteedOwnerCashFloorRub)} ₽
+                </span>
+              </div>
+              {data.procurementSample && data.procurementSample.length > 0 && (
+                <div className="treasuryWholesaleStrip" style={{ marginTop: 10 }}>
+                  {data.procurementSample.slice(0, 4).map((route) => (
+                    <span key={route.skinId} className="wholesaleSampleChip">
+                      <b>{route.skinName}</b> ({route.wearCode}): витрина {money(route.catalogPriceRub)} ₽ → авто-закуп{' '}
+                      <em>{money(route.wholesaleBuyRub)} ₽</em> на <b>{route.bestVenue}</b> (арбитраж +{money(route.ownerArbitrageRub)} ₽ / +{route.ownerArbitragePct}%, ~{route.deliveryEtaMin} мин)
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

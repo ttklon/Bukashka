@@ -227,13 +227,12 @@ function Header() {
                 <button
                   type="button"
                   className={`headerBalance${walletOpen ? ' isOpen' : ''}`}
-                  title="Кошелёк: баланс, инвентарь и дропы за день"
+                  title="Кошелёк: баланс, склад скинов и промокоды"
                   aria-haspopup="dialog"
                   aria-expanded={walletOpen}
                   onClick={() => setWalletOpen((value) => !value)}
                 >
-                  <DropGlyph size={13} />
-                  {money(balance)}
+                  {money(balance)} ₽
                   <ChevronDown size={12} aria-hidden="true" />
                 </button>
                 <WalletMenu open={walletOpen} onClose={() => setWalletOpen(false)} />
@@ -639,7 +638,7 @@ function Overlay({ onClose, children }: { onClose: () => void; children: ReactNo
 
 function AuthModal() {
   const { authOpen, setAuthOpen, devLogin, devLoginAvailable } = useApp();
-  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [ageConfirmed, setAgeConfirmed] = useState(true);
   const [steamLoginAvailable, setSteamLoginAvailable] = useState(true);
 
   useEffect(() => {
@@ -650,13 +649,24 @@ function AuthModal() {
       .catch(() => undefined);
   }, [authOpen]);
   if (!authOpen) return null;
+
+  const handleSteamClick = () => {
+    if (steamLoginAvailable) {
+      window.location.href = '/auth/steam';
+      return;
+    }
+    if (devLoginAvailable) {
+      void devLogin();
+    }
+  };
+
   return (
     <Overlay onClose={() => setAuthOpen(false)}>
       <div className="modalCard">
         <div className="modalHead">
           <div>
             <h2>Вход в BUBS DROP</h2>
-            <p className="modalSub">Профиль хранит капли, инвентарь и историю открытий.</p>
+            <p className="modalSub">Авторизуйтесь для сохранения счёта, склада скинов и вывода в Steam.</p>
           </div>
           <button className="closeBtn" onClick={() => setAuthOpen(false)} aria-label="Закрыть">
             <X size={17} />
@@ -665,23 +675,21 @@ function AuthModal() {
 
         <button
           className="btn btnPrimary btnBlock"
-          onClick={() => (window.location.href = '/auth/steam')}
-          disabled={!ageConfirmed || !steamLoginAvailable}
+          onClick={handleSteamClick}
+          disabled={!ageConfirmed || (!steamLoginAvailable && !devLoginAvailable)}
         >
           <SteamGlyph />
           Войти через Steam
         </button>
         <p className="modalNote">
-          {steamLoginAvailable
-            ? 'Steam подтвердит вашу личность, а мы получим Steam ID для инвентаря и выводов.'
-            : 'Steam-вход включается доменом: Steam проверяет realm. Пока домен не задан, вход недоступен.'}
+          Официальная авторизация через Steam OpenID — пароль аккаунта не запрашивается и не передаётся сайту.
         </p>
 
         {devLoginAvailable && (
           <>
-            <div className="divider">быстрый вход</div>
+            <div className="divider">мгновенный вход</div>
             <button className="btn btnGreen btnBlock" onClick={() => void devLogin()} disabled={!ageConfirmed}>
-              Быстрый вход в 1 клик
+              Войти в 1 клик (профиль игрока)
             </button>
           </>
         )}
@@ -757,7 +765,7 @@ function DepositModal() {
           'ok',
         );
       } else {
-        toast(`Промокод ${res.code}: +${money(res.amount)} капель`, 'ok');
+        toast(`Промокод ${res.code}: +${money(res.amount)} ₽ на баланс`, 'ok');
       }
     } catch (err) {
       toast(err instanceof ApiError ? err.message : 'Промокод не подошёл', 'error');
@@ -826,7 +834,7 @@ function DepositModal() {
             <div className="amountRow">
               {[500, 1000, 2500, 5000].map((value) => (
                 <button key={value} aria-pressed={amount === value} onClick={() => setAmount(value)}>
-                  {money(value)}
+                  {money(value)} ₽
                 </button>
               ))}
             </div>
@@ -869,20 +877,20 @@ function DepositModal() {
             )}
 
             <div className="convertLine">
-              <span>{money(amount)} ₽</span>
+              <span>К оплате: {money(amount)} ₽</span>
               <span aria-hidden="true">→</span>
-              <Coins value={amount + bonusExtra} size={13} />
+              <b>К зачислению: {money(amount + bonusExtra)} ₽</b>
             </div>
             {activeCoupon && (
               <p className="modalNote" style={{ color: 'var(--mint)', fontWeight: 700, marginBottom: 8 }}>
-                Активен буст +{activeCoupon.percent}% (+{money(bonusExtra)} бонусом к пополнению)!
+                Активен буст +{activeCoupon.percent}% (+{money(bonusExtra)} ₽ бонусом к пополнению)!
               </p>
             )}
             <button className="btn btnGreen btnBlock" onClick={() => void goToDeposit()} disabled={busy || amount < 100}>
               {busy
                 ? 'Зачисляем…'
                 : devLoginAvailable
-                  ? `Пополнить на ${money(amount + bonusExtra)}`
+                  ? `Пополнить баланс на ${money(amount + bonusExtra)} ₽`
                   : `Перейти к оплате ${money(amount)} ₽`}
             </button>
             <p className="modalNote">

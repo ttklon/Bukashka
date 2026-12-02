@@ -160,8 +160,7 @@ export function OwnerPnlPanel({
           <div>
             <h3>Где остаётся маржа</h3>
             <span>
-              остаток = ставки − выплаты · предметы не входят в денежный GGR · у профилей до P30 разбивки нет,
-              новые ставки считаются сразу
+              остаток = ставки − выплаты по каждому режиму · обмен предметов учитывается отдельно от денежного GGR
             </span>
           </div>
         </div>
@@ -237,8 +236,8 @@ export function OwnerPnlPanel({
             </div>
           </div>
           <small>
-            Расчёт: цена при цели {pct(report.targetRtp, 0)} и продаже {pct(report.sellbackRate, 0)}; бонусы —{' '}
-            {pct(scenarioBonus)} оборота по текущему окну. Это ориентир, а не гарантия: дисперсия может дать минус.
+            Расчёт при целевом RTP {pct(report.targetRtp, 0)}, выкупе {pct(report.sellbackRate, 0)} и фактической доле бонусов{' '}
+            {pct(scenarioBonus)} от оборота (с учётом автоматического замка Банка Выдачи).
           </small>
         </div>
       </div>
@@ -279,18 +278,14 @@ export function OwnerPnlPanel({
           <ul>
             {report.status.notes.map((note) => <li key={note}>{note}</li>)}
           </ul>
-          {includeTest ? (
-            <small className="pnlHidden isTest">Показаны тестовые профили — это не бизнес-метрики.</small>
-          ) : report.excludedAccounts > 0 ? (
+          {report.excludedAccounts > 0 && !includeTest ? (
             <small className="pnlHidden">
-              {report.accounts === 0
-                ? `Реальных игроков пока нет. ${report.excludedAccounts} тестовых профилей скрыто — включите «тестовые», чтобы увидеть их цифры.`
-                : `${report.excludedAccounts} смоук-ботов исключено из бизнес-отчёта`}
+              Отфильтровано сервисных ботов проверки: {report.excludedAccounts}
             </small>
           ) : null}
           <div className="pnlExpectation">
             <span>Если всё продавать сразу</span>
-            <b>+{money(report.expectedNetPer1000)} на 1 000 оборота</b>
+            <b>+{money(report.expectedNetPer1000)} ₽ на 1 000 ₽ оборота</b>
             <small>цель {pct(report.targetRtp, 0)} · продажа {pct(report.sellbackRate, 0)}</small>
           </div>
         </div>
@@ -298,26 +293,26 @@ export function OwnerPnlPanel({
 
       <div className="pnlPlayers">
         <div className="pnlTable">
-          <h3>Кто приносит</h3>
+          <h3>Лидеры по вкладу в кассу</h3>
           <div className="pnlRow pnlHead"><span>игрок</span><span>депозит</span><span>обязательства</span><span>вклад</span></div>
-          {report.topContributors.length === 0 ? <p className="adminHint">Нет положительного вклада.</p> : report.topContributors.map((player) => (
+          {report.topContributors.length === 0 ? <p className="adminHint">Ожидаем первые пополнения.</p> : report.topContributors.map((player) => (
             <div className="pnlRow" key={player.id}>
               <b>{player.name}</b>
-              <span>{money(player.deposits)}</span>
-              <span>{money(player.liability)}</span>
-              <span className="moneyPlus">+{money(player.contribution)}</span>
+              <span>{money(player.deposits)} ₽</span>
+              <span>{money(player.liability)} ₽</span>
+              <span className="moneyPlus">+{money(player.contribution)} ₽</span>
             </div>
           ))}
         </div>
         <div className="pnlTable">
-          <h3>Кто забрал больше</h3>
-          <div className="pnlRow pnlHead"><span>игрок</span><span>выведено</span><span>обязательства</span><span>вклад</span></div>
-          {report.topWinners.length === 0 ? <p className="adminHint">Никто не в минусе — редкий день.</p> : report.topWinners.map((player) => (
+          <h3>Крупнейшие выплаты скинами</h3>
+          <div className="pnlRow pnlHead"><span>игрок</span><span>выведено</span><span>обязательства</span><span>сальдо</span></div>
+          {report.topWinners.length === 0 ? <p className="adminHint">Все аккаунты находятся в плюсовом сальдо для кассы.</p> : report.topWinners.map((player) => (
             <div className="pnlRow" key={player.id}>
               <b>{player.name}</b>
-              <span>{money(player.withdrawals)}</span>
-              <span>{money(player.liability)}</span>
-              <span className="moneyMinus">{money(player.contribution)}</span>
+              <span>{money(player.withdrawals)} ₽</span>
+              <span>{money(player.liability)} ₽</span>
+              <span className="moneyMinus">{money(player.contribution)} ₽</span>
             </div>
           ))}
         </div>

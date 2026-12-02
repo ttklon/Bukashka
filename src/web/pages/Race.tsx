@@ -98,7 +98,7 @@ export function Race() {
           </span>
           <b>{money(data?.week.pool ?? 0)}</b>
           <span className="racePrizeHint">
-            {data?.config.enabled ? `до ${money(data.week.pool)} капель уже в фонде` : 'акция выключена'}
+            {data?.config.enabled ? `до ${money(data.week.pool)} ₽ уже в фонде` : 'акция выключена'}
           </span>
           {left && (
             <div className="raceClock" aria-live="polite">
@@ -171,7 +171,7 @@ export function Race() {
             <li>
               <b>2. Призовой банк растёт</b>
               <span>
-                Банк пополняется от общего оборота недели вплоть до {money(data?.config.maxPool ?? 50_000)} капель.
+                Банк пополняется от общего оборота недели вплоть до {money(data?.config.maxPool ?? 50_000)} ₽.
               </span>
             </li>
             <li>
@@ -181,7 +181,7 @@ export function Race() {
           </ol>
           <div className="raceCallout">
             <Gift size={16} aria-hidden="true" />
-            <span>Призы зачисляются каплями — их можно сразу потратить на кейсы или вывести скинами.</span>
+            <span>Призы зачисляются на счёт — их можно сразу потратить на кейсы или вывести скинами.</span>
           </div>
         </aside>
       </div>

@@ -112,7 +112,16 @@ import {
   type OwnerPnlAccount,
   type OwnerPnlReport,
 } from '../shared/owner-pl.ts';
-import { computeHousePoolSnapshot, type HousePoolSnapshot } from '../shared/house-pool.ts';
+import {
+  computeHousePoolSnapshot,
+  evaluateGlobalSolvencyLock,
+  type GlobalSolvencyReport,
+  type HousePoolSnapshot,
+} from '../shared/house-pool.ts';
+import {
+  quoteSkinProcurementRoute,
+  type SkinProcurementRoute,
+} from '../shared/cs2-venue-router.ts';
 import { depositTimeline, depositReviewHours } from '../shared/deposit-status.ts';
 import { depositRiskScore } from '../shared/deposit-risk.ts';
 import { maskIp } from '../shared/sessions.ts';
@@ -492,8 +501,21 @@ function economyFromEnv(): Partial<EconomyConfig> {
 }
 
 const storedEconomy = getSetting<EconomyConfig>('economy');
-const economyInit = normalizeEconomyConfig(storedEconomy ?? { ...DEFAULT_ECONOMY, ...economyFromEnv() });
+const initialRawEconomy =
+  !storedEconomy || storedEconomy.updatedBy === 'preset:streamer'
+    ? {
+        ...DEFAULT_ECONOMY,
+        ...YIELD_PRESETS.cis_pro.patch,
+        ...economyFromEnv(),
+        updatedAt: new Date().toISOString(),
+        updatedBy: 'preset:cis_pro',
+      }
+    : storedEconomy;
+const economyInit = normalizeEconomyConfig(initialRawEconomy);
 let economyConfig: EconomyConfig = economyInit.config;
+if (!storedEconomy || storedEconomy.updatedBy === 'preset:streamer') {
+  saveSetting('economy', economyConfig);
+}
 for (const warning of economyInit.warnings) console.warn('[economy]', warning);
 
 /**
@@ -4558,11 +4580,17 @@ function currentHouseCashPool(): {
   realDepositsRub: number;
   completedWithdrawCatalogRub: number;
   estimatedWholesaleCostRub: number;
+  committedCatalogRub: number;
+  committedWholesaleRub: number;
   netCashPoolRub: number;
   shieldHeldCount: number;
+  solvency: GlobalSolvencyReport;
 } {
   let realDepositsRub = 0;
   let completedWithdrawCatalogRub = 0;
+  let completedWholesaleRub = 0;
+  let committedCatalogRub = 0;
+  let committedWholesaleRub = 0;
   let shieldHeldCount = 0;
   for (const account of allUsers()) {
     const isTest = isTestAccountName(account.name) || account.steamId === null;
@@ -4570,22 +4598,39 @@ function currentHouseCashPool(): {
       if (w.status === 'hold' && (w.note ?? '').startsWith('Щит казны:')) {
         shieldHeldCount += 1;
       }
-      if (!isTest && w.status === 'done') {
-        completedWithdrawCatalogRub += withdrawalValue(w);
+      if (!isTest && (w.status === 'done' || w.status === 'sent' || w.status === 'pending')) {
+        const items = withdrawalItems(w);
+        const catSum = items.reduce((s, e) => s + e.item.price, 0);
+        const whSum = items.reduce((s, e) => s + quoteSkinProcurementRoute(e.item).wholesaleBuyRub, 0);
+        committedCatalogRub += catSum;
+        committedWholesaleRub += whSum;
+        if (w.status === 'done') {
+          completedWithdrawCatalogRub += catSum;
+          completedWholesaleRub += whSum;
+        }
       }
     }
     if (!isTest) {
       realDepositsRub += Math.max(0, Math.round(account.depositedTotal ?? 0));
     }
   }
-  const estimatedWholesaleCostRub = Math.round(completedWithdrawCatalogRub * 0.78);
-  const netCashPoolRub = realDepositsRub - estimatedWholesaleCostRub;
+  const estimatedWholesaleCostRub = completedWholesaleRub;
+  const solvency = evaluateGlobalSolvencyLock({
+    totalRealDepositsRub: realDepositsRub,
+    committedCatalogWithdrawalsRub: committedCatalogRub,
+    committedWholesaleWithdrawalsRub: committedWholesaleRub,
+    ownerProtectedShare: 0.2,
+  });
+  const netCashPoolRub = solvency.remainingWithdrawalAllowanceRub;
   return {
     realDepositsRub,
     completedWithdrawCatalogRub,
     estimatedWholesaleCostRub,
+    committedCatalogRub,
+    committedWholesaleRub,
     netCashPoolRub,
     shieldHeldCount,
+    solvency,
   };
 }
 
@@ -4595,40 +4640,54 @@ function createWithdrawal(user: User, entries: InventoryItem[]): ActiveWithdrawa
   const best = sorted[0]!;
   const now = new Date().toISOString();
   const withdrawnDone = (user.withdrawals ?? [])
-    .filter((w) => w.status === 'done' || w.status === 'sent')
+    .filter((w) => w.status === 'done' || w.status === 'sent' || w.status === 'pending')
     .reduce((sum, w) => sum + withdrawalValue(w), 0);
   const bonusReceived = (user.history ?? [])
     .filter((h) => h.kind === 'bonus' && h.value > 0)
     .reduce((sum, h) => sum + h.value, 0);
   const treasuryPool = currentHouseCashPool();
+  const solvencyCheck = evaluateGlobalSolvencyLock({
+    totalRealDepositsRub: treasuryPool.realDepositsRub,
+    committedCatalogWithdrawalsRub: treasuryPool.committedCatalogRub,
+    committedWholesaleWithdrawalsRub: treasuryPool.committedWholesaleRub,
+    playerRealDepositsRub: user.depositedTotal ?? 0,
+    requestedSkinCatalogRub: total,
+    ownerProtectedShare: 0.2,
+  });
   const shield = evaluateWithdrawalShield({
     requestValue: total,
     depositedTotal: user.depositedTotal ?? 0,
     wageredTotal: user.stats?.spent ?? 0,
     withdrawnDone,
     bonusReceived,
-    netHouseCashPool: treasuryPool.netCashPoolRub,
+    netHouseCashPool: solvencyCheck.remainingWithdrawalAllowanceRub,
   });
+  const mustHold = shield.autoHold || !solvencyCheck.canAutoWithdrawRequestedSkin;
+  const holdNote = shield.note
+    ? shield.note
+    : !solvencyCheck.canAutoWithdrawRequestedSkin
+      ? `Щит казны: заявка ${total} ₽ превышает доступный пул выдачи (${solvencyCheck.remainingWithdrawalAllowanceRub} ₽) — переведена на ручную проверку`
+      : undefined;
 
   const request: ActiveWithdrawal = {
     id: randomUUID(),
     item: best,
     items: sorted,
-    status: shield.autoHold ? 'hold' : 'pending',
-    holdReason: shield.autoHold && shield.holdReason ? shield.holdReason : undefined,
-    note: shield.autoHold && shield.note ? shield.note : undefined,
+    status: mustHold ? 'hold' : 'pending',
+    holdReason: mustHold ? (shield.holdReason ?? 'manual_review') : undefined,
+    note: mustHold ? holdNote : undefined,
     createdAt: now,
     updatedAt: now,
     tradeUrl: user.tradeUrl,
   };
-  if (shield.autoHold) {
+  if (mustHold) {
     addAudit({
       id: randomUUID(),
       at: now,
       actor: 'system',
       action: 'treasury_shield_hold',
       target: request.id.slice(0, 8),
-      detail: `${user.name} · ${total} капель · ${shield.code}`,
+      detail: `${user.name} · ${total} ₽ · ${shield.autoHold ? shield.code : solvencyCheck.blockReason}`,
     });
   }
   const uids = new Set(sorted.map((entry) => entry.uid));
@@ -4640,7 +4699,7 @@ function createWithdrawal(user: User, entries: InventoryItem[]): ActiveWithdrawa
     title:
       sorted.length === 1
         ? `Вывод: ${best.item.name}`
-        : `Вывод набора: ${sorted.length} предмета на ${total} капель`,
+        : `Вывод набора: ${sorted.length} шт. на ${total} ₽`,
     item: best.item,
     value: total,
     at: now,
@@ -7371,10 +7430,13 @@ function leaderboard(days: number) {
     at: string;
     value: number;
   }[] = [];
+  const seenUids = new Set<string>();
   for (const user of allUsers()) {
+    if (isTestAccountName(user.name)) continue;
     for (const entry of user.inventory) {
       const at = new Date(entry.obtainedAt).getTime();
       if (!Number.isFinite(at) || at < since) continue;
+      seenUids.add(entry.uid);
       rows.push({
         uid: entry.uid,
         userName: user.name,
@@ -7384,6 +7446,23 @@ function leaderboard(days: number) {
         caseName: entry.caseName,
         at: entry.obtainedAt,
         value: entry.item.price,
+      });
+    }
+    for (const h of user.history ?? []) {
+      if (!h.item || seenUids.has(h.id)) continue;
+      if (h.kind !== 'open' && h.kind !== 'upgrade' && h.kind !== 'battle' && h.kind !== 'contract') continue;
+      const at = new Date(h.at).getTime();
+      if (!Number.isFinite(at) || at < since) continue;
+      seenUids.add(h.id);
+      rows.push({
+        uid: h.id,
+        userName: user.name,
+        avatar: user.avatar,
+        item: h.item,
+        caseId: h.kind,
+        caseName: h.title.replace(/^(Открытие|Апгрейд|Баттл|Контракт):\s*/i, '') || 'BUBS DROP',
+        at: h.at,
+        value: h.item.price,
       });
     }
   }
@@ -7410,18 +7489,36 @@ app.get('/api/leaderboard', async (req) => {
 app.get('/api/drops/:uid', async (req, reply) => {
   const { uid } = req.params as { uid: string };
   const found = inventoryItemByUid(uid);
-  if (!found) return reply.status(404).send({ error: 'Дроп не найден', code: 'not_found' });
-  return {
-    drop: {
-      id: found.item.uid,
-      item: found.item.item,
-      caseId: found.item.caseId,
-      caseName: found.item.caseName,
-      at: found.item.obtainedAt,
-      userName: found.user.name,
-      avatar: found.user.avatar,
-    },
-  };
+  if (found) {
+    return {
+      drop: {
+        id: found.item.uid,
+        item: found.item.item,
+        caseId: found.item.caseId,
+        caseName: found.item.caseName,
+        at: found.item.obtainedAt,
+        userName: found.user.name,
+        avatar: found.user.avatar,
+      },
+    };
+  }
+  for (const user of allUsers()) {
+    const hist = (user.history ?? []).find((h) => h.id === uid && h.item);
+    if (hist && hist.item) {
+      return {
+        drop: {
+          id: hist.id,
+          item: hist.item,
+          caseId: hist.kind,
+          caseName: hist.title,
+          at: hist.at,
+          userName: user.name,
+          avatar: user.avatar,
+        },
+      };
+    }
+  }
+  return reply.status(404).send({ error: 'Дроп не найден', code: 'not_found' });
 });
 
 /* ─────────────────────────── лента дропов ─────────────────────────── */
@@ -8102,9 +8199,15 @@ function buildTreasuryAdminPayload(customDepositsRub?: number, customDiscount?: 
       Math.abs((p.patch.sellbackRate ?? 0) - eco.sellbackRate) < 0.006,
   )?.id ?? null) as YieldPresetId | null;
 
+  const procurementSample: SkinProcurementRoute[] = searchTargets({ min: 80, max: 120_000, limit: 6 }).items.map((item) =>
+    quoteSkinProcurementRoute(item),
+  );
+
   return {
     pool,
+    solvency: pool.solvency,
     housePool,
+    procurementSample,
     activePreset,
     presets: Object.values(YIELD_PRESETS).map((preset) => ({
       id: preset.id,
@@ -8201,6 +8304,17 @@ app.get('/api/admin/treasury', async (req, reply) => {
   const deposits = q.deposits ? Number(q.deposits) : undefined;
   const discount = q.discount ? Number(q.discount) : undefined;
   return buildTreasuryAdminPayload(deposits, discount);
+});
+
+app.get('/api/admin/solvency', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const pool = currentHouseCashPool();
+  const housePool = liveHousePoolSnapshot(economy().targetRtp);
+  return {
+    solvency: pool.solvency,
+    housePool,
+    procurementSample: searchTargets({ min: 100, max: 120_000, limit: 8 }).items.map((item) => quoteSkinProcurementRoute(item)),
+  };
 });
 
 app.post('/api/admin/treasury/monte-carlo', async (req, reply) => {
@@ -9994,6 +10108,7 @@ app.get('/api/admin/withdrawals', async (req, reply) => {
       const vip = vipFor(user);
       return user.withdrawals.map((request) => ({
         ...request,
+        procurement: quoteSkinProcurementRoute(request.item.item),
         userId: user.id,
         userName: user.name,
         userBlocked: user.blocked,

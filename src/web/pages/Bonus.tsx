@@ -93,7 +93,7 @@ export function Bonus() {
     try {
       const data = await api.post<{ balance: number; amount: number }>('/api/bonus/daily');
       setUser({ ...user, balance: data.balance });
-      toast(`+${money(data.amount)} капель начислено на счёт`, 'ok');
+      toast(`+${money(data.amount)} ₽ начислено на счёт`, 'ok');
       void refresh();
       void load();
     } catch (error) {
@@ -162,7 +162,7 @@ export function Bonus() {
           'ok',
         );
       } else {
-        toast(`Промокод ${data.code}: +${money(data.amount)} капель`, 'ok');
+        toast(`Промокод ${data.code}: +${money(data.amount)} ₽`, 'ok');
       }
       void refresh();
       void load();
@@ -190,7 +190,7 @@ export function Bonus() {
           </span>
           <h1>Крути барабан каждые 24 часа и забирай буст до +30%</h1>
           <p>
-            Выбивай персональный множитель к пополнению, мгновенные капли на игровой баланс и ежедневные подарки за
+            Выбивай персональный множитель к пополнению, мгновенные бонусы на игровой баланс и ежедневные подарки за
             VIP-статус.
           </p>
         </div>
@@ -200,7 +200,7 @@ export function Bonus() {
         <div className="empty">
           <Gift size={30} aria-hidden="true" color="var(--gold)" />
           <h2>Войдите, чтобы крутить Барабан Бонусов</h2>
-          <p>Бесплатный прокрут барабана и ежедневная капля открываются сразу после входа.</p>
+          <p>Бесплатный прокрут барабана и ежедневный бонус открываются сразу после входа.</p>
           <button className="btn btnGreen" onClick={() => setAuthOpen(true)}>
             <LogIn size={16} />
             Войти и крутить
@@ -255,7 +255,7 @@ export function Bonus() {
                 <span className="eyebrow">Бесплатный спин раз в сутки</span>
                 <h2>Барабан Бонусов BUBS</h2>
                 <p>
-                  8 секторов: бусты <b>+10% … +30%</b> к следующему пополнению на 2 часа или мгновенные капли прямо на
+                  8 секторов: бусты <b>+10% … +30%</b> к следующему пополнению на 2 часа или мгновенные средства прямо на
                   баланс.
                 </p>
                 {drumWin && (
@@ -292,7 +292,7 @@ export function Bonus() {
               <div className="bonusCardHead">
                 <div>
                   <span className="eyebrow">Ежедневно</span>
-                  <h2>Капля дня</h2>
+                  <h2>Ежедневный бонус</h2>
                 </div>
                 <span className="bonusAmount">
                   <Coins value={state?.dailyAmount ?? 20} size={16} />
@@ -304,7 +304,7 @@ export function Bonus() {
                   {state.vip.tier.dailyMultiplier.toLocaleString('ru-RU')}
                 </span>
               )}
-              <p>Заходите каждые 24 часа и забирайте бесплатные капли для кейсов и быстрых режимов.</p>
+              <p>Заходите каждые 24 часа и забирайте ежедневный бонус на баланс для кейсов и режимов.</p>
               <div className="bonusTimer">
                 {canClaim ? 'готово к получению' : `следующая через ${formatLeft(left)}`}
               </div>
@@ -381,7 +381,7 @@ export function Bonus() {
               <div className={`bonusTile${user?.depositBonusUsed ? ' isUsed' : ''}`}>
                 <span className="bonusTilePercent">+{bonusInfo?.percent ?? 5}%</span>
                 <span className="bonusTileLabel">к первому пополнению</span>
-                <em>{user?.depositBonusUsed ? 'активирован' : `до ${money(bonusInfo?.max ?? 1500)} капель`}</em>
+                <em>{user?.depositBonusUsed ? 'активирован' : `до ${money(bonusInfo?.max ?? 1500)} ₽`}</em>
               </div>
             </div>
           </section>

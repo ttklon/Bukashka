@@ -268,7 +268,7 @@ export function DailyCase() {
             </div>
           )}
           <p className="dailyPoolNote">
-            Топ-предметы пула. Кейс стоит 0 капель — предмет остаётся в инвентаре.
+            Топ-предметы пула. Кейс стоит Бесплатно — предмет остаётся в инвентаре.
           </p>
         </section>
 
@@ -287,7 +287,7 @@ export function DailyCase() {
               </div>
               <h2>{result.item.item.name}</h2>
               <p>
-                {result.item.item.wear} · {money(result.item.item.price)} капель
+                {result.item.item.wear} · {money(result.item.item.price)} ₽
               </p>
               <div className="dailyWinActions">
                 <Link className="btn btnGreen" to="/inventory">
@@ -315,7 +315,7 @@ export function DailyCase() {
               </h2>
               <p>
                 {ready
-                  ? 'Один клик — один предмет. Цена кейса 0 капель, предмет остаётся в инвентаре.'
+                  ? 'Один клик — один предмет. Цена кейса Бесплатно, предмет остаётся в инвентаре.'
                   : !user
                     ? 'Войдите через Steam, чтобы увидеть свой прогресс и забрать кейс.'
                     : !data?.depositReady
@@ -345,7 +345,7 @@ export function DailyCase() {
                 </span>
               )}
               <span className="dailyActionFoot">
-                <ShieldCheck size={12} /> цена кейса 0 капель
+                <ShieldCheck size={12} /> цена кейса Бесплатно
               </span>
               <span className="dailyActionFoot">
                 <CalendarCheck size={12} /> серия {data?.streak ?? 0} · выдач {data?.claims ?? 0}
@@ -358,7 +358,7 @@ export function DailyCase() {
       <section className="dailyFine">
         <div className="dailyFineMark" aria-hidden="true">
           <Gift size={18} />
-          <span>0 капель</span>
+          <span>Бесплатно</span>
         </div>
         <div>
           <h2>Как забрать</h2>

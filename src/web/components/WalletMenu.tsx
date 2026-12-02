@@ -135,8 +135,8 @@ export function WalletMenu({ open, onClose }: { open: boolean; onClose: () => vo
       ) : (
         <>
           <div className="walletPopBalance">
-            <span>Доступный счёт</span>
-            <b>{money(report.balance)}</b>
+            <span>Баланс счёта</span>
+            <b>{money(report.balance)} ₽</b>
             <button
               type="button"
               className="btn btnGreen btnSm"
@@ -152,11 +152,11 @@ export function WalletMenu({ open, onClose }: { open: boolean; onClose: () => vo
           <div className="walletPopToday">
             <div>
               <span>На складе</span>
-              <b>{money(report.inventory.value)}</b>
+              <b>{money(report.inventory.value)} ₽</b>
             </div>
             <div>
               <span>Лучший дроп</span>
-              <b>{money(user?.stats.best ?? 0)}</b>
+              <b>{money(user?.stats.best ?? 0)} ₽</b>
             </div>
             <div className="moneyPlus">
               <span>Открытий</span>

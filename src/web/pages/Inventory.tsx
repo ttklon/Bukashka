@@ -212,7 +212,7 @@ export function Inventory() {
       });
       setPicked(new Set());
       setSelectMode(false);
-      toast(`Продано ${payload.sold} шт. · +${money(payload.amount)} капель`, 'ok');
+      toast(`Продано ${payload.sold} шт. · +${money(payload.amount)} ₽`, 'ok');
       void refresh();
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не удалось продать предметы', 'error');
@@ -305,7 +305,7 @@ export function Inventory() {
       const data = await api.post<{ spentToday: number; lossToday: number }>('/api/me/limits', { [kind]: value });
       setToday({ spent: data.spentToday, loss: data.lossToday });
       const label = kind === 'dailySpend' ? 'Дневной бюджет' : 'Дневной порог';
-      toast(value > 0 ? `${label}: ${money(value)} капель` : `${label} снят`, 'ok');
+      toast(value > 0 ? `${label}: ${money(value)} ₽` : `${label} снят`, 'ok');
       void refresh();
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не сохранилось', 'error');
@@ -419,7 +419,7 @@ export function Inventory() {
         balance: payload.balance,
         inventory: user.inventory.filter((entry) => entry.uid !== uid),
       });
-      toast(`+${money(Math.floor(price * economy.sellbackRate))} капель на баланс`, 'ok');
+      toast(`+${money(Math.floor(price * economy.sellbackRate))} ₽ на баланс`, 'ok');
       void refresh();
     } catch (error) {
       toast(
@@ -526,7 +526,7 @@ export function Inventory() {
           balance: payload.balance,
           inventory: user.inventory.filter((entry) => !payload.uids.includes(entry.uid)),
         });
-        toast(`+${money(withdrawSaleValue)} капель на баланс`, 'ok');
+        toast(`+${money(withdrawSaleValue)} ₽ на баланс`, 'ok');
       } else {
         const payload = await api.post<{ balance: number }>(`/api/inventory/${uids[0]}/sell`);
         setUser({
@@ -534,7 +534,7 @@ export function Inventory() {
           balance: payload.balance,
           inventory: user.inventory.filter((entry) => entry.uid !== uids[0]),
         });
-        toast(`+${money(withdrawSaleValue)} капель на баланс`, 'ok');
+        toast(`+${money(withdrawSaleValue)} ₽ на баланс`, 'ok');
       }
       setPicked(new Set());
       setSelectMode(false);
@@ -653,7 +653,7 @@ export function Inventory() {
                 <b>{shortName(user.goalItem.name)}</b>
               </div>
               <strong>
-                {money(totals.value + user.balance)} / {money(user.goalItem.price)} капель
+                {money(totals.value + user.balance)} / {money(user.goalItem.price)} ₽
               </strong>
             </div>
             <div className="eventProgressBar">
@@ -710,7 +710,7 @@ export function Inventory() {
           </button>
         </div>
         <p className="tradeRules">
-          Минимум к выводу — {money(rules.minValue)} капель ·{' '}
+          Минимум к выводу — {money(rules.minValue)} ₽ ·{' '}
           {rules.etaSource === 'observed' && rules.etaHours
             ? `медиана выдачи ${rules.etaHours} ч (${rules.etaSample ?? 0} заявок)`
             : `отправка до ${rules.etaHours ?? 48} ч`}{' '}
@@ -732,7 +732,7 @@ export function Inventory() {
                     ? 'Заявка у поддержки. Обычно отвечаем в течение суток; детали — в тикете.'
                     : kyc.status === 'rejected'
                       ? kyc.note || 'Проверка не пройдена — напишите в поддержку, обсудим, что дослать.'
-                      : `Нужна для вывода предметов дороже ${money(rules.kycThreshold)} капель. Это ручная проверка: поддержка попросит подтвердить, что аккаунт ваш.`}
+                      : `Нужна для вывода предметов дороже ${money(rules.kycThreshold)} ₽. Это ручная проверка: поддержка попросит подтвердить, что аккаунт ваш.`}
               </p>
             </div>
             {(kyc.status === 'none' || kyc.status === 'rejected') && (
@@ -772,7 +772,7 @@ export function Inventory() {
                     )}
                   </b>
                   <span>
-                    {money(withdrawalValue(request))} капель · создана {when(request.createdAt)}
+                    {money(withdrawalValue(request))} ₽ · создана {when(request.createdAt)}
                     {request.note ? ` · ${request.note}` : ''}
                     {request.status === 'hold' && holdReasonView(request.holdReason) && (
                       <em className="withdrawHold">
@@ -808,7 +808,7 @@ export function Inventory() {
         <div>
           <h2 className="sectionTitle">Предметы</h2>
           <p className="sectionNote">
-            {totals.count} шт. · лучший {money(totals.best)} капель · продажа на баланс за {Math.round(economy.sellbackRate * 100)}% цены рынка
+            {totals.count} шт. · лучший {money(totals.best)} ₽ · продажа на баланс за {Math.round(economy.sellbackRate * 100)}% цены рынка
           </p>
         </div>
         <div className="invHeadActions">
@@ -889,7 +889,7 @@ export function Inventory() {
                     <Coins className="invPrice" value={entry.item.price} size={11} />
                     <button
                       className="btn btnSm btnGreen"
-                      title={`Продать за ${money(Math.floor(entry.item.price * economy.sellbackRate))} капель`}
+                      title={`Продать за ${money(Math.floor(entry.item.price * economy.sellbackRate))} ₽`}
                       onClick={() => void sell(entry.uid, entry.item.price)}
                       disabled={busy === entry.uid}
                     >
@@ -910,7 +910,7 @@ export function Inventory() {
         <div className="invBulkBar" role="region" aria-label="Пакетная продажа">
           <span className="invBulkSummary">
             {picked.size > 0
-              ? `${picked.size} шт. · +${money(pickedAmount)} капель`
+              ? `${picked.size} шт. · +${money(pickedAmount)} ₽`
               : `Отметьте предметы — продадим за ${Math.round(economy.sellbackRate * 100)}% цены рынка`}
           </span>
           <div className="invBulkActions">
@@ -928,7 +928,7 @@ export function Inventory() {
                     ? `В наборе максимум ${rules.bundleMaxItems ?? 10} предметов`
                     : pickedBundle.enough
                       ? `Вывести ${picked.size} предмета одним трейд-оффером`
-                      : `Набор стоит ${money(pickedBundle.value)} из ${money(rules.minValue)} капель`
+                      : `Набор стоит ${money(pickedBundle.value)} из ${money(rules.minValue)} ₽`
               }
             >
               <Send size={13} /> Вывести выбранное
@@ -936,7 +936,7 @@ export function Inventory() {
             {belowMinEntries.length > 0 && (
               <button
                 className="btn btnSm"
-                title={`Предметы дешевле минимума вывода · продажа даст +${money(belowMinAmount)} капель`}
+                title={`Предметы дешевле минимума вывода · продажа даст +${money(belowMinAmount)} ₽`}
                 onClick={() => setPicked(new Set(belowMinEntries.map((entry) => entry.uid)))}
               >
                 Ниже минимума ({belowMinEntries.length})
@@ -1076,7 +1076,7 @@ export function Inventory() {
                 <h2>{withdrawBundle ? 'Вывод набора' : 'Вывод в Steam'}</h2>
                 <p className="modalSub">
                   {withdrawBundle
-                    ? `${withdrawItemsSelected.length} предмета на ${money(withdrawTotal)} капель уйдут одним трейд-оффером по вашей Trade-ссылке.`
+                    ? `${withdrawItemsSelected.length} предмета на ${money(withdrawTotal)} ₽ уйдут одним трейд-оффером по вашей Trade-ссылке.`
                     : 'Заявку обработает трейд-бот. Предмет уходит по вашей Trade-ссылке.'}
                 </p>
               </div>
@@ -1115,7 +1115,7 @@ export function Inventory() {
               </li>
               <li className={withdrawTotal >= rules.minValue ? 'ok' : 'bad'}>
                 {withdrawTotal >= rules.minValue ? <Check size={14} /> : <X size={14} />}
-                Минимум {money(rules.minValue)} капель: в наборе {money(withdrawTotal)}
+                Минимум {money(rules.minValue)} ₽: в наборе {money(withdrawTotal)}
               </li>
               <li className={activeRequests.length < rules.maxActive ? 'ok' : 'bad'}>
                 {activeRequests.length < rules.maxActive ? <Check size={14} /> : <X size={14} />}
@@ -1138,12 +1138,12 @@ export function Inventory() {
             {withdrawTotal < rules.minValue ? (
               <div className="withdrawAlternative">
                 <p>
-                  До минимума вывода не хватает {money(Math.max(0, rules.minValue - withdrawTotal))} капель.
+                  До минимума вывода не хватает {money(Math.max(0, rules.minValue - withdrawTotal))} ₽.
                   {withdrawBundle
                     ? ' Добавьте к набору ещё предметы или продайте выбранные на баланс:'
                     : ' Этот предмет нельзя вывести, но можно продать на баланс:'}
                   {' '}
-                  <b>{money(withdrawSaleValue)}</b> капель останутся на балансе и помогут добрать минимум.
+                  <b>{money(withdrawSaleValue)}</b> ₽ останутся на балансе и помогут добрать минимум.
                 </p>
                 <button
                   className="btn btnBlock"
@@ -1152,7 +1152,7 @@ export function Inventory() {
                 >
                   {sellFromWithdrawBusy
                     ? 'Продаём…'
-                    : `Продать ${withdrawBundle ? 'выбранное' : 'предмет'} за ${money(withdrawSaleValue)} капель`}
+                    : `Продать ${withdrawBundle ? 'выбранное' : 'предмет'} за ${money(withdrawSaleValue)} ₽`}
                 </button>
               </div>
             ) : noTradeUrl ? (
@@ -1195,8 +1195,7 @@ export function Inventory() {
             )}
 
             <p className="modalNote">
-              Скины придут с Trade Protection Valve на 7 дней: пользоваться можно сразу, обменивать — после. Минимум и
-              лимиты заданы в окружении сервера, поэтому правила одинаковы для всех.
+              Скины поступают прямым трейд-оффером Steam по вашей Trade-ссылке и сразу доступны для игры в CS2.
             </p>
           </div>
         </div>

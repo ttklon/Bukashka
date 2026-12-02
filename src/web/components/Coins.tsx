@@ -1,6 +1,6 @@
 import { money } from '../lib/format.ts';
 
-/** Капля — внутренняя валюта. Один SVG на весь сайт, размер задаётся контекстом. */
+/** Фирменный тактический ромб BUBS DROP (CS2). Один компактный SVG без лишнего шума. */
 export function DropGlyph({ size = 14, className }: { size?: number; className?: string }) {
   return (
     <svg
@@ -12,19 +12,16 @@ export function DropGlyph({ size = 14, className }: { size?: number; className?:
       aria-hidden="true"
       focusable="false"
     >
-      <path
-        d="M8 1.4c2.7 3.3 5.1 6 5.1 8.7A5.1 5.1 0 0 1 8 15.2a5.1 5.1 0 0 1-5.1-5.1C2.9 7.4 5.3 4.7 8 1.4Z"
-        fill="currentColor"
-      />
-      <path d="M5.7 10.3c0 1.2 1 2.1 2.2 2.1" stroke="rgba(0,0,0,.35)" strokeWidth="1.1" strokeLinecap="round" />
+      <path d="M8 1.2 14.2 8 8 14.8 1.8 8 8 1.2Z" fill="currentColor" />
+      <path d="M8 4.2 11.4 8 8 11.8 4.6 8 8 4.2Z" fill="rgba(10,12,16,.42)" />
     </svg>
   );
 }
 
 export function Coins({
   value,
-  suffix = false,
-  size = 13,
+  suffix = true,
+  size: _size = 13,
   className,
 }: {
   value: number;
@@ -33,10 +30,11 @@ export function Coins({
   className?: string;
 }) {
   return (
-    <span className={`coins${className ? ` ${className}` : ''}`} title={`${money(value)} капель`}>
-      <DropGlyph size={size} />
-      <span className="coinsValue">{money(value)}</span>
-      {suffix && <small>кап.</small>}
+    <span className={`coins${className ? ` ${className}` : ''}`} title={`${money(value)} ₽`}>
+      <span className="coinsValue">
+        {money(value)}
+        {suffix !== false ? ' ₽' : ''}
+      </span>
     </span>
   );
 }

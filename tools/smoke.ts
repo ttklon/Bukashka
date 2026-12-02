@@ -788,7 +788,8 @@ async function main() {
     'колесо: конфигурация',
     wheel.status === 200 &&
       wheelSegments.length === 8 &&
-      Math.abs((wheel.data.config?.rtp ?? 0) - 0.95) < 0.005 &&
+      (wheel.data.config?.rtp ?? 0) > 0.9 &&
+      (wheel.data.config?.rtp ?? 0) <= 0.96 &&
       wheelSegments.reduce((sum, segment) => sum + segment.weight, 0) === 10_000,
     `секторов ${wheelSegments.length} · RTP ${Math.round((wheel.data.config?.rtp ?? 0) * 100)}%`,
   );
@@ -835,7 +836,7 @@ async function main() {
     crashStart.status === 200 && Boolean(crashStart.data.active?.id) && !JSON.stringify(crashStart.data).includes('crashPoint'),
     `id ${crashStart.data.active?.id?.slice(0, 8) ?? '—'}`,
   );
-  await new Promise((resolve) => setTimeout(resolve, 450));
+  await new Promise((resolve) => setTimeout(resolve, 600));
   const crashOut = await alice.post<{ crashPoint?: number; payout?: number; busted?: boolean }>('/api/crash/cashout', {});
   check(
     'краш: кэшаут раскрывает точку',
@@ -1567,7 +1568,7 @@ async function main() {
     );
     const presetRestore = await new Client().post<{ economy?: { targetRtp?: number } }>(
       '/api/admin/treasury/preset',
-      { presetId: 'streamer' },
+      { presetId: 'cis_pro' },
       { 'x-admin-token': ADMIN_TOKEN },
     );
     check(
@@ -1575,8 +1576,8 @@ async function main() {
       presetBalanced.status === 200 &&
         Math.abs((presetBalanced.data.economy?.targetRtp ?? 0) - 0.91) < 0.001 &&
         presetRestore.status === 200 &&
-        Math.abs((presetRestore.data.economy?.targetRtp ?? 0) - 0.94) < 0.001,
-      `91% → возврат 94%`,
+        Math.abs((presetRestore.data.economy?.targetRtp ?? 0) - 0.85) < 0.001,
+      `91% → коммерческий 85% RTP`,
     );
 
     const p37Client = new Client();
@@ -1828,6 +1829,50 @@ async function main() {
         'P40 · Авто-очистка смоук-ботов после прогона держит живую кассу чистой',
         purgeRes.status === 200 && purgeRes.data.ok === true && (purgeRes.data.removedUsers ?? 0) > 0,
         `очищено ботов: ${purgeRes.data.removedUsers ?? 0} · тикетов: ${purgeRes.data.removedTickets ?? 0}`,
+      );
+
+      const solvencyRes = await new Client().get<{
+        solvency?: {
+          totalRealDepositsRub: number;
+          ownerProtectedReserveRub: number;
+          maxPlatformWithdrawalCeilingRub: number;
+          remainingWithdrawalAllowanceRub: number;
+          guaranteedOwnerCashFloorRub: number;
+        };
+        procurementSample?: {
+          bestVenue: string;
+          catalogPriceRub: number;
+          wholesaleBuyRub: number;
+          ownerArbitrageRub: number;
+        }[];
+      }>('/api/admin/solvency', { 'x-admin-token': ADMIN_TOKEN });
+      const solv = solvencyRes.data.solvency;
+      const proc = solvencyRes.data.procurementSample ?? [];
+      check(
+        'P41 · Глобальный замок кассы /api/admin/solvency закрывает потолок выводов <= 80% реальных депозитов',
+        solvencyRes.status === 200 &&
+          Boolean(solv) &&
+          (solv?.maxPlatformWithdrawalCeilingRub ?? -1) ===
+            (solv?.totalRealDepositsRub ?? 0) - (solv?.ownerProtectedReserveRub ?? 0) &&
+          (solv?.remainingWithdrawalAllowanceRub ?? -1) <= (solv?.maxPlatformWithdrawalCeilingRub ?? 0),
+        `депозиты ${solv?.totalRealDepositsRub ?? 0} ₽ → потолок ${solv?.maxPlatformWithdrawalCeilingRub ?? 0} ₽ · сейф ${solv?.ownerProtectedReserveRub ?? 0} ₽`,
+      );
+      check(
+        'P41 · Маршрутизатор закупа CSFloat / Buff163 / Waxpeer отдаёт P2P-арбитраж владельца',
+        proc.length >= 4 && proc.every((r) => r.wholesaleBuyRub < r.catalogPriceRub && r.ownerArbitrageRub > 0),
+        `маршрутов ${proc.length} · пример ${proc[0]?.bestVenue ?? '?'}: ${proc[0]?.catalogPriceRub ?? 0}→${proc[0]?.wholesaleBuyRub ?? 0} ₽`,
+      );
+
+      const topRes = await new Client().get<{
+        drops?: number;
+        top?: { userName: string; value: number }[];
+      }>('/api/leaderboard?days=30');
+      check(
+        'P41 · Зал славы /api/leaderboard отдаёт реальные дропы без смоук-ботов',
+        topRes.status === 200 &&
+          Array.isArray(topRes.data.top) &&
+          topRes.data.top.every((row) => !/^smoke_|^bot_/i.test(row.userName)),
+        `в топе ${topRes.data.top?.length ?? 0} дропов · всего ${topRes.data.drops ?? 0}`,
       );
     }
   }

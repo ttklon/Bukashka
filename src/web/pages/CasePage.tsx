@@ -279,7 +279,7 @@ function OpeningOverlay({
         uids,
       });
       if (user) setUser({ ...user, balance: payload.balance });
-      toast(`Продано ${payload.sold} шт. · +${money(payload.amount)} капель`, 'ok');
+      toast(`Продано ${payload.sold} шт. · +${money(payload.amount)} ₽`, 'ok');
       void refresh();
       onClose();
     } catch {
@@ -296,7 +296,7 @@ function OpeningOverlay({
     try {
       const payload = await api.post<{ balance: number }>(`/api/inventory/${result.item.uid}/sell`);
       if (user) setUser({ ...user, balance: payload.balance });
-      toast(`Продано за ${money(Math.round(result.item.item.price * economy.sellbackRate))} капель`, 'ok');
+      toast(`Продано за ${money(Math.round(result.item.item.price * economy.sellbackRate))} ₽`, 'ok');
       void refresh();
       onClose();
     } catch {
@@ -366,7 +366,7 @@ function OpeningOverlay({
               {batch.items.some((entry) => entry.guarantee) && (
                 <p className="resultGuarantee">
                   Бонус первого кейса: +{money(batch.items.reduce((sum, entry) => sum + (entry.guarantee?.amount ?? 0), 0))}{' '}
-                  капель на счёте
+                  ₽ на счёте
                 </p>
               )}
               <div className="batchFoot">
@@ -429,7 +429,7 @@ function OpeningOverlay({
                 />
                 {result.guarantee && (
                   <p className="resultGuarantee">
-                    Гарантия первого кейса: +{money(result.guarantee.amount)} капель на баланс
+                    Гарантия первого кейса: +{money(result.guarantee.amount)} ₽ на баланс
                   </p>
                 )}
                 <MoneyTrail spent={data.price} gross={result.item.item.price} sellbackRate={economy.sellbackRate} />
@@ -578,7 +578,7 @@ function DemoOverlay({
               </span>
               <h2 className="resultName">{shortName(demo.entry.skin.name)}</h2>
               <div className="resultMeta">
-                <span>стоимость {money(demo.entry.price)} капель</span>
+                <span>стоимость {money(demo.entry.price)} ₽</span>
                 <span>ничего не списано</span>
               </div>
               <p className="demoNotice">
@@ -753,7 +753,7 @@ export function CasePage({ id }: { id: string }) {
   const startOpen = () => {
     if (!requireUser()) return;
     if (user && user.balance < data.price * count) {
-      toast('На балансе не хватает капель', 'error');
+      toast('Недостаточно средств на балансе — пополните счёт', 'error');
       setDepositOpen(true);
       return;
     }
@@ -791,8 +791,8 @@ export function CasePage({ id }: { id: string }) {
             </span>
             <span>
               Цена:{' '}
-              {data.flash && <s className="oldPriceStrike">{money(data.flash.oldPrice)}</s>}{' '}
-              <b>{money(data.price)}</b> капель
+              {data.flash && <s className="oldPriceStrike">{money(data.flash.oldPrice)} ₽</s>}{' '}
+              <b>{money(data.price)} ₽</b>
             </span>
           </div>
         </div>
@@ -818,8 +818,7 @@ export function CasePage({ id }: { id: string }) {
 
       <div className="openBar">
         <span className="openBarPrice">
-          <DropGlyph size={15} />
-          {count > 1 ? `${money(data.price)} × ${count} = ${money(data.price * count)}` : money(data.price)}
+          {count > 1 ? `${money(data.price)} × ${count} = ${money(data.price * count)} ₽` : `${money(data.price)} ₽`}
         </span>
         <span className="countChips" role="group" aria-label="Сколько кейсов открыть">
           {[1, 2, 3, 5].map((value) => (
@@ -862,7 +861,7 @@ export function CasePage({ id }: { id: string }) {
           Быстро
         </span>
         <span className="openBarHint">
-          {user ? `Баланс: ${money(user.balance)}` : 'Вход в 1 клик'}
+          {user ? `Баланс: ${money(user.balance)} ₽` : 'Вход в 1 клик'}
         </span>
       </div>
 

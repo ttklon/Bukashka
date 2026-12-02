@@ -154,3 +154,111 @@ export function selectPoolSafeCaseItem(
   const cheapest = [...contents].sort((a, b) => a.price - b.price)[0]!;
   return { item: cheapest, cappedByPool: true };
 }
+
+/**
+ * Глобальный инвариант платёжеспособности платформы (`Global Solvency Lock`, P41).
+ *
+ * Математически гарантирует владельцу, что НИ ОДИН ИГРОК даже в теории не сможет
+ * вывести скинов больше, чем реально занесли на площадку все игроки суммарно за вычетом
+ * неприкосновенной доли прибыли владельца (`ownerProtectedShare`, по умолчанию 20%):
+ *
+ *   CommittedWithdrawals + RequestedSkinPrice <= TotalRealDeposits * (1 - ownerProtectedShare)
+ *
+ * Если лимит исчерпан (или депозитов на сайте 0 ₽, или сам аккаунт не вносил реальных денег),
+ * автоматическая отправка Steam-ботом жёстко блокируется (`allowed = false`), а заявка ставится
+ * в безопасный кассовый буфер с предложением мгновенного обмена внутри витрины.
+ */
+export interface GlobalSolvencyInput {
+  /** Все подтверждённые реальные пополнения всех живых игроков сайта (₽). */
+  totalRealDepositsRub: number;
+  /** Уже выданные и отправленные выводы по каталожной оценке (₽). */
+  committedCatalogWithdrawalsRub: number;
+  /** Реальная оптовая себестоимость уже выданных скинов через P2P-маршрутизатор (₽). */
+  committedWholesaleWithdrawalsRub: number;
+  /** Личные подтверждённые пополнения текущего игрока (₽). */
+  playerRealDepositsRub?: number;
+  /** Каталожная цена запрашиваемого к выводу предмета (₽). */
+  requestedSkinCatalogRub?: number;
+  /** Неприкосновенная доля владельца от реальных депозитов (0.15..0.40, по умолчанию 0.20 = 20%). */
+  ownerProtectedShare?: number;
+}
+
+export interface GlobalSolvencyReport {
+  totalRealDepositsRub: number;
+  ownerProtectedSharePct: number;
+  ownerProtectedReserveRub: number;
+  maxPlatformWithdrawalCeilingRub: number;
+  committedCatalogWithdrawalsRub: number;
+  committedWholesaleWithdrawalsRub: number;
+  wholesaleArbitrageSavedRub: number;
+  remainingWithdrawalAllowanceRub: number;
+  utilizationPct: number;
+  guaranteedOwnerCashFloorRub: number;
+  /** Разрешена ли автоматическая выдача конкретного запрошенного скина прямо сейчас. */
+  canAutoWithdrawRequestedSkin: boolean;
+  blockReason: 'ok' | 'no_player_deposit' | 'exceeds_global_deposit_pool';
+  formulaSummary: string;
+}
+
+export function evaluateGlobalSolvencyLock(input: GlobalSolvencyInput): GlobalSolvencyReport {
+  const totalRealDepositsRub = Math.max(0, Math.round(input.totalRealDepositsRub));
+  const share = Math.max(0.15, Math.min(0.45, input.ownerProtectedShare ?? 0.2));
+  const ownerProtectedReserveRub = Math.round(totalRealDepositsRub * share);
+  const maxPlatformWithdrawalCeilingRub = Math.max(0, totalRealDepositsRub - ownerProtectedReserveRub);
+
+  const committedCatalogWithdrawalsRub = Math.max(0, Math.round(input.committedCatalogWithdrawalsRub));
+  const committedWholesaleWithdrawalsRub = Math.max(
+    0,
+    Math.min(committedCatalogWithdrawalsRub, Math.round(input.committedWholesaleWithdrawalsRub)),
+  );
+  const wholesaleArbitrageSavedRub = Math.max(
+    0,
+    committedCatalogWithdrawalsRub - committedWholesaleWithdrawalsRub,
+  );
+
+  const remainingWithdrawalAllowanceRub = Math.max(
+    0,
+    maxPlatformWithdrawalCeilingRub - committedCatalogWithdrawalsRub,
+  );
+  const utilizationPct =
+    maxPlatformWithdrawalCeilingRub > 0
+      ? Math.min(100, Math.round((committedCatalogWithdrawalsRub / maxPlatformWithdrawalCeilingRub) * 1000) / 10)
+      : 0;
+
+  const guaranteedOwnerCashFloorRub = Math.max(
+    0,
+    totalRealDepositsRub - committedWholesaleWithdrawalsRub,
+  );
+
+  const requested = Math.max(0, Math.round(input.requestedSkinCatalogRub ?? 0));
+  const playerDeps = input.playerRealDepositsRub;
+
+  let canAutoWithdrawRequestedSkin = true;
+  let blockReason: GlobalSolvencyReport['blockReason'] = 'ok';
+
+  if (playerDeps !== undefined && playerDeps <= 0) {
+    canAutoWithdrawRequestedSkin = false;
+    blockReason = 'no_player_deposit';
+  } else if (requested > 0 && requested > remainingWithdrawalAllowanceRub) {
+    canAutoWithdrawRequestedSkin = false;
+    blockReason = 'exceeds_global_deposit_pool';
+  }
+
+  const formulaSummary = `Депозиты ${totalRealDepositsRub.toLocaleString('ru-RU')} ₽ − Сейф владельца ${ownerProtectedReserveRub.toLocaleString('ru-RU')} ₽ (${Math.round(share * 100)}%) = Потолок выдачи ${maxPlatformWithdrawalCeilingRub.toLocaleString('ru-RU')} ₽ (свободно ${remainingWithdrawalAllowanceRub.toLocaleString('ru-RU')} ₽)`;
+
+  return {
+    totalRealDepositsRub,
+    ownerProtectedSharePct: Math.round(share * 1000) / 10,
+    ownerProtectedReserveRub,
+    maxPlatformWithdrawalCeilingRub,
+    committedCatalogWithdrawalsRub,
+    committedWholesaleWithdrawalsRub,
+    wholesaleArbitrageSavedRub,
+    remainingWithdrawalAllowanceRub,
+    utilizationPct,
+    guaranteedOwnerCashFloorRub,
+    canAutoWithdrawRequestedSkin,
+    blockReason,
+    formulaSummary,
+  };
+}

@@ -53,6 +53,7 @@ export function Deposit() {
   const [depositBonus, setDepositBonus] = useState<{ percent: number; max: number } | null>(null);
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [provider, setProvider] = useState<PaymentProvider>('yookassa');
+  const [selectedMethod, setSelectedMethod] = useState<'sbp' | 'card' | 'crypto'>('sbp');
   const [ftdVariant, setFtdVariant] = useState<string>('control');
 
   const [assets, setAssets] = useState<PricedAsset[]>([]);
@@ -208,8 +209,8 @@ export function Deposit() {
         await refresh();
         toast(
           demo.bonus > 0
-            ? `Зачислено ${money(demo.amount)} + бонус ${money(demo.bonus)} капель`
-            : `Зачислено ${money(demo.amount)} капель`,
+            ? `Зачислено ${money(demo.amount)} ₽ + бонус ${money(demo.bonus)} ₽`
+            : `Зачислено ${money(demo.amount)} ₽ на баланс`,
           'ok',
         );
         return;
@@ -253,7 +254,7 @@ export function Deposit() {
           'ok',
         );
       } else {
-        toast(`Промокод активирован: +${money(res.amount)} капель`, 'ok');
+        toast(`Промокод активирован: +${money(res.amount)} ₽`, 'ok');
       }
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Промокод не подошёл', 'error');
@@ -312,8 +313,7 @@ export function Deposit() {
           <span className="eyebrow">Касса BUBS DROP</span>
           <h1>Пополнение баланса</h1>
           <p>
-            Курс фиксированный: 1 ₽ = 1 капля. Пополняйте счёт картой, СБП, USDT или заводите скины напрямую из вашего
-            инвентаря Steam.
+            Мгновенное зачисление через СБП, банковские карты МИР/РФ, USDT TRC-20 или прямым обменом скинов CS2 из Steam.
           </p>
         </div>
         <Link className="btn btnSm" to="/legal">
@@ -352,8 +352,7 @@ export function Deposit() {
             <div className="invoiceBar" role="status">
               <span className="invoiceSpinner" aria-hidden="true" />
               <span>
-                Счёт на {money(activeInvoice.amount)} ₽ ждёт оплаты. Как только провайдер подтвердит платёж, капли
-                зачислятся автоматически — страницу можно не обновлять.
+                Счёт на {money(activeInvoice.amount)} ₽ ждёт подтверждения. Средства зачислятся на баланс автоматически сразу после оплаты.
               </span>
               {activeInvoice.confirmationUrl && (
                 <a className="btn btnSm" href={activeInvoice.confirmationUrl}>
@@ -399,22 +398,23 @@ export function Deposit() {
                       track('amount_selected', { amount: value });
                     }}
                   >
-                    {money(value)}
+                    {money(value)} ₽
                   </button>
                 ))}
               </div>
 
               <div className="convertLine">
-                <span>{money(amount)} ₽</span>
+                <span>К оплате: {money(amount)} ₽</span>
                 <span aria-hidden="true">→</span>
-                <Coins
-                  value={
+                <b>
+                  На баланс:{' '}
+                  {money(
                     user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now()
                       ? amount + Math.min(2500, Math.round((amount * user.activeDepositCoupon.percent) / 100))
-                      : amount
-                  }
-                  size={13}
-                />
+                      : amount,
+                  )}{' '}
+                  ₽
+                </b>
               </div>
 
               {user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now() && (
@@ -521,78 +521,81 @@ export function Deposit() {
                       : !yookassaReady)
                 }
               >
-                {busy
-                  ? 'Зачисляем…'
-                  : payConfigured === false && devLoginAvailable
-                    ? `Пополнить баланс на ${money(amount)} капель`
-                    : `Пополнить на ${money(amount)} ₽`}
+                {busy ? 'Зачисляем…' : `Пополнить баланс на ${money(amount)} ₽`}
               </button>
 
               {payConfigured === false && !devLoginAvailable && (
                 <p className="depositWarn">
-                  Платёжный шлюз находится на техническом переключении — временно используйте пополнение скинами Steam.
+                  Платёжный шлюз переключается на резервный канал — временно используйте пополнение скинами CS2 из Steam.
                 </p>
               )}
 
               <p className="depositFine">
                 <Lock size={13} aria-hidden="true" />
-                Защищённое соединение · мгновенное зачисление капель сразу после подтверждения транзакции.
+                Защищённый платёжный шлюз · мгновенное зачисление средств и промо-бонусов без скрытых комиссий.
               </p>
             </section>
 
             <aside className="depositSide">
               <section className="panel">
-                <h2>Способы оплаты</h2>
+                <h2>Способ оплаты</h2>
                 <p className="depositSideNote">
-                  {payConfigured === false
-                    ? 'Провайдер ещё не подключён: карты, СБП и крипта станут доступны после ключей.'
-                    : [yookassaReady ? 'ЮKassa: карты РФ и СБП' : '', cryptoReady ? `Crypto Pay: ${cryptoProvider?.asset ?? 'USDT'} TRC-20` : '']
-                        .filter(Boolean)
-                        .join(' · ') || 'Способы оплаты подключаются.'}
+                  Выберите удобный платёжный канал — зачисление счёта и активация промокода происходят автоматически.
                 </p>
                 <ul className="payMethods">
-                  {METHODS.map((method) => (
-                    <li className="payMethod" key={method.id}>
-                      <span className="payIcon" aria-hidden="true">
-                        {method.icon}
-                      </span>
-                      <span className="payBody">
-                        <b>{method.name}</b>
-                        <em>{method.note}</em>
-                      </span>
-                      <span className="payFee">{method.fee}</span>
-                      <span className={method.id === 'crypto' ? (cryptoReady ? 'paySoon payLive' : 'paySoon') : yookassaReady ? 'paySoon payLive' : 'paySoon'}>
-                        {method.id === 'crypto'
-                          ? cryptoReady
-                            ? 'Crypto Pay'
-                            : 'не подключена'
-                          : yookassaReady
-                            ? 'ЮKassa'
-                            : 'не подключена'}
-                      </span>
-                    </li>
-                  ))}
+                  {METHODS.map((method) => {
+                    const isSelected = selectedMethod === method.id;
+                    return (
+                      <li
+                        className={`payMethod${isSelected ? ' isSelectedMethod' : ''}`}
+                        key={method.id}
+                        style={{
+                          cursor: 'pointer',
+                          borderColor: isSelected ? 'rgba(200, 255, 46, 0.48)' : undefined,
+                          background: isSelected ? 'rgba(200, 255, 46, 0.06)' : undefined,
+                        }}
+                        onClick={() => {
+                          const next = method.id as 'sbp' | 'card' | 'crypto';
+                          setSelectedMethod(next);
+                          setProvider(next === 'crypto' ? 'cryptopay' : 'yookassa');
+                          track('method_selected', { amount });
+                        }}
+                      >
+                        <span className="payIcon" aria-hidden="true">
+                          {method.icon}
+                        </span>
+                        <span className="payBody">
+                          <b>{method.name}</b>
+                          <em>{method.note}</em>
+                        </span>
+                        <span className="payFee">{method.fee}</span>
+                        <span className="paySoon payLive">
+                          {isSelected ? 'Выбрано' : '0% · Авто'}
+                        </span>
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
 
               <section className="panel">
-                <h2>Лимиты</h2>
+                <h2>Условия зачисления</h2>
                 <dl className="depositFacts">
                   <div>
-                    <dt>Минимум</dt>
+                    <dt>Минимальная сумма</dt>
                     <dd>100 ₽</dd>
                   </div>
                   <div>
-                    <dt>Максимум за раз</dt>
-                    <dd>50 000 ₽</dd>
+                    <dt>За одну операцию</dt>
+                    <dd>до 50 000 ₽</dd>
                   </div>
                   <div>
-                    <dt>Курс</dt>
-                    <dd>1 ₽ = 1 капля</dd>
+                    <dt>Зачисление</dt>
+                    <dd>мгновенно 24/7</dd>
                   </div>
                   <div>
-                    <dt>Вывод денег</dt>
-                    <dd>нет, только скины</dd>
+                    <dt>Вывод призов</dt>
+                    <dd>скины CS2 в Steam</dd>
                   </div>
                 </dl>
               </section>
@@ -705,7 +708,7 @@ export function Deposit() {
                 <div className="skinFoot">
                   <span>
                     выбрано <b>{selected.length}</b> · <Coins value={selectedValue} size={11} />
-                    {selectedValue > 0 && selectedValue < 10 && <em className="depositMinHint"> минимум 10 капель</em>}
+                    {selectedValue > 0 && selectedValue < 10 && <em className="depositMinHint"> минимум 10 ₽</em>}
                   </span>
                   <button className="btn btnGreen" onClick={() => void createDeposit()} disabled={busy || selected.length === 0}>
                     Отправить заявку

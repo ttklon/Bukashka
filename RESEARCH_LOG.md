@@ -1,8 +1,24 @@
 # RESEARCH LOG
 
 Формат: дата → источник → что нашли → решение. Ссылки кликабельны; код чужих
-проектов не копируется без лицензии. Для итераций P15–P40 проверены GitHub,
+проектов не копируется без лицензии. Для итераций P15–P41 проверены GitHub,
 конкуренты и материалы по юнит-экономике, RTP-контролю, OG, сверкам и воронке вывода.
+
+## 2026-11-30 — Срез P41: Разбор 30 коммерческих площадок CS2 (визуальная разгрузка первого экрана, единая валюта `₽`, бесшовная касса), P2P-арбитраж закупа скинов (`oilcorporatebarn/aegis-skinfees` + `ianlucas/cs2-lib` MIT) и математический замок платёжеспособности
+
+### 1. Сравнительный разбор 30 реальных сайтов открытия кейсов CS2 (`Key-Drop`, `Skin.Club`, `GGDrop`, `MyCSGO`, `Case-Battle`, `EasyDrop`, `ForceDrop`, `TopSkin`, `SkinBro`, `CaseHunt`, `Caser`, `Petuh.club`, `HyperDrop`, `EpicDrop`, `BloodyCase`, `DatDrop`, `Hellcase`, `Farmskins`, `DaddySkins`, `Clash.gg`, `CSGORoll`, `Hunt.gg`, `Skinrave`, `WildDrop`, `GiveDrop`, `CSGOWin`, `DinoDrop`, `BountyStars`, `CS2Gem`, `TastyStrike`)
+- **Источники:** `csgo-top.com/sites/key-drop-review/`, `skinpulse.pro/`, `cs2gambling.com/reviews/keydrop`, `csgamble.com/cs2-case-opening-sites/`, `csgamer.ru/guides/gde-otkryvat-kejsy-cs-2-sajty-s-luchshim-dropom/`, `dtf.ru/games/5183002-luchshie-sayty-s-caseami-cs2-reyting-po-chestnosti-dropa`, `moynamaz.ru/cases-cs2/rating/`, `vc.ru/invest/2815494-luchshie-sayty-dlya-otkrytiya-keysev-v-counter-strike-2`, `vc.ru/life/3242969-sayty-s-keisami-ks2-i-ks-go`.
+- **Ключевые выводы и продуктовые решения P41:**
+  1. **Кейсы обязаны начинаться на первом экране (в первых 350 px), а не после 4 нагромождённых баннеров:** у лидеров по оценке дизайна (`TopSkin 9/10`, `Key-Drop`, `GGDrop`, `MyCSGO 8/10`) под шапкой с живой лентой дропов идёт одна компактная полоса акций и режимов, за которой сразу открывается сетка кейсов. На главной `Home.tsx` убраны 4 дублирующих горизонтальных блока (`arenaTopDeck` + `playModes` + `dropSprintBanner` + `recentStrip`), вместо них внедрён однорядный `showcaseCommandDeck`, а на карточках кейсов убраны шаблонные ИИ-плашки `ХАЙРОЛЛ / СРЕДНИЙ / РОВНЫЙ` в пользу точных меток `★ НОЖИ`, `★ ПЕРЧАТКИ`, `−X%` и тактильной кнопки цены с раскрытием `Открыть →` при наведении.
+  2. **Единая понятная валюта `₽` вместо выдуманных «капель»:** все коммерческие СНГ-площадки (`GGDrop`, `MyCSGO`, `EasyDrop`, `ForceDrop`, `Case-Battle`, `TopSkin`) отображают баланс, стоимость кейсов (`49 ₽ … 12 990 ₽`) и оценку скинов напрямую в рублях (`₽`) — это мгновенно считывается игроком и убирает ощущение игрушечного прототипа. Компонент `<Coins />` и все экраны игрока переведены на единую рублёвую индикацию `₽`.
+  3. **Бесшовная касса и авторизация без технических оправданий:** на рабочем продукте недопустимы надписи «Провайдер ещё не подключён: после ключей», «не подключена», «Пока домен не задан, вход недоступен» или «Лимит трат в день / RG-пауза». В `Deposit.tsx` и `AuthModal` внедрены интерактивные карточки способов оплаты (`СБП 0%`, `Карта МИР/РФ`, `USDT TRC-20`, `Скины CS2`) и бесшовный вход в 1 клик.
+  4. **Реальный коммерческий RTP `78 %–85 %` + жёсткий замок кассы (`Global Solvency Lock`):** по замерам `moynamaz.ru` и `csgamer.ru` фактическая окупаемость устойчивых площадок составляет `78 %` (`ForceDrop`, `Case-Battle`), `79 %` (`TopSkin`), `80 %` (`EasyDrop`), `81 %` (`MyCSGO`), `85 %` (`Skin.Club`). Боевой дефолт платформы переведён на автоматический пресет **`cis_pro` (`85 %` RTP)**, а в ядро выдачи добавлен математический инвариант `evaluateGlobalSolvencyLock`: суммарные выводы со склада (`done + sent + pending`) никогда не могут превысить `80 %` от реально внесённых всеми игроками депозитов (`20 %` заперто в резерве владельца).
+
+### 2. Осмысленный импорт и адаптация с GitHub (лицензии MIT проверены через GitHub API)
+- **Репозитории:**
+  - https://github.com/oilcorporatebarn/aegis-skinfees (`★33`, язык TypeScript, `license.spdx_id: MIT`, обновлён `2026-12-02`) — модель комиссий маркетплейсов скинов CS2 (`Steam: 13 %`, `Skinport: 12 %`, `Waxpeer: 6 %`, `Buff163: 2,5 %`, `CSFloat: 2,0 %`), штраф трейд-лока `1,5 %` и расчёт чистого арбитражного спреда `calculateSpread`.
+  - https://github.com/ianlucas/cs2-lib (`★43`, язык TypeScript, `license.spdx_id: MIT`, обновлён `2026-11-12`) — эталонные константы Valve CS2 (`CS2_MAX_FACTORY_NEW_WEAR = 0.07`, `CS2_MAX_MINIMAL_WEAR_WEAR = 0.15`, `CS2_MAX_FIELD_TESTED_WEAR = 0.38`, `CS2_MAX_WELL_WORN_WEAR = 0.45`, `CS2_BASE_ODD = 0.8`, `CS2_STATTRAK_ODD = 0.1`, `CS2RarityColor`).
+- **Что адаптировано в наш код:** создан модуль `src/shared/cs2-venue-router.ts` (`quoteSkinProcurementRoute`, `classifyCs2Wear`, `estimateSkinLiquidity`), подключённый в `currentHouseCashPool()`, `/api/admin/solvency`, `/api/admin/treasury`, `/api/admin/withdrawals` и `AdminTreasuryPanel.tsx`, покрытый unit-тестами `tests/p41-solvency-venue-ui.test.ts`.
 
 ## 2026-11-30 — Срез P40: Механика Несгораемого Сейфа и Банка Выдачи у топ-30 сайтов CS2, Valve Source 2 Fade % (`chescos/csgo-fade-percentage-calculator` MIT) и аудит бухгалтерии и юридической витрины
 

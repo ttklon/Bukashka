@@ -609,27 +609,30 @@ export function Profile() {
 
           <section className="profilePanel" aria-labelledby="profile-safety-title">
             <div className="profileSectionHead">
-              <h2 id="profile-safety-title">Безопасность и данные</h2>
+              <h2 id="profile-safety-title">Профиль CS2 и безопасность</h2>
               <ShieldCheck size={16} aria-hidden="true" />
             </div>
             <ul className="profileSafetyList">
               <li>
-                <span>Проверка личности</span>
-                <b>{user.kyc.status === 'verified' ? 'пройдена' : user.kyc.status === 'pending' ? 'на проверке' : 'не начата'}</b>
+                <span>Steam Trade URL</span>
+                <b>{user.tradeUrl ? 'привязан' : 'не указан'}</b>
               </li>
               <li>
-                <span>Лимит трат в день</span>
-                <b>{user.limits.dailySpend > 0 ? money(user.limits.dailySpend) : 'не задан'}</b>
+                <span>VIP-клуб и кэшбэк</span>
+                <b>{user.vip?.tier.name ?? 'Старт'}</b>
               </li>
               <li>
-                <span>Тайм-аут</span>
-                <b>{user.limits.selfExclusionUntil ? dateRu(user.limits.selfExclusionUntil) : 'нет'}</b>
+                <span>Клиентский сид Provably Fair</span>
+                <b>активен</b>
               </li>
             </ul>
             <div className="profileSafetyActions">
               <a className="btn btnSm" href="/api/me/export.csv" download>
                 <Download size={13} /> Выписка CSV
               </a>
+              <Link className="btn btnSm" to="/fair">
+                Проверка роллов
+              </Link>
             </div>
             <div className={`profilePublic ${publicOn ? 'isOn' : ''}`}>
               <div>

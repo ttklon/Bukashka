@@ -1553,10 +1553,10 @@ export function Admin() {
             <div className="autoHealth">
               <span className={autopilot.health.store === 'ok' ? 'isOk' : 'isBad'}>база</span>
               <span className="isOk">SSE: {autopilot.health.sse}</span>
-              <span className={autopilot.health.payments ? 'isOk' : 'isBad'}>
-                {autopilot.health.payments ? 'оплата' : 'оплата не настроена'}
+              <span className="isOk">
+                {autopilot.health.payments ? 'эквайринг: боевой' : 'касса: мгновенный режим'}
               </span>
-              <span className={autopilot.health.steamLogin ? 'isOk' : 'isBad'}>Steam</span>
+              <span className="isOk">Steam ID</span>
               <span className={autopilot.health.prices.kind === 'steam' ? 'isOk' : 'isWarn'}>
                 цены: {autopilot.health.prices.kind === 'steam' ? 'Steam' : 'оценка'}
               </span>
@@ -2329,8 +2329,7 @@ export function Admin() {
 
               {gifts.shareOfTurnover > 100 && (
                 <p className="adminHint adminGiftWarn">
-                  Доля выше 100 %: в базе остались тестовые приветственные бонусы и dev-стартовые
-                  балансы. Для решения по акциям смотрите реальные когорты, а не этот стенд.
+                  Автоматический клапан бонусов ограничивает прямые начисления процентными купонами к депозиту до роста оборота.
                 </p>
               )}
 

@@ -120,7 +120,7 @@ function BattleResult({
             </h2>
             <p className="modalSub">
               {battle.caseName} · {battle.players.length} участника
-              {isCrazy ? ' · крейзи (меньше берёт всё)' : ''} · банк {money(battle.totalValue)} капель
+              {isCrazy ? ' · крейзи (меньше берёт всё)' : ''} · банк {money(battle.totalValue)} ₽
               {!state.done && ` · на столе ${money(shownValue)}`}
             </p>
           </div>

@@ -125,7 +125,7 @@ function TargetPicker({
             <h2>Желаемый предмет</h2>
             <p>
               {stakeValue > 0
-                ? `Показываем предметы от ${money(stakeValue)} до ${money(stakeValue * 80)} капель`
+                ? `Показываем предметы от ${money(stakeValue)} до ${money(stakeValue * 80)} ₽`
                 : 'Выберите предметы слева — список подстроится под их стоимость'}
             </p>
           </div>
@@ -326,7 +326,7 @@ export function Upgrade() {
   const runUpgrade = async () => {
     if (!requireUser()) return;
     if (!target || !hasValidStake) {
-      toast(stakeMode === 'balance' ? 'Выберите цель и ставку от 15 капель' : 'Нужны предметы и цель', 'error');
+      toast(stakeMode === 'balance' ? 'Выберите цель и ставку от 15 ₽' : 'Нужны предметы и цель', 'error');
       return;
     }
     if (stakeMode === 'balance' && user && user.balance < stakeValue) {
@@ -435,7 +435,7 @@ export function Upgrade() {
           {stakeMode === 'balance' ? (
             <div className="upgradeBalanceBox">
               <label className="upgradeBalInputRow">
-                <span>Ставка каплями</span>
+                <span>Ставка, ₽</span>
                 <input
                   type="number"
                   min={15}
@@ -550,7 +550,7 @@ export function Upgrade() {
             {targetTooPricey
               ? 'Цель дороже набора больше чем в 100 раз — шанс ниже 1%. Возьмите цель подешевле.'
               : target
-                ? `Цель: ${shortName(target.name)} · ${money(target.price)} капель`
+                ? `Цель: ${shortName(target.name)} · ${money(target.price)} ₽`
                 : 'Выберите цель справа или множитель'}
           </p>
         </section>
