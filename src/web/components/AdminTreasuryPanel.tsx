@@ -31,6 +31,12 @@ interface TreasuryPayload {
     sellbackRate: number;
     bonusBudgetCapPct: number;
   };
+  autoRtp?: {
+    enabled: boolean;
+    state: string;
+    effectiveRtp: number;
+    headline: string;
+  };
 }
 
 export function AdminTreasuryPanel({
@@ -100,9 +106,10 @@ export function AdminTreasuryPanel({
         <div className="treasuryShieldPill">
           <ShieldCheck size={16} aria-hidden="true" />
           <div>
-            <b>Щит выплат активен</b>
+            <b>Щит выплат + Авто-RTP активны</b>
             <span>
-              Касса: {money(data.pool.netCashPoolRub)} ₽ · На авто-паузе: {data.pool.shieldHeldCount}
+              Касса: {money(data.pool.netCashPoolRub)} ₽ · На паузе: {data.pool.shieldHeldCount}
+              {data.autoRtp ? ` · Эфф. RTP ${(data.autoRtp.effectiveRtp * 100).toFixed(1)}%` : ''}
             </span>
           </div>
         </div>

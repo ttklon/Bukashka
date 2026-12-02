@@ -26720,3 +26720,318 @@ html[data-motion='reduced'] .gameHubCardVisual:hover .gameHubArt {
     grid-template-columns: 1fr;
   }
 }
+
+/* ── P37: Барабан Бонусов, Upgrade 2.0 с баланса и Quick-Peek кейсов ── */
+.activeCouponBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  margin-bottom: 18px;
+  border-radius: 14px;
+  background: linear-gradient(115deg, rgba(62, 233, 138, 0.14), rgba(247, 178, 59, 0.12));
+  border: 1px solid rgba(62, 233, 138, 0.4);
+}
+
+.activeCouponBanner div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.activeCouponBanner b {
+  font-size: 18px;
+  color: var(--mint);
+}
+
+.activeCouponBanner small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bonusDrumSection {
+  margin-bottom: 22px;
+  background: radial-gradient(circle at 20% 50%, rgba(247, 178, 59, 0.11), rgba(14, 17, 24, 0.96) 65%);
+  border: 1px solid rgba(247, 178, 59, 0.28);
+}
+
+.bonusDrumStage {
+  display: grid;
+  grid-template-columns: 230px 1fr;
+  gap: 28px;
+  align-items: center;
+}
+
+.bonusDrumWheelWrap {
+  position: relative;
+  width: 214px;
+  height: 214px;
+  margin: 0 auto;
+  display: grid;
+  place-items: center;
+}
+
+.bonusDrumPointer {
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 18px;
+  height: 15px;
+  background: var(--gold);
+  clip-path: polygon(50% 100%, 0 0, 100% 0);
+  z-index: 4;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.65));
+}
+
+.bonusDrumDisc {
+  position: relative;
+  width: 204px;
+  height: 204px;
+  border-radius: 50%;
+  border: 3px solid rgba(247, 178, 59, 0.55);
+  background: conic-gradient(
+    rgba(62, 233, 138, 0.24) 0deg 45deg,
+    rgba(255, 255, 255, 0.05) 45deg 90deg,
+    rgba(247, 178, 59, 0.24) 90deg 135deg,
+    rgba(255, 255, 255, 0.05) 135deg 180deg,
+    rgba(62, 233, 138, 0.24) 180deg 225deg,
+    rgba(255, 111, 97, 0.22) 225deg 270deg,
+    rgba(247, 178, 59, 0.28) 270deg 315deg,
+    rgba(255, 255, 255, 0.07) 315deg 360deg
+  );
+  box-shadow: inset 0 0 26px rgba(0, 0, 0, 0.65), 0 10px 28px rgba(0, 0, 0, 0.42);
+}
+
+.bonusDrumLabel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  padding-top: 14px;
+  pointer-events: none;
+}
+
+.bonusDrumLabel b {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+
+.bonusDrumHub {
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #141923;
+  border: 2px solid var(--gold);
+  color: var(--gold);
+  display: grid;
+  place-items: center;
+  z-index: 3;
+}
+
+.bonusDrumInfo h2 {
+  margin: 4px 0 8px;
+  font-size: 22px;
+}
+
+.bonusDrumInfo p {
+  margin: 0 0 14px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.bonusDrumResult {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 13px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: rgba(62, 233, 138, 0.14);
+  border: 1px solid rgba(62, 233, 138, 0.36);
+  color: var(--mint);
+}
+
+.bonusDrumActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.upgradeModeSwitch {
+  display: inline-flex;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 4px;
+  width: 100%;
+}
+
+.upgradeModeSwitch button {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.upgradeModeSwitch button.isActive {
+  background: rgba(247, 178, 59, 0.18);
+  color: var(--gold);
+}
+
+.upgradeBalanceBox {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--line);
+}
+
+.upgradeBalInputRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.upgradeBalInputRow input {
+  width: 120px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #0d1017;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 700;
+  text-align: right;
+}
+
+.upgradeBalPresets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.upgradeBalPresets button {
+  flex: 1;
+  min-width: 48px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.upgradeBalPresets button:hover {
+  border-color: var(--gold);
+  background: rgba(247, 178, 59, 0.12);
+}
+
+.upgradeSectorToggle {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.caseCardWrap {
+  position: relative;
+}
+
+.casePeekTrigger {
+  position: absolute;
+  bottom: 44px;
+  right: 10px;
+  z-index: 4;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(14, 17, 24, 0.84);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.casePeekTrigger:hover {
+  opacity: 1;
+  color: var(--gold);
+  border-color: rgba(247, 178, 59, 0.55);
+}
+
+.peekDropsGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0 18px;
+}
+
+.peekDropTile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 11px;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--tier, #5e98d9) 22%, transparent), rgba(16, 20, 28, 0.92));
+  border: 1px solid color-mix(in srgb, var(--tier, #5e98d9) 40%, rgba(255, 255, 255, 0.08));
+  text-align: center;
+}
+
+.peekDropTile img {
+  width: 84px;
+  height: 62px;
+  object-fit: contain;
+}
+
+.peekDropTile b {
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.peekDropMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+@media (max-width: 760px) {
+  .bonusDrumStage {
+    grid-template-columns: 1fr;
+    text-align: center;
+  }
+  .bonusDrumActions {
+    justify-content: center;
+  }
+  .peekDropsGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .activeCouponBanner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

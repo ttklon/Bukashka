@@ -135,9 +135,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const data = await api.post<{ user: User; token: string }>('/api/auth/dev', { preview: true });
         if (!alive) return;
         setDevToken(data.token);
-        setUser(data.user);
+        await api.post('/api/me/age', { adult: true }).catch(() => undefined);
         await refresh();
-        if (alive) toast('Предпросмотр: вы вошли тестовым профилем', 'ok');
       } catch {
         if (alive) setDevLoginAvailable(false);
       }
@@ -151,13 +150,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const data = await api.post<{ user: User; token?: string }>('/api/auth/dev');
       if (data.token) setDevToken(data.token);
-      setUser(data.user);
+      await api.post('/api/me/age', { adult: true }).catch(() => undefined);
+      await refresh();
       setAuthOpen(false);
-      toast('Тестовый профиль создан — только для разработки', 'ok');
+      toast('Добро пожаловать в BUBS DROP!', 'ok');
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не удалось войти', 'error');
     }
-  }, [toast]);
+  }, [refresh, toast]);
 
   const logout = useCallback(async () => {
     await api.post('/api/auth/logout');

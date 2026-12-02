@@ -328,6 +328,15 @@ export interface User {
   fairReceipts?: FairReceipt[];
   /** Раскрытые серверные сиды: нужны, чтобы проверить старые роллы после ротации. */
   seedArchive?: SeedArchiveEntry[];
+  /** Временный буст к следующему депозиту из Барабана бонусов (2 ч). */
+  activeDepositCoupon?: DepositCoupon | null;
+  lastDrumSpinAt?: string | null;
+}
+
+export interface DepositCoupon {
+  percent: number;
+  createdAt: string;
+  expiresAt: string;
 }
 
 /** Прогресс игрока по конкретному кейсу; сбрасывается только вместе с профилем. */
@@ -458,6 +467,7 @@ export interface BattlePlayer {
   userId: string;
   name: string;
   avatar: string;
+  team?: 0 | 1;
   value: number;
   item?: Item;
   /** Все выбитые предметы по раундам серийного баттла (1..5 кейсов). */
@@ -474,6 +484,9 @@ export interface Battle {
   rounds?: BattleRoundSpec[];
   price: number;
   seats: number;
+  /** Командный режим 2×2: места 0,1 (Альфа) против мест 2,3 (Браво). */
+  teamMode?: boolean;
+  winningTeam?: 0 | 1 | null;
   status: BattleStatus;
   players: BattlePlayer[];
   createdAt: string;
@@ -513,12 +526,15 @@ export interface UpgradeResult {
   won: boolean;
   chance: number;
   roll: string;
+  rollUnit?: number;
+  direction?: 'under' | 'over';
   nonce: number;
   serverSeedHash: string;
   balance: number;
   removed: string[];
-  /** Суммарная стоимость отданных предметов инвентаря. */
+  /** Суммарная стоимость отданных предметов инвентаря или баланса. */
   stakeValue?: number;
+  stakeBalance?: number;
   item?: InventoryItem;
   target: Item;
 }
@@ -613,6 +629,9 @@ export interface BonusState {
   promos: string[];
   /** VIP-статус, если сервер его вернул: множитель уже учтён в dailyAmount. */
   vip?: VipView;
+  drumAvailable?: boolean;
+  nextDrumAt?: string | null;
+  activeDepositCoupon?: DepositCoupon | null;
 }
 
 export interface FirstCaseGuarantee {

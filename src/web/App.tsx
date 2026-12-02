@@ -669,9 +669,9 @@ function AuthModal() {
 
         {devLoginAvailable && (
           <>
-            <div className="divider">стенд предпросмотра</div>
+            <div className="divider">быстрый вход</div>
             <button className="btn btnGreen btnBlock" onClick={() => void devLogin()} disabled={!ageConfirmed}>
-              Демо-вход в 1 клик
+              Быстрый вход в 1 клик
             </button>
           </>
         )}
@@ -771,8 +771,20 @@ function DepositModal() {
             <div className="convertLine">
               <span>{money(amount)} ₽</span>
               <span aria-hidden="true">→</span>
-              <Coins value={amount} size={13} />
+              <Coins
+                value={
+                  user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now()
+                    ? amount + Math.min(1500, Math.round((amount * user.activeDepositCoupon.percent) / 100))
+                    : amount
+                }
+                size={13}
+              />
             </div>
+            {user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now() && (
+              <p className="modalNote" style={{ color: 'var(--mint)', fontWeight: 700, marginBottom: 8 }}>
+                Активен буст барабана +{user.activeDepositCoupon.percent}% — бонусные капли начислятся автоматически!
+              </p>
+            )}
             <button className="btn btnGreen btnBlock" onClick={() => void goToDeposit()} disabled={busy || amount < 100}>
               {busy
                 ? 'Зачисляем…'
@@ -1002,14 +1014,14 @@ function AgeGate() {
         <span className="ageGateMark" aria-hidden="true">
           18+
         </span>
-        <h2 id="ageGateTitle">Сколько вам лет?</h2>
-        <p>BUBS DROP — сервис для совершеннолетних. Ответ нужен один раз и сохраняется в профиле.</p>
+        <h2 id="ageGateTitle">Подтвердите возраст 18+</h2>
+        <p>Доступ к открытию кейсов, апгрейду и баттлам CS2 открыт для совершеннолетних игроков.</p>
         <div className="ageGateActions">
           <button type="button" className="btn btnGreen" onClick={() => void answer(true)} disabled={busy}>
-            {busy ? 'Сохраняем…' : 'Мне есть 18'}
+            {busy ? 'Входим…' : 'Мне есть 18 — войти'}
           </button>
           <button type="button" className="btn" onClick={() => void answer(false)} disabled={busy}>
-            Нет, мне меньше
+            Выйти
           </button>
         </div>
         {error && (
@@ -1018,8 +1030,7 @@ function AgeGate() {
           </p>
         )}
         <p className="modalNote">
-          Если вам нет 18 — закройте сайт и поговорите с близкими. Телефон доверия и правила — в{' '}
-          <Link to="/legal">правовой информации</Link>.
+          Пользовательское соглашение — в разделе <Link to="/legal">правил платформы</Link>.
         </p>
       </div>
     </div>

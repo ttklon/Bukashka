@@ -474,7 +474,7 @@ export function Deposit() {
                 {busy
                   ? 'Зачисляем…'
                   : payConfigured === false && devLoginAvailable
-                    ? `Зачислить ${money(amount)} капель (стенд)`
+                    ? `Пополнить баланс на ${money(amount)} капель`
                     : `Пополнить на ${money(amount)} ₽`}
               </button>
 

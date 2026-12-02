@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowRight, Flame, Search, Sparkles, Swords, TrendingUp } from 'lucide-react';
-import type { CaseSummary } from '../../shared/types.ts';
+import { ArrowRight, Eye, Flame, Search, Sparkles, Swords, TrendingUp, X } from 'lucide-react';
+import type { CaseDetails, CaseSummary } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
 import { money, RARITY_TINT, shortName } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { Coins, DropGlyph } from '../components/Coins.tsx';
+
+const PeekCaseContext = createContext<(caseId: string) => void>(() => undefined);
 
 type PriceBand = 'all' | 'flash' | 'low' | 'mid' | 'high';
 type SortBy = 'popular' | 'price-asc' | 'price-desc' | 'max-desc';
@@ -47,6 +49,14 @@ export function Home() {
   const { user, setAuthOpen, setDepositOpen } = useApp();
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [peekDetail, setPeekDetail] = useState<CaseDetails | null>(null);
+
+  const openPeek = (id: string) => {
+    void api
+      .get<{ case: CaseDetails }>(`/api/cases/${encodeURIComponent(id)}`)
+      .then((res) => setPeekDetail(res.case))
+      .catch(() => undefined);
+  };
   const [band, setBand] = useState<PriceBand>('all');
   const [sort, setSort] = useState<SortBy>('popular');
   const [query, setQuery] = useState('');
@@ -161,6 +171,7 @@ export function Home() {
   };
 
   return (
+    <PeekCaseContext.Provider value={openPeek}>
     <div className="container page homePage">
       {/* Компактная боевая шапка арены: ивент горячей ротации + флагманский кейс */}
       <section className="arenaTopDeck">
@@ -459,7 +470,53 @@ export function Home() {
           )}
         </div>
       ) : null}
+
+      {peekDetail && (
+        <div
+          className="overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Состав кейса ${peekDetail.name}`}
+          onClick={(e) => e.target === e.currentTarget && setPeekDetail(null)}
+        >
+          <div className="modalCard modalWide">
+            <div className="modalHead">
+              <div>
+                <span className="eyebrow">Быстрый просмотр дропа · {peekDetail.contents.length} скинов</span>
+                <h2>{peekDetail.name}</h2>
+              </div>
+              <button className="iconBtn" onClick={() => setPeekDetail(null)} aria-label="Закрыть">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="peekDropsGrid">
+              {[...peekDetail.contents]
+                .sort((a, b) => b.price - a.price)
+                .slice(0, 8)
+                .map((entry) => (
+                  <div key={entry.skin.id} className="peekDropTile" style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}>
+                    <img src={entry.skin.image} alt={entry.skin.name} loading="lazy" referrerPolicy="no-referrer" />
+                    <b>{shortName(entry.skin.name)}</b>
+                    <div className="peekDropMeta">
+                      <span>{(entry.chance * 100).toFixed(2)}%</span>
+                      <Coins value={entry.price} size={10} />
+                    </div>
+                  </div>
+                ))}
+            </div>
+            <div className="modalActions">
+              <button className="btn btnSm" onClick={() => setPeekDetail(null)}>
+                Закрыть
+              </button>
+              <Link className="btn btnGreen btnSm" to={`/case/${peekDetail.id}`} onClick={() => setPeekDetail(null)}>
+                Открыть за {money(peekDetail.price)} капель <ArrowRight size={14} />
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
+    </PeekCaseContext.Provider>
   );
 }
 
@@ -504,6 +561,7 @@ function CaseShelf({
 
 function CaseCard({ item, priority = false }: { item: CaseSummary; priority?: boolean }) {
   const { reduceMotion } = useApp();
+  const onPeek = useContext(PeekCaseContext);
   const topTint = item.accent || 'var(--gold)';
   const risk = caseRiskMeta(item);
 
@@ -514,6 +572,19 @@ function CaseCard({ item, priority = false }: { item: CaseSummary; priority?: bo
       whileTap={reduceMotion ? undefined : { scale: 0.985 }}
       transition={{ type: 'spring', stiffness: 420, damping: 28 }}
     >
+      <button
+        type="button"
+        className="casePeekTrigger"
+        title={`Быстрый просмотр состава ${item.name}`}
+        aria-label={`Состав кейса ${item.name}`}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onPeek(item.id);
+        }}
+      >
+        <Eye size={13} />
+      </button>
       <Link
         to={`/case/${item.id}`}
         className={`caseCard${item.flash ? ' isFlashCase' : ''}`}

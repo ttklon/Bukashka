@@ -774,14 +774,9 @@ export function Admin() {
     }
   };
 
-  // На стенде реальных игроков нет: вместо нулей сразу показываем тестовые
-  // профили с явной пометкой. На боевом сервере условие не срабатывает.
-  useEffect(() => {
-    if (!token || !pnl || pnlAutoTested || pnlTests || pnl.accounts > 0 || pnl.excludedAccounts === 0) return;
-    setPnlAutoTested(true);
-    setPnlTests(true);
-    void loadPnl(pnlDays, true);
-  }, [token, pnl, pnlTests, pnlAutoTested, pnlDays]);
+  // Реальные и тестовые профили разделены: тестовые смоук-боты включаются только вручную кнопкой в шапке P&L.
+  void pnlAutoTested;
+  void setPnlAutoTested;
 
   const changeGiftDays = async (days: number) => {
     if (!token) return;

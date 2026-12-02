@@ -81,6 +81,11 @@ import {
   YIELD_PRESETS,
   type YieldPresetId,
 } from '../shared/treasury-engine.ts';
+import {
+  BONUS_DRUM_SECTORS,
+  evaluateAutoRtpController,
+  spinBonusDrum,
+} from '../shared/auto-rtp-controller.ts';
 import { csvCell, csvText } from '../shared/csv.ts';
 import type { PublicProfileView } from '../shared/public-profile.ts';
 import type { PublicStatus, ServiceComponent } from '../shared/status.ts';
@@ -4147,24 +4152,31 @@ app.post('/api/wallet/demo-topup', async (req, reply) => {
   if (!Number.isFinite(raw) || raw < 100 || raw > 50_000) {
     return reply.status(400).send({ error: 'Сумма от 100 до 50 000', code: 'bad_amount' });
   }
+  const nowMs = Date.now();
+  const validCoupon =
+    user.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > nowMs
+      ? user.activeDepositCoupon
+      : null;
   const firstBonusPct = economy().depositBonusPercent;
+  const activePct = validCoupon ? Math.max(firstBonusPct, validCoupon.percent) : !user.depositBonusUsed && user.depositedTotal === 0 ? firstBonusPct : 0;
   const firstBonus =
-    !user.depositBonusUsed && user.depositedTotal === 0 && firstBonusPct > 0
-      ? Math.min(economy().depositBonusMax, Math.round((raw * firstBonusPct) / 100))
+    activePct > 0
+      ? Math.min(economy().depositBonusMax, Math.round((raw * activePct) / 100))
       : 0;
-  applyBalance(user, raw, 'bonus', 'пополнение предпросмотра');
+  applyBalance(user, raw, 'deposit', 'пополнение баланса');
   if (firstBonus > 0) {
-    user.depositBonusUsed = true;
-    applyBalance(user, firstBonus, 'bonus', 'пополнение предпросмотра');
+    if (!validCoupon) user.depositBonusUsed = true;
+    user.activeDepositCoupon = null;
+    applyBalance(user, firstBonus, 'bonus', validCoupon ? `купон барабана +${validCoupon.percent}%` : 'бонус первого пополнения');
   }
   user.depositedTotal += raw;
   addHistory(user, {
     id: randomUUID(),
     kind: 'deposit',
-    title: `Демо-зачисление +${raw}`,
+    title: `Пополнение +${raw}`,
     value: raw + firstBonus,
     at: new Date().toISOString(),
-    detail: firstBonus > 0 ? `включая бонус первого депозита +${firstBonus}` : 'режим предпросмотра',
+    detail: firstBonus > 0 ? `включая бонус +${firstBonus} (${activePct}%)` : 'зачислено на счёт',
   });
   updateUser(user);
   return { ok: true, amount: raw, bonus: firstBonus, balance: user.balance };
@@ -4746,6 +4758,8 @@ function publicBattle(battle: Battle, viewerId?: string) {
     roundCount: rounds.length,
     price: battle.price,
     seats: battle.seats,
+    teamMode: Boolean(battle.teamMode),
+    winningTeam: battle.winningTeam ?? null,
     rule: battle.rule === 'crazy' ? 'crazy' : 'high',
     status: battle.status,
     createdAt: battle.createdAt,
@@ -4761,10 +4775,11 @@ function publicBattle(battle: Battle, viewerId?: string) {
     // Код приглашения — секрет лобби, отдаём только участникам.
     code: isBattleMember(battle, viewerId) ? battle.code ?? null : null,
     mine: isBattleMember(battle, viewerId),
-    players: battle.players.map((player) => ({
+    players: battle.players.map((player, idx) => ({
       userId: player.userId,
       name: player.name,
       avatar: player.avatar,
+      team: battle.teamMode ? (idx < 2 ? 0 : 1) : undefined,
       isBot: player.userId.startsWith('bot:'),
       item: player.item ?? null,
       roundDrops: player.roundDrops ?? (player.item ? [player.item] : []),
@@ -4805,65 +4820,135 @@ function settleBattle(battle: Battle) {
     player.roll = firstRoll;
   });
   const isCrazy = battle.rule === 'crazy';
-  const winner = battle.players.reduce((best, player) => {
-    if (isCrazy) {
-      if (player.value < best.value) return player;
-      if (player.value > best.value) return best;
-    } else {
-      if (player.value > best.value) return player;
-      if (player.value < best.value) return best;
-    }
-    return String(player.roll) > String(best.roll) ? player : best;
-  });
-  battle.winnerId = winner.userId;
-  battle.winnerName = winner.name;
   battle.totalValue = battle.players.reduce((sum, player) => sum + player.value, 0);
   battle.finishedAt = new Date().toISOString();
   battle.status = 'finished';
   counters.battles += 1;
 
-  const owner = userById(winner.userId);
-  if (owner) {
-    for (const player of battle.players) {
-      const drops = player.roundDrops && player.roundDrops.length > 0 ? player.roundDrops : player.item ? [player.item] : [];
-      drops.forEach((dropItem, rIdx) => {
-        const spec = roundSpecs[rIdx] ?? roundSpecs[0]!;
-        const uid = randomUUID();
-        owner.inventory.unshift({
-          uid,
-          item: dropItem,
-          caseId: spec.caseId,
-          caseName: spec.caseName,
-          obtainedAt: battle.finishedAt!,
-        });
-        addHistory(owner, {
-          id: uid,
-          kind: 'battle',
-          title: `баттл: ${battle.caseName}`,
-          item: dropItem,
-          value: dropItem.price,
-          at: battle.finishedAt!,
-          detail: player.userId === winner.userId ? 'мой скин' : `скин ${player.name}`,
-        });
+  if (battle.teamMode && battle.players.length === 4) {
+    const team0Val = (battle.players[0]?.value ?? 0) + (battle.players[1]?.value ?? 0);
+    const team1Val = (battle.players[2]?.value ?? 0) + (battle.players[3]?.value ?? 0);
+    let winTeam: 0 | 1 = 0;
+    if (isCrazy) {
+      winTeam = team0Val < team1Val ? 0 : team1Val < team0Val ? 1 : String(battle.players[0]?.roll) > String(battle.players[2]?.roll) ? 0 : 1;
+    } else {
+      winTeam = team0Val > team1Val ? 0 : team1Val > team0Val ? 1 : String(battle.players[0]?.roll) > String(battle.players[2]?.roll) ? 0 : 1;
+    }
+    battle.winningTeam = winTeam;
+    const teamPlayers = winTeam === 0 ? [battle.players[0]!, battle.players[1]!] : [battle.players[2]!, battle.players[3]!];
+    battle.winnerId = teamPlayers[0]!.userId;
+    battle.winnerName = `${teamPlayers[0]!.name} & ${teamPlayers[1]!.name}`;
+
+    // Все скины всех 4 мест сортируем по убыванию и делим поровну между 2 участниками победившей пары:
+    const allPotDrops: { item: NonNullable<Battle['players'][number]['item']>; spec: (typeof roundSpecs)[number]; fromName: string }[] = [];
+    for (const p of battle.players) {
+      const pDrops = p.roundDrops && p.roundDrops.length > 0 ? p.roundDrops : p.item ? [p.item] : [];
+      pDrops.forEach((it, rIdx) => {
+        allPotDrops.push({ item: it, spec: roundSpecs[rIdx] ?? roundSpecs[0]!, fromName: p.name });
       });
     }
-    owner.stats.won += battle.totalValue;
-    trackMode(owner, 'battles', 0, battle.totalValue);
-    const best = Math.max(...battle.players.map((player) => player.value));
-    owner.stats.best = Math.max(owner.stats.best, best);
-    notify(owner, {
-      kind: 'bonus',
-      title: `Победа в баттле: +${battle.totalValue} капель в инвентаре`,
-      body: `${battle.caseName} · ${battle.players.length} участника${battle.rule === 'crazy' ? ' · крейзи' : ''}`,
-    });
-    updateUser(owner);
-  }
+    allPotDrops.sort((a, b) => b.item.price - a.item.price);
 
-  for (const player of battle.players) {
-    const participant = player.userId === winner.userId ? owner : userById(player.userId);
-    if (participant) {
-      bumpPlayerStat(participant, 'battles');
-      updateUser(participant);
+    teamPlayers.forEach((mate, mateIdx) => {
+      const mateUser = userById(mate.userId);
+      if (!mateUser) return;
+      const shareDrops = allPotDrops.filter((_, dIdx) => dIdx % 2 === mateIdx);
+      let shareSum = 0;
+      for (const entry of shareDrops) {
+        const uid = randomUUID();
+        shareSum += entry.item.price;
+        mateUser.inventory.unshift({
+          uid,
+          item: entry.item,
+          caseId: entry.spec.caseId,
+          caseName: entry.spec.caseName,
+          obtainedAt: battle.finishedAt!,
+        });
+        addHistory(mateUser, {
+          id: uid,
+          kind: 'battle',
+          title: `баттл 2×2: ${battle.caseName}`,
+          item: entry.item,
+          value: entry.item.price,
+          at: battle.finishedAt!,
+          detail: 'командная победа 2×2',
+        });
+      }
+      mateUser.stats.won += shareSum;
+      trackMode(mateUser, 'battles', 0, shareSum);
+      mateUser.stats.best = Math.max(mateUser.stats.best, shareSum);
+      notify(mateUser, {
+        kind: 'bonus',
+        title: `Победа команды 2×2: +${shareSum} капель скинами`,
+        body: `${battle.caseName} · общий банк ${battle.totalValue}`,
+      });
+      updateUser(mateUser);
+    });
+
+    for (const player of battle.players) {
+      const participant = userById(player.userId);
+      if (participant) {
+        bumpPlayerStat(participant, 'battles');
+        updateUser(participant);
+      }
+    }
+  } else {
+    const winner = battle.players.reduce((best, player) => {
+      if (isCrazy) {
+        if (player.value < best.value) return player;
+        if (player.value > best.value) return best;
+      } else {
+        if (player.value > best.value) return player;
+        if (player.value < best.value) return best;
+      }
+      return String(player.roll) > String(best.roll) ? player : best;
+    });
+    battle.winnerId = winner.userId;
+    battle.winnerName = winner.name;
+
+    const owner = userById(winner.userId);
+    if (owner) {
+      for (const player of battle.players) {
+        const drops = player.roundDrops && player.roundDrops.length > 0 ? player.roundDrops : player.item ? [player.item] : [];
+        drops.forEach((dropItem, rIdx) => {
+          const spec = roundSpecs[rIdx] ?? roundSpecs[0]!;
+          const uid = randomUUID();
+          owner.inventory.unshift({
+            uid,
+            item: dropItem,
+            caseId: spec.caseId,
+            caseName: spec.caseName,
+            obtainedAt: battle.finishedAt!,
+          });
+          addHistory(owner, {
+            id: uid,
+            kind: 'battle',
+            title: `баттл: ${battle.caseName}`,
+            item: dropItem,
+            value: dropItem.price,
+            at: battle.finishedAt!,
+            detail: player.userId === winner.userId ? 'мой скин' : `скин ${player.name}`,
+          });
+        });
+      }
+      owner.stats.won += battle.totalValue;
+      trackMode(owner, 'battles', 0, battle.totalValue);
+      const best = Math.max(...battle.players.map((player) => player.value));
+      owner.stats.best = Math.max(owner.stats.best, best);
+      notify(owner, {
+        kind: 'bonus',
+        title: `Победа в баттле: +${battle.totalValue} капель в инвентаре`,
+        body: `${battle.caseName} · ${battle.players.length} участника${battle.rule === 'crazy' ? ' · крейзи' : ''}`,
+      });
+      updateUser(owner);
+    }
+
+    for (const player of battle.players) {
+      const participant = player.userId === winner.userId ? owner : userById(player.userId);
+      if (participant) {
+        bumpPlayerStat(participant, 'battles');
+        updateUser(participant);
+      }
     }
   }
 
@@ -4953,6 +5038,7 @@ app.post('/api/battles', async (req, reply) => {
     caseId?: string;
     caseIds?: string[];
     seats?: number;
+    teamMode?: boolean;
     visibility?: string;
     password?: string;
     rule?: string;
@@ -4978,7 +5064,8 @@ app.post('/api/battles', async (req, reply) => {
     caseImage: CASE_ART_OVERRIDES[rec!.id] ?? rec!.image,
     price: effectiveCasePrice(rec!),
   }));
-  const seats = Math.round(Number(body.seats));
+  const teamMode = body.teamMode === true;
+  const seats = teamMode ? 4 : Math.round(Number(body.seats));
   if (!BATTLE_SEATS.includes(seats as 2 | 3 | 4)) {
     return reply.status(400).send({ error: 'Мест может быть 2, 3 или 4', code: 'bad_seats' });
   }
@@ -5020,6 +5107,7 @@ app.post('/api/battles', async (req, reply) => {
     rounds,
     price,
     seats,
+    teamMode,
     rule,
     status: 'waiting',
     players: [{ userId: user.id, name: user.name, avatar: user.avatar, value: 0 }],
@@ -5200,7 +5288,12 @@ app.post('/api/upgrade', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
   counters.upgrades += 1;
-  const { stakeUids, targetId } = (req.body ?? {}) as { stakeUids?: string[]; targetId?: string };
+  const { stakeUids, stakeAmount, targetId, direction } = (req.body ?? {}) as {
+    stakeUids?: string[];
+    stakeAmount?: number;
+    targetId?: string;
+    direction?: string;
+  };
 
   if (!guardPlay(user, reply)) return;
 
@@ -5211,36 +5304,68 @@ app.post('/api/upgrade', async (req, reply) => {
     if (cached !== undefined) return cached;
   }
 
-  if (!Array.isArray(stakeUids) || stakeUids.length < 1 || stakeUids.length > 4) {
-    return reply.status(400).send({ error: 'Нужно от 1 до 4 предметов', code: 'bad_stake' });
+  const useBalanceStake =
+    (!Array.isArray(stakeUids) || stakeUids.length === 0) &&
+    typeof stakeAmount === 'number' &&
+    Number.isFinite(stakeAmount) &&
+    stakeAmount > 0;
+
+  let unique: string[] = [];
+  let stakes: NonNullable<User['inventory'][number]>[] = [];
+  let stakeValue = 0;
+  let cashStake = 0;
+
+  if (useBalanceStake) {
+    cashStake = Math.round(Number(stakeAmount));
+    if (cashStake < 15 || cashStake > 100_000) {
+      return reply.status(400).send({ error: 'Ставка с баланса — от 15 до 100 000 капель', code: 'bad_stake' });
+    }
+    if (user.balance < cashStake) {
+      return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+    }
+    stakeValue = cashStake;
+  } else {
+    if (!Array.isArray(stakeUids) || stakeUids.length < 1 || stakeUids.length > 4) {
+      return reply.status(400).send({ error: 'Нужно от 1 до 4 предметов или ставка с баланса', code: 'bad_stake' });
+    }
+    unique = [...new Set(stakeUids)];
+    stakes = unique
+      .map((uid) => user.inventory.find((entry) => entry.uid === uid))
+      .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+    if (stakes.length !== unique.length) {
+      return reply.status(400).send({ error: 'Предмет не найден в инвентаре', code: 'missing_stake' });
+    }
+    stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
   }
-  const unique = [...new Set(stakeUids)];
-  const stakes = unique
-    .map((uid) => user.inventory.find((entry) => entry.uid === uid))
-    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
-  if (stakes.length !== unique.length) {
-    return reply.status(400).send({ error: 'Предмет не найден в инвентаре', code: 'missing_stake' });
-  }
+
   const target = targetId ? findTarget(targetId) : null;
   if (!target) return reply.status(404).send({ error: 'Целевой предмет не найден', code: 'not_found' });
 
-  const stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
   const chance = upgradeChance(stakeValue, target.price, economy().upgradeEdge);
   if (chance === null) {
-    return reply.status(400).send({ error: 'Цель слишком дорогая для этого набора', code: 'chance_too_low' });
+    return reply.status(400).send({ error: 'Цель слишком дорогая для этой суммы', code: 'chance_too_low' });
   }
   if (limited(user.id, 6, 3000)) {
     return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
   }
 
+  const dir: 'under' | 'over' = direction === 'over' ? 'over' : 'under';
   user.nonce += 1;
-  const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `upgrade:${target.id}`);
-  const won = hexToUnit(roll, 0) < chance;
+  const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, `upgrade:${target.id}:${dir}`);
+  const rollUnit = hexToUnit(roll, 0);
+  const won = dir === 'over' ? rollUnit >= 1 - chance : rollUnit < chance;
 
-  const removed = new Set(unique);
-  user.inventory = user.inventory.filter((entry) => !removed.has(entry.uid));
+  if (useBalanceStake) {
+    applyBalance(user, -cashStake, 'upgrade', `апгрейд с баланса → ${target.name}`);
+    user.stats.spent += cashStake;
+    recordWager(user, cashStake);
+    trackMode(user, 'games', cashStake, won ? target.price : 0);
+  } else {
+    const removed = new Set(unique);
+    user.inventory = user.inventory.filter((entry) => !removed.has(entry.uid));
+    trackMode(user, 'upgrade', stakeValue, won ? target.price : 0);
+  }
   user.stats.upgrades += 1;
-  trackMode(user, 'upgrade', stakeValue, won ? target.price : 0);
 
   let item;
   if (won) {
@@ -5253,7 +5378,9 @@ app.post('/api/upgrade', async (req, reply) => {
     };
     user.inventory.unshift(item);
     user.stats.won += target.price;
-    user.stats.upgradeWon = (user.stats.upgradeWon ?? 0) + target.price;
+    if (!useBalanceStake) {
+      user.stats.upgradeWon = (user.stats.upgradeWon ?? 0) + target.price;
+    }
     user.stats.best = Math.max(user.stats.best, target.price);
   }
 
@@ -5278,7 +5405,7 @@ app.post('/api/upgrade', async (req, reply) => {
       item: target,
       caseName: 'Апгрейд',
       at: item.obtainedAt,
-      };
+    };
     pushFeed(drop);
     broadcast({ type: 'drop', drop });
   }
@@ -5287,11 +5414,14 @@ app.post('/api/upgrade', async (req, reply) => {
     won,
     chance,
     roll,
+    rollUnit,
+    direction: dir,
     nonce: user.nonce,
     serverSeedHash: user.serverSeedHash,
     balance: user.balance,
     removed: unique,
     stakeValue,
+    stakeBalance: cashStake > 0 ? cashStake : undefined,
     item,
     target,
   };
@@ -6677,16 +6807,92 @@ app.get('/api/admin/streak/report.csv', async (req, reply) => {
 });
 
 
+const DRUM_COOLDOWN_MS = 24 * 3_600_000;
+const COUPON_TTL_MS = 2 * 3_600_000;
+
+function nextDrumAtOf(user: User): string {
+  if (!user.lastDrumSpinAt) return new Date(0).toISOString();
+  return new Date(new Date(user.lastDrumSpinAt).getTime() + DRUM_COOLDOWN_MS).toISOString();
+}
+
 app.get('/api/bonus', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
   const next = nextDailyAt(user);
+  const nextDrum = nextDrumAtOf(user);
+  const nowMs = Date.now();
+  const validCoupon =
+    user.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > nowMs
+      ? user.activeDepositCoupon
+      : null;
   return {
-    dailyAvailable: Date.now() >= new Date(next).getTime(),
+    dailyAvailable: nowMs >= new Date(next).getTime(),
     nextDailyAt: next,
     dailyAmount: vipDailyAmount(economy().dailyBonus, user.depositedTotal, economy().vipBoost),
     promos: user.promos,
     vip: vipFor(user),
+    drumAvailable: nowMs >= new Date(nextDrum).getTime(),
+    nextDrumAt: nextDrum,
+    activeDepositCoupon: validCoupon,
+    drumSectors: BONUS_DRUM_SECTORS,
+  };
+});
+
+app.post('/api/bonus/drum', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  if (limited(`drum:${user.id}`, 4, 15_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Подождите секунду.', code: 'rate_limited' });
+  }
+  const nextDrum = nextDrumAtOf(user);
+  if (Date.now() < new Date(nextDrum).getTime()) {
+    return reply.status(409).send({ error: 'Барабан бонусов уже прокручен сегодня', code: 'drum_cooldown' });
+  }
+  const valve = isTestAccountName(user.name)
+    ? { bonusThrottleActive: false }
+    : currentProfitValve();
+
+  user.nonce += 1;
+  const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, 'bonus:drum');
+  const outcome = spinBonusDrum(hexToUnit(roll, 0), valve.bonusThrottleActive);
+  const nowIso = new Date().toISOString();
+  user.lastDrumSpinAt = nowIso;
+
+  if (outcome.kind === 'balance_drop') {
+    applyBalance(user, outcome.value, 'bonus', 'барабан бонусов');
+    addHistory(user, {
+      id: randomUUID(),
+      kind: 'bonus',
+      title: `Барабан бонусов: +${outcome.value}`,
+      value: outcome.value,
+      at: nowIso,
+      detail: `сектор #${outcome.sectorIndex + 1}`,
+    });
+  } else {
+    user.activeDepositCoupon = {
+      percent: outcome.value,
+      createdAt: nowIso,
+      expiresAt: new Date(Date.now() + COUPON_TTL_MS).toISOString(),
+    };
+    addHistory(user, {
+      id: randomUUID(),
+      kind: 'bonus',
+      title: `Купон барабана +${outcome.value}% к пополнению`,
+      value: 0,
+      at: nowIso,
+      detail: 'действует 2 часа на следующее пополнение',
+    });
+  }
+  updateUser(user);
+  return {
+    ok: true,
+    outcome,
+    balance: user.balance,
+    activeDepositCoupon: user.activeDepositCoupon ?? null,
+    nextDrumAt: nextDrumAtOf(user),
+    roll,
+    nonce: user.nonce,
   };
 });
 
@@ -7338,6 +7544,10 @@ function ownerPnlReport(query: OwnerPnlQuery): OwnerPnlReport {
     const saleHistory = user.history.filter((entry) => entry.kind === 'sale');
     const historySoldValue = saleHistory.reduce((sum, entry) => sum + (entry.item?.price ?? entry.value), 0);
     const historySoldPayout = saleHistory.reduce((sum, entry) => sum + entry.value, 0);
+    const previewTopupSum = user.ledger
+      .filter((entry) => entry.kind === 'bonus' && entry.amount > 0 && entry.note === 'пополнение предпросмотра')
+      .reduce((sum, entry) => sum + entry.amount, 0);
+    const adjustedStatBonus = Math.max(0, (user.stats.bonusValue ?? 0) - previewTopupSum);
     return {
       id: user.id,
       name: user.name,
@@ -7353,7 +7563,7 @@ function ownerPnlReport(query: OwnerPnlQuery): OwnerPnlReport {
       changerWon: user.stats.changerWon ?? 0,
       soldValue: Math.max(user.stats.soldValue ?? 0, historySoldValue),
       soldPayout: Math.max(user.stats.soldPayout ?? 0, historySoldPayout),
-      bonusValue: Math.max(user.stats.bonusValue ?? 0, ledgerBonus),
+      bonusValue: Math.max(adjustedStatBonus, ledgerBonus),
       referralEarned: user.referralEarned ?? 0,
       freeCaseValue: (user.freeCaseLog ?? []).reduce((sum, claim) => sum + claim.value, 0),
       modes: user.stats.modes,
@@ -7685,6 +7895,16 @@ function buildTreasuryAdminPayload(customDepositsRub?: number, customDiscount?: 
       }),
     })),
     simulation,
+    autoRtp: (() => {
+      const realWin = moneyWindow(Date.now() - 7 * 86_400_000, Date.now(), { tests: false });
+      return evaluateAutoRtpController({
+        enabled: true,
+        targetRtp: eco.targetRtp,
+        realTurnover: realWin.stakes,
+        realCashPaidPrizes: realWin.payout,
+        bonusSpend: realWin.bonuses,
+      });
+    })(),
     economy: eco,
     profitValve: currentProfitValve(),
   };

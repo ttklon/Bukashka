@@ -1577,6 +1577,68 @@ async function main() {
         Math.abs((presetRestore.data.economy?.targetRtp ?? 0) - 0.94) < 0.001,
       `91% → возврат 94%`,
     );
+
+    const p37Client = new Client();
+    await p37Client.post('/api/auth/dev', {});
+    await p37Client.post('/api/me/age', { adult: true });
+    const drumRes = await p37Client.post<{
+      ok?: boolean;
+      outcome?: { kind?: string; value?: number; label?: string };
+    }>('/api/bonus/drum', {});
+    check(
+      'P37 · Барабан Бонусов выдаёт купон или капли и ставит 24ч кулдаун',
+      drumRes.status === 200 && drumRes.data.ok === true && Boolean(drumRes.data.outcome?.kind),
+      `${drumRes.data.outcome?.label ?? '?'}`,
+    );
+
+    await p37Client.post('/api/wallet/demo-topup', { amount: 2500 });
+    const nearTarget = await p37Client.get<{ items?: { id: string; price: number }[] }>('/api/items?min=180&max=600&limit=3');
+    const upgTargetId = nearTarget.data.items?.[0]?.id ?? '';
+    const balUpgRes = await p37Client.post<{
+      chance?: number;
+      direction?: string;
+      rollUnit?: number;
+      stakeBalance?: number;
+    }>('/api/upgrade', { stakeAmount: 100, targetId: upgTargetId, direction: 'over' });
+    check(
+      'P37 · Upgrade 2.0 со счёта баланса и сектором over',
+      balUpgRes.status === 200 &&
+        balUpgRes.data.direction === 'over' &&
+        balUpgRes.data.stakeBalance === 100 &&
+        typeof balUpgRes.data.rollUnit === 'number',
+      `шанс ${((balUpgRes.data.chance ?? 0) * 100).toFixed(1)}% · rollUnit ${(balUpgRes.data.rollUnit ?? 0).toFixed(3)}`,
+    );
+
+    const casesForTeam = await p37Client.get<{ cases?: { id: string }[] }>('/api/cases');
+    const firstCaseId = casesForTeam.data.cases?.[0]?.id ?? '';
+    const teamBattleRes = await p37Client.post<{
+      battle?: { teamMode?: boolean; seats?: number; status?: string; winningTeam?: number | null };
+    }>('/api/battles', {
+      caseId: firstCaseId,
+      seats: 4,
+      teamMode: true,
+      withBots: true,
+    });
+    check(
+      'P37 · Командный баттл 2×2 с ботами (Альфа vs Браво)',
+      teamBattleRes.status === 200 &&
+        teamBattleRes.data.battle?.teamMode === true &&
+        teamBattleRes.data.battle?.seats === 4 &&
+        teamBattleRes.data.battle?.status === 'finished' &&
+        (teamBattleRes.data.battle?.winningTeam === 0 || teamBattleRes.data.battle?.winningTeam === 1),
+      `победила команда #${(teamBattleRes.data.battle?.winningTeam ?? 0) + 1}`,
+    );
+
+    const treasuryAutoRtp = await new Client().get<{
+      autoRtp?: { enabled?: boolean; effectiveRtp?: number; state?: string };
+    }>('/api/admin/treasury?deposits=500000', { 'x-admin-token': ADMIN_TOKEN });
+    check(
+      'P37 · Авто-контроллер динамического RTP владельца подключён к казне',
+      treasuryAutoRtp.status === 200 &&
+        treasuryAutoRtp.data.autoRtp?.enabled === true &&
+        typeof treasuryAutoRtp.data.autoRtp?.effectiveRtp === 'number',
+      `state=${treasuryAutoRtp.data.autoRtp?.state} · effRtp=${treasuryAutoRtp.data.autoRtp?.effectiveRtp}`,
+    );
   }
 
   const failed = results.filter((entry) => !entry.ok);

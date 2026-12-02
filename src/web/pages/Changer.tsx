@@ -101,6 +101,15 @@ export function Changer() {
     setSwapped(null);
   };
 
+  useEffect(() => {
+    const auto = new URLSearchParams(window.location.search).get('auto');
+    if (auto !== 'knife' || inventory.length === 0 || selectedUids.length > 0) return;
+    const bundle = [...inventory].sort((a, b) => b.item.price - a.item.price).slice(0, CHANGER_MAX_ITEMS);
+    setSelectedUids(bundle.map((entry) => entry.uid));
+    setFitBudgetOnly(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inventory.length]);
+
   const executeSwap = async () => {
     if (!user) {
       setAuthOpen(true);

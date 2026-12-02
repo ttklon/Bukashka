@@ -14,6 +14,7 @@ interface BattlePlayerView {
   userId: string;
   name: string;
   avatar: string;
+  team?: 0 | 1;
   isBot?: boolean;
   item: Item | null;
   roundDrops?: Item[];
@@ -30,6 +31,8 @@ export interface BattleView {
   roundCount?: number;
   price: number;
   seats: number;
+  teamMode?: boolean;
+  winningTeam?: 0 | 1 | null;
   rule?: 'high' | 'crazy';
   status: 'waiting' | 'finished' | 'cancelled';
   createdAt: string;
@@ -248,6 +251,7 @@ export function Battles() {
   const [caseId, setCaseId] = useState('');
   const [seriesIds, setSeriesIds] = useState<string[]>([]);
   const [seats, setSeats] = useState(2);
+  const [teamMode, setTeamMode] = useState(false);
   const [rule, setRule] = useState<'high' | 'crazy'>('high');
   const [withBots, setWithBots] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -352,7 +356,8 @@ export function Battles() {
     const created = await act('create', '/api/battles', {
       caseId: caseIds[0],
       caseIds,
-      seats,
+      seats: teamMode ? 4 : seats,
+      teamMode,
       rule,
       withBots,
       visibility: mode,
@@ -435,15 +440,22 @@ export function Battles() {
   return (
     <div className="container page battlesPage">
       <section className="battleHero modeHeroBand">
-        <img className="modeHeroArt" src="/art/modes/multi-battle.jpg" alt="" loading="eager" decoding="async" />
+        <img
+          className="modeHeroArt"
+          src={teamMode ? '/art/modes/team-battle.jpg' : '/art/modes/multi-battle.jpg'}
+          alt=""
+          loading="eager"
+          decoding="async"
+        />
         <div className="modeHeroCopy">
           <span className="eyebrow">
-            <Swords size={14} /> Мульти-кейс Баттлы · До 5 раундов · Боты 24/7
+            <Swords size={14} /> {teamMode ? 'Командные баттлы 2×2 · Альфа vs Браво' : 'Мульти-кейс Баттлы · До 5 раундов · Боты 24/7'}
           </span>
-          <h1>Собери серию до 5 кейсов — забери весь банк стола</h1>
+          <h1>{teamMode ? 'Командная дуэль 2×2 — делите общий банк пополам' : 'Собери серию до 5 кейсов — забери весь банк стола'}</h1>
           <p>
-            От 2 до 4 участников синхронно вскрывают от 1 до 5 кейсов подряд. В классике банк забирает максимальная
-            сумма дропа, в <b>Крейзи</b> — минимальная. Нет желания ждать — сажай за стол ботов в один клик.
+            {teamMode
+              ? 'Две команды по 2 игрока синхронно вскрывают серию кейсов. Пара с лучшей суммарной стоимостью дропа (или минимальной в Крейзи) забирает все скины стола поровну.'
+              : 'От 2 до 4 участников синхронно вскрывают от 1 до 5 кейсов подряд. В классике банк забирает максимальная сумма дропа, в Крейзи — минимальная. Сажай за стол ботов в один клик.'}
           </p>
         </div>
         <div className="battleHeroStats">
@@ -515,13 +527,27 @@ export function Battles() {
             {[2, 3, 4].map((count) => (
               <button
                 key={count}
-                className={`battleSeatBtn${seats === count ? ' battleSeatBtnOn' : ''}`}
-                onClick={() => setSeats(count)}
-                aria-pressed={seats === count}
+                className={`battleSeatBtn${!teamMode && seats === count ? ' battleSeatBtnOn' : ''}`}
+                onClick={() => {
+                  setTeamMode(false);
+                  setSeats(count);
+                }}
+                aria-pressed={!teamMode && seats === count}
               >
                 <Users size={13} /> {count}
               </button>
             ))}
+            <button
+              className={`battleSeatBtn${teamMode ? ' battleSeatBtnOn' : ''}`}
+              onClick={() => {
+                setTeamMode(true);
+                setSeats(4);
+              }}
+              aria-pressed={teamMode}
+              title="Командный баттл 2 на 2 (Альфа против Браво)"
+            >
+              2×2
+            </button>
           </div>
         </div>
 

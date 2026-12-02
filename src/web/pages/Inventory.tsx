@@ -606,8 +606,8 @@ export function Inventory() {
               <Plus size={14} />
               Пополнить
             </button>
-            <Link className="btn btnSm btnGreen" to="/changer">
-              Обменник скинов
+            <Link className="btn btnSm btnGreen" to={user.inventory.length >= 2 ? '/changer?auto=knife' : '/changer'}>
+              {user.inventory.length >= 2 ? 'Собрать на ТОП-скин' : 'Обменник скинов'}
             </Link>
             <Link className="btn btnSm" to="/">
               Открыть кейс
