@@ -34,6 +34,7 @@ import type {
   DepositStage,
   SkinDeposit,
 } from '../shared/types.ts';
+import { PLAY_MODES, PLAY_MODE_LABELS } from '../shared/types.ts';
 import {
   canonicalItem,
   caseCount,
@@ -285,6 +286,7 @@ import {
 } from '../shared/gift-report.ts';
 import { riskScore, type RiskFacts, type RiskView } from '../shared/risk.ts';
 import { buildOwnerDigest } from '../shared/digest.ts';
+import { lowMarginStreak } from '../shared/margin-alert.ts';
 import {
   buildPartnerReport,
   type PartnerPayoutItem,
@@ -314,8 +316,10 @@ import {
 import {
   flushMoneyDays,
   moneyTrackingSince,
+  recentTrackedDays,
   trackHistoryMoney,
   trackLedgerMoney,
+  trackModeMoney,
   trackedDay,
   trackedRange,
 } from './money-tracker.ts';
@@ -517,6 +521,8 @@ function trackMode(user: User, mode: PlayMode, stake = 0, payout = 0) {
   const row = book[mode] ?? (book[mode] = { stake: 0, payout: 0 });
   row.stake = Math.max(0, Math.round(row.stake + (Number(stake) || 0)));
   row.payout = Math.max(0, Math.round(row.payout + (Number(payout) || 0)));
+  // Пожизненная книга отвечает «кто кормит», дневная — «что изменилось вчера».
+  trackModeMoney(mode, stake, payout);
 }
 
 /** Приветственный бонус: один раз на профиль, только через леджер. */
@@ -6764,12 +6770,28 @@ function ownerPnlReport(query: OwnerPnlQuery): OwnerPnlReport {
       ledger: user.ledger.map((entry) => ({ at: entry.at, kind: entry.kind, amount: entry.amount, note: entry.note })),
     };
   });
-  return buildOwnerPnl(accounts, {
+  const report = buildOwnerPnl(accounts, {
     targetRtp: economy().targetRtp,
     sellbackRate: economy().sellbackRate,
     days: Number(query.days) || 14,
     includeTest: query.tests === '1',
   });
+  // Кумулятивная маржа может быть в норме, пока последние три дня тянут вниз.
+  const streak = lowMarginStreak(
+    recentTrackedDays(3).map((row) => ({
+      date: row.key,
+      turnover: row.day.stakes,
+      net: row.day.stakes - row.day.payout - row.day.bonuses,
+    })),
+  );
+  if (streak) {
+    report.status.notes.unshift(`Тренд: ${streak.text}.`);
+    if (report.status.level === 'ok') {
+      report.status.level = 'watch';
+      report.status.headline = 'Маржа ниже 5% три дня';
+    }
+  }
+  return report;
 }
 
 app.get('/api/admin/pnl', async (req, reply) => {
@@ -10252,6 +10274,31 @@ function ownerDigestText(): string {
   if (payout.sample >= 10 && payout.breachRate >= 10) {
     alerts.push(`Срок вывода: ${payout.breaches} из ${payout.sample} выдач медленнее правила`);
   }
+  // Три полных дня ниже 5 % — это уже тренд, а не один неудачный вечер.
+  const recentDays = recentTrackedDays(3);
+  const marginStreak = lowMarginStreak(
+    recentDays.map((row) => ({
+      date: row.key,
+      turnover: row.day.stakes,
+      net: row.day.stakes - row.day.payout - row.day.bonuses,
+    })),
+  );
+  if (marginStreak) alerts.splice(anyPaymentsConfigured() ? 1 : 0, 0, marginStreak.text);
+  const lastFull = recentDays.at(-1)?.day;
+  const modeRows = lastFull
+    ? PLAY_MODES.map((mode) => {
+        const row = lastFull.modes?.[mode];
+        const stake = Math.max(0, Number(row?.stake) || 0);
+        const payout = Math.max(0, Number(row?.payout) || 0);
+        return {
+          label: PLAY_MODE_LABELS[mode],
+          stake,
+          payout,
+          net: stake - payout,
+          rtp: stake > 0 ? payout / stake : null,
+        };
+      })
+    : [];
   return buildOwnerDigest({
     day: `${String(now.getUTCDate()).padStart(2, '0')}.${String(now.getUTCMonth() + 1).padStart(2, '0')}`,
     time: `${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')} UTC`,
@@ -10270,6 +10317,10 @@ function ownerDigestText(): string {
     freeCaseValue: freeToday.value,
     giftCost7d: gift7.totalCost,
     giftShare7d: gift7.shareOfTurnover,
+    modes: modeRows.filter((mode) => mode.stake > 0),
+    modesDay: recentDays.at(-1)?.key
+      ? `${String(recentDays.at(-1)?.key).slice(8, 10)}.${String(recentDays.at(-1)?.key).slice(5, 7)}`
+      : 'вчера',
     pendingWithdrawals: pending.length,
     oldestWithdrawalHours,
     pendingDeposits: allDeposits().filter((deposit) => deposit.status === 'pending').length,
@@ -10930,6 +10981,22 @@ app.get('/api/admin/autopilot', async (req, reply) => {
   const giftAlert = giftShareAlert(gift7);
   if (giftAlert) {
     alerts.push({ ...giftAlert, to: '#admin-gifts' });
+  }
+  const marginStreak = lowMarginStreak(
+    recentTrackedDays(3).map((row) => ({
+      date: row.key,
+      turnover: row.day.stakes,
+      net: row.day.stakes - row.day.payout - row.day.bonuses,
+    })),
+  );
+  if (marginStreak) {
+    alerts.push({
+      id: 'margin-streak',
+      level: 'red',
+      title: 'Маржа ниже 5% три дня подряд',
+      detail: `${marginStreak.text}. Откройте «Деньги»: сначала проверьте режимы, затем RTP и бонусы.`,
+      to: '#admin-pnl',
+    });
   }
   const funnel = withdrawalFunnelNow();
   const payoutNow = payoutEtaNow();

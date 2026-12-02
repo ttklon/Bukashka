@@ -37,6 +37,22 @@ test('дайджест: показывает кейс дня только ког
   assert.match(active, /кейс дня 12 · выдано 1\s180/);
 });
 
+test('дайджест: показывает режимы прошлого дня и их остаток', () => {
+  const text = buildOwnerDigest({
+    ...base,
+    modesDay: '29.11',
+    modes: [
+      { label: 'кейсы', stake: 10_000, payout: 9_400, net: 600, rtp: 0.94 },
+      { label: 'мини-игры', stake: 4_000, payout: 4_200, net: -200, rtp: 1.05 },
+      { label: 'апгрейд', stake: 0, payout: 0, net: 0, rtp: null },
+    ],
+  });
+  assert.match(text, /режимы 29\.11:/);
+  assert.match(text, /кейсы 10\s000 → 9\s400 · остаток \+600 · RTP 94,0%/);
+  assert.match(text, /мини-игры 4\s000 → 4\s200 · остаток −200 · RTP 105,0%/);
+  assert.doesNotMatch(text, /апгрейд/);
+});
+
 test('дайджест: ограничивает алерты и не пропускает мусор', () => {
   const text = buildOwnerDigest({
     ...base,

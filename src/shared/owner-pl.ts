@@ -8,7 +8,7 @@
  * прозрачны, а расхождение с леджером всегда можно увидеть в сверке.
  */
 
-import { PLAY_MODES, type LedgerKind, type PlayMode } from './types.ts';
+import { PLAY_MODES, PLAY_MODE_LABELS, type LedgerKind, type PlayMode } from './types.ts';
 
 export interface OwnerPnlLedgerRow {
   at: string;
@@ -300,13 +300,7 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
     headline = 'Фактический RTP выше цели';
     notes.push(`Факт ${pct(nominalRtp)} против цели ${pct(targetRtp)}: это может быть дисперсия, но цены стоит проверить.`);
   }
-  const modeNames: Record<PlayMode, string> = {
-    cases: 'кейсы',
-    games: 'мини-игры',
-    battles: 'баттлы',
-    upgrade: 'апгрейд',
-    contract: 'раскладка',
-  };
+  const modeNames = PLAY_MODE_LABELS;
   const cashModes = modes.filter((row) => row.cash && row.stake >= 5_000);
   const leaking = [...cashModes].sort((a, b) => a.net - b.net)[0];
   const leading = [...cashModes].sort((a, b) => b.net - a.net)[0];

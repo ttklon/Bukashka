@@ -22,6 +22,10 @@ export interface OwnerDigestInput {
   /** Подарки за 7 дней: стоимость и доля оборота. */
   giftCost7d?: number;
   giftShare7d?: number;
+  /** Режимы за последний полный день: ставки, выплаты и остаток. */
+  modes?: OwnerDigestMode[];
+  /** Подпись дня для блока режимов, по умолчанию «вчера». */
+  modesDay?: string;
   pendingWithdrawals: number;
   oldestWithdrawalHours: number;
   pendingDeposits: number;
@@ -36,6 +40,14 @@ export interface OwnerDigestInput {
   funnelStatus?: string;
   alerts?: string[];
   adminUrl?: string;
+}
+
+export interface OwnerDigestMode {
+  label: string;
+  stake: number;
+  payout: number;
+  net: number;
+  rtp: number | null;
 }
 
 const n = (value: number) => new Intl.NumberFormat('ru-RU').format(Math.round(Number(value) || 0));
@@ -74,6 +86,23 @@ export function buildOwnerDigest(input: OwnerDigestInput): string {
   }
   if ((input.giftCost7d ?? 0) > 0) {
     lines.push(`подарки 7 дн: ${n(input.giftCost7d ?? 0)} · ${(Number(input.giftShare7d) || 0).toFixed(1)}% оборота`);
+  }
+  const activeModes = (input.modes ?? [])
+    .filter((mode) => mode && Number(mode.stake) > 0 && String(mode.label ?? '').trim())
+    .sort((a, b) => Math.abs(Number(b.net) || 0) - Math.abs(Number(a.net) || 0))
+    .slice(0, 4);
+  if (activeModes.length > 0) {
+    lines.push('', `режимы ${String(input.modesDay ?? 'вчера').trim() || 'вчера'}:`);
+    for (const mode of activeModes) {
+      const net = Number(mode.net) || 0;
+      const rtp =
+        mode.rtp === null || !Number.isFinite(Number(mode.rtp))
+          ? '—'
+          : `${(Number(mode.rtp) * 100).toFixed(1).replace('.', ',')}%`;
+      lines.push(
+        `${String(mode.label).trim()} ${n(mode.stake)} → ${n(mode.payout)} · остаток ${net >= 0 ? '+' : '−'}${n(Math.abs(net))} · RTP ${rtp}`,
+      );
+    }
   }
   if (input.ogStatus || input.ledgerStatus || input.streakStatus || input.funnelStatus) {
     lines.push('');

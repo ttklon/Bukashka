@@ -211,6 +211,15 @@ export interface ReferralPayout {
 export const PLAY_MODES = ['cases', 'games', 'battles', 'upgrade', 'contract'] as const;
 export type PlayMode = (typeof PLAY_MODES)[number];
 
+/** Человеческие названия режимов: одни и те же в P&L, дайджесте и CSV. */
+export const PLAY_MODE_LABELS: Record<PlayMode, string> = {
+  cases: 'кейсы',
+  games: 'мини-игры',
+  battles: 'баттлы',
+  upgrade: 'апгрейд',
+  contract: 'раскладка',
+};
+
 export interface ModeStats {
   /** Ставка: деньги для кейсов/игр/баттлов, стоимость предметов для обменов. */
   stake: number;

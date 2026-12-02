@@ -8,7 +8,12 @@
  * в отчётах заменяется расчётом по леджеру.
  */
 import { getSetting, saveSetting } from './store.ts';
-import type { HistoryEntry, LedgerEntry } from '../shared/types.ts';
+import { PLAY_MODES, type HistoryEntry, type LedgerEntry, type PlayMode } from '../shared/types.ts';
+
+export interface MoneyModeDay {
+  stake: number;
+  payout: number;
+}
 
 export interface MoneyDay {
   stakes: number;
@@ -19,6 +24,8 @@ export interface MoneyDay {
   withdrawals: number;
   prizes: number;
   users: Record<string, true>;
+  /** Оборот и выплаты по режимам: утром владелец видит, что тянет вниз. */
+  modes?: Partial<Record<PlayMode, MoneyModeDay>>;
 }
 
 interface MoneyLive {
@@ -26,6 +33,9 @@ interface MoneyLive {
   since: string;
   days: Record<string, MoneyDay>;
 }
+
+const emptyModes = (): Record<PlayMode, MoneyModeDay> =>
+  Object.fromEntries(PLAY_MODES.map((mode) => [mode, { stake: 0, payout: 0 }])) as Record<PlayMode, MoneyModeDay>;
 
 const EMPTY_DAY = (): MoneyDay => ({
   stakes: 0,
@@ -36,6 +46,7 @@ const EMPTY_DAY = (): MoneyDay => ({
   withdrawals: 0,
   prizes: 0,
   users: {},
+  modes: emptyModes(),
 });
 
 const dayKey = (iso: string | number | Date) => new Date(iso).toISOString().slice(0, 10);
@@ -69,7 +80,10 @@ export function flushMoneyDays() {
 function day(at: string): MoneyDay {
   const key = dayKey(at);
   const existing = live.days[key];
-  if (existing) return existing;
+  if (existing) {
+    if (!existing.modes) existing.modes = emptyModes();
+    return existing;
+  }
   const keys = Object.keys(live.days).sort();
   for (const old of keys.slice(0, Math.max(0, keys.length - 120))) delete live.days[old];
   const created = EMPTY_DAY();
@@ -105,6 +119,17 @@ export function trackHistoryMoney(userId: string, entry: HistoryEntry) {
   schedule();
 }
 
+/** Оборот/выплаты режима за сегодня: вызывается из единого `trackMode`. */
+export function trackModeMoney(mode: PlayMode, stake = 0, payout = 0) {
+  if (!PLAY_MODES.includes(mode)) return;
+  const bucket = day(new Date().toISOString());
+  if (!bucket.modes) bucket.modes = emptyModes();
+  const row = bucket.modes[mode] ?? (bucket.modes[mode] = { stake: 0, payout: 0 });
+  row.stake = Math.max(0, Math.round(row.stake + (Number(stake) || 0)));
+  row.payout = Math.max(0, Math.round(row.payout + (Number(payout) || 0)));
+  schedule();
+}
+
 /** День, начиная с которого данные полные (день запуска учёта отбрасываем). */
 export function moneyTrackingSince(): Date {
   const date = new Date(`${live.since}T00:00:00.000Z`);
@@ -115,6 +140,20 @@ export function moneyTrackingSince(): Date {
 export function trackedDay(key: string): MoneyDay | null {
   if (key <= live.since) return null;
   return live.days[key] ?? null;
+}
+
+/** Последние полные дни до сегодняшнего, по возрастанию даты. */
+export function recentTrackedDays(count: number): Array<{ key: string; day: MoneyDay }> {
+  const limit = Math.max(1, Math.min(31, Math.round(count) || 3));
+  const todayKey = today();
+  return Object.entries(live.days)
+    .filter(([key]) => key > live.since && key < todayKey)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-limit)
+    .map(([key, value]) => {
+      if (!value.modes) value.modes = emptyModes();
+      return { key, day: value };
+    });
 }
 
 export function trackedRange(fromMs: number, toMs: number) {
