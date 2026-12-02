@@ -176,7 +176,7 @@ async function main() {
   );
   check(
     'каталог: свои обложки поверх Steam',
-    cases.filter((entry) => entry.image.startsWith('/art/cases/')).length >= 16,
+    cases.filter((entry) => entry.image.startsWith('/art/cases/')).length >= 20,
     `${cases.filter((entry) => entry.image.startsWith('/art/cases/')).length} обложек`,
   );
   check(
