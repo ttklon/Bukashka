@@ -112,28 +112,22 @@ function Reel({
 
 /* ─────────────────────────── окно открытия ─────────────────────────── */
 
-/**
- * Честная арифметика одного открытия: сколько списали, сколько стоит дроп и
- * сколько вернётся на баланс при мгновенной продаже. Это снимает главный
- * вопрос «куда ушли деньги» без ещё одного экрана.
- */
 function MoneyTrail({ spent, gross, sellbackRate }: { spent: number; gross: number; sellbackRate: number }) {
   const sell = Math.round(gross * sellbackRate);
-  const net = sell - spent;
+  const mult = spent > 0 ? Math.round((gross / spent) * 10) / 10 : 0;
   return (
-    <div className="moneyTrail" aria-label="Разбор открытия">
+    <div className="moneyTrail" aria-label="Сводка дропа">
       <span>
-        билет <b className="moneyMinus">−{money(spent)}</b>
-      </span>
-      <span>
-        дроп <b className="moneyPlus">+{money(gross)}</b>
+        оценка скина <b className="moneyPlus">{money(gross)}</b>
       </span>
       <span>
-        на баланс <b>+{money(sell)}</b>
+        быстрый выкуп <b>+{money(sell)}</b>
       </span>
-      <span className={net >= 0 ? 'isUp' : 'isDown'}>
-        итог <b>{net >= 0 ? '+' : '−'}{money(Math.abs(net))}</b>
-      </span>
+      {gross > spent && mult >= 1.1 && (
+        <span className="isUp">
+          окуп <b>×{mult.toLocaleString('ru-RU')}</b>
+        </span>
+      )}
     </div>
   );
 }
@@ -595,28 +589,27 @@ function DemoOverlay({
 
 function CaseTransparency({
   data,
-  sellbackRate,
   onDemo,
 }: {
   data: CaseDetails;
-  sellbackRate: number;
+  sellbackRate?: number;
   onDemo: () => void;
 }) {
-  const nominal = data.price > 0 ? data.ev / data.price : 0;
-  const afterSale = nominal * sellbackRate;
   const top = [...data.contents].sort((left, right) => right.price - left.price).slice(0, 6);
   const odds = [...data.odds].sort((left, right) => right.chance - left.chance);
+  const maxDrop = top[0]?.price ?? 0;
+  const maxMult = data.price > 0 && maxDrop > 0 ? Math.max(1, Math.round((maxDrop / data.price) * 10) / 10) : 1;
 
   return (
-    <section className="caseChances" aria-label="Шансы и математика кейса">
+    <section className="caseChances" aria-label="Шансы редкостей и топ-дропы">
       <div className="caseChancesHead">
         <div>
-          <span className="caseKicker">без скрытых условий</span>
-          <h2>Шансы до покупки</h2>
-          <p>Вероятности зафиксированы в кейсе. Ниже — точный шанс и средний возврат, а не «до 100×».</p>
+          <span className="caseKicker">фиксированные веса HMAC-SHA256</span>
+          <h2>Редкости и главные трофеи кейса</h2>
+          <p>Точные шансы по тирам CS2 и шестёрка самых ценных скинов внутри этого кейса.</p>
         </div>
         <button className="btn btnSm caseDemoBtn" onClick={onDemo}>
-          <Dices size={15} /> Прокрутить бесплатно
+          <Dices size={15} /> Демо-прокрут бесплатно
         </button>
       </div>
 
@@ -633,25 +626,25 @@ function CaseTransparency({
       <div className="caseChancesBody">
         <div className="chanceMath">
           <div>
-            <span>Возврат до продажи</span>
-            <b>{percent(nominal)}</b>
-            <small>средняя стоимость дропа / цена кейса</small>
+            <span>Главный трофей</span>
+            <b>{money(maxDrop)}</b>
+            <small>до ×{maxMult.toLocaleString('ru-RU')} от цены открытия</small>
           </div>
           <div>
-            <span>Если продать сразу</span>
-            <b>{percent(afterSale)}</b>
-            <small>после комиссии продажи {percent(1 - sellbackRate)}</small>
+            <span>Скинов в пуле</span>
+            <b>{data.contents.length}</b>
+            <small>мгновенно на склад или в апгрейд</small>
           </div>
           <div>
-            <span>Средний дроп</span>
-            <b>{money(data.ev)}</b>
-            <small>при цене {money(data.price)} капель</small>
+            <span>Мульти-открытие</span>
+            <b>до ×5</b>
+            <small>синхронная прокрутка лент за раз</small>
           </div>
         </div>
 
         <div className="chanceTop">
           <div className="chanceTopHead">
-            <span>самые дорогие предметы</span>
+            <span>топ-скины кейса</span>
             <span>шанс</span>
             <span>цена</span>
           </div>

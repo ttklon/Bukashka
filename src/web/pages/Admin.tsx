@@ -9,6 +9,7 @@ import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { SupportMacros } from './SupportMacros.tsx';
 import { ErrorBoundary } from '../components/ErrorBoundary.tsx';
+import { AdminTreasuryPanel } from '../components/AdminTreasuryPanel.tsx';
 import { OwnerPnlPanel } from '../components/OwnerPnlPanel.tsx';
 import { ProfitGuardPanel } from '../components/ProfitGuardPanel.tsx';
 import type { OwnerPnlReport } from '../../shared/owner-pl.ts';
@@ -1335,6 +1336,15 @@ export function Admin() {
         ))}
         <span className="adminJumpHint">← →</span>
       </nav>
+
+      {token && (
+        <AdminTreasuryPanel
+          headers={adminHeaders(token)}
+          onApplied={() => {
+            void loadProfit(profitTests);
+          }}
+        />
+      )}
 
       {token && (
         <OwnerPnlPanel

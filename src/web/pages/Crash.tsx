@@ -401,11 +401,11 @@ export function Crash() {
             {outcome && (
               <div className="crashOverlay crashOverlayResult">
                 <Flame size={24} />
-                <b>{outcome.busted ? `Краш на ×${outcome.crashPoint.toFixed(2)}` : `Забрали ×${outcome.multiplier.toFixed(2)}`}</b>
+                <b>{outcome.busted ? `Стоп на ×${outcome.crashPoint.toFixed(2)}` : `Забрали ×${outcome.multiplier.toFixed(2)}`}</b>
                 <span>
                   {outcome.busted
-                    ? `чистый итог −${money(outcome.last.stake)}`
-                    : `чистый выигрыш +${money(Math.max(0, outcome.payout - outcome.last.stake))} (выплата ${money(outcome.payout)})`}
+                    ? 'новый раунд готов к запуску'
+                    : `выигрыш +${money(Math.max(0, outcome.payout - outcome.last.stake))} (всего ${money(outcome.payout)})`}
                 </span>
               </div>
             )}

@@ -447,12 +447,21 @@ export interface AuditEntry {
 
 export type BattleStatus = 'waiting' | 'finished' | 'cancelled';
 
+export interface BattleRoundSpec {
+  caseId: string;
+  caseName: string;
+  caseImage: string;
+  price: number;
+}
+
 export interface BattlePlayer {
   userId: string;
   name: string;
   avatar: string;
   value: number;
   item?: Item;
+  /** Все выбитые предметы по раундам серийного баттла (1..5 кейсов). */
+  roundDrops?: Item[];
   roll?: string;
 }
 
@@ -461,6 +470,8 @@ export interface Battle {
   caseId: string;
   caseName: string;
   caseImage: string;
+  /** Серия из 1..5 кейсов в одном баттле (первый кейс совпадает с caseId). */
+  rounds?: BattleRoundSpec[];
   price: number;
   seats: number;
   status: BattleStatus;
@@ -491,6 +502,7 @@ export interface DropEvent {
   userName: string;
   avatar: string;
   item: Item;
+  caseId?: string;
   caseName: string;
   /** Цена входа: нужна для множителя дропа в живой ленте. */
   casePrice?: number;

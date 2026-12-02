@@ -54,8 +54,9 @@ export function Vip() {
 
   return (
     <div className="container page vipPage" style={{ [ACCENT]: accent }}>
-      <section className="vipHero">
-        <div className="vipHeroCopy">
+      <section className="vipHero modeHeroBand">
+        <img className="modeHeroArt" src="/art/modes/vip-vault.jpg" alt="" loading="eager" decoding="async" />
+        <div className="vipHeroCopy modeHeroCopy">
           <span className="vipEyebrow">
             <Crown size={14} aria-hidden="true" />
             VIP-клуб

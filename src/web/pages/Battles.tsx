@@ -16,6 +16,7 @@ interface BattlePlayerView {
   avatar: string;
   isBot?: boolean;
   item: Item | null;
+  roundDrops?: Item[];
   value: number;
   roll: string | null;
 }
@@ -25,6 +26,8 @@ export interface BattleView {
   caseId: string;
   caseName: string;
   caseImage: string;
+  rounds?: { caseId: string; caseName: string; caseImage: string; price: number }[];
+  roundCount?: number;
   price: number;
   seats: number;
   rule?: 'high' | 'crazy';
@@ -73,11 +76,13 @@ function BattleResult({
   battle,
   viewerId,
   sellbackRate,
+  onRematch,
   onClose,
 }: {
   battle: BattleView;
   viewerId?: string | null;
   sellbackRate: number;
+  onRematch?: (battle: BattleView) => void;
   onClose: () => void;
 }) {
   const stepMs = battle.stepMs ?? 1600;
@@ -170,7 +175,8 @@ function BattleResult({
                       <span>
                         <b>{shortName(player.item.name)}</b>
                         <em>
-                          <DropGlyph size={10} /> {money(player.item.price)}
+                          <DropGlyph size={10} /> {money(player.value)}
+                          {(player.roundDrops?.length ?? 0) > 1 ? ` · ${player.roundDrops!.length} скина` : ''}
                         </em>
                       </span>
                     </span>
@@ -211,11 +217,22 @@ function BattleResult({
 
         <div className="modalActions">
           {battle.mine && <Link className="btn btnSm" to="/inventory">В инвентарь</Link>}
+          {state.done && onRematch && (
+            <button
+              className="btn btnSm"
+              onClick={() => {
+                onClose();
+                onRematch(battle);
+              }}
+            >
+              Повторить стол
+            </button>
+          )}
           <Link className="btn btnSm" to={`/battle/${battle.id}`}>
             Страница баттла
           </Link>
           <button className="btn btnGreen btnSm" onClick={onClose}>
-            {state.done ? 'Понятно' : 'Смотреть вскрытие'}
+            {state.done ? 'Продолжить' : 'Смотреть вскрытие'}
           </button>
         </div>
       </div>
@@ -229,6 +246,7 @@ export function Battles() {
   const [payload, setPayload] = useState<BattlesPayload | null>(null);
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [caseId, setCaseId] = useState('');
+  const [seriesIds, setSeriesIds] = useState<string[]>([]);
   const [seats, setSeats] = useState(2);
   const [rule, setRule] = useState<'high' | 'crazy'>('high');
   const [withBots, setWithBots] = useState(false);
@@ -287,6 +305,30 @@ export function Battles() {
     battle.startsAt ? Math.max(0, Math.ceil((new Date(battle.startsAt).getTime() - tick) / 1000)) : 0;
 
   const chosen = useMemo(() => cases.find((entry) => entry.id === caseId) ?? null, [cases, caseId]);
+  const activeSeries = useMemo(() => {
+    const ids = seriesIds.length > 0 ? seriesIds : chosen ? [chosen.id] : [];
+    return ids.map((id) => cases.find((entry) => entry.id === id)).filter((entry): entry is CaseSummary => Boolean(entry));
+  }, [cases, chosen, seriesIds]);
+  const totalSeriesPrice = useMemo(
+    () => activeSeries.reduce((sum, entry) => sum + entry.price, 0),
+    [activeSeries],
+  );
+
+  const addRound = () => {
+    if (!chosen) return;
+    setSeriesIds((prev) => {
+      const base = prev.length > 0 ? prev : [chosen.id];
+      if (base.length >= 5) return base;
+      return [...base, chosen.id];
+    });
+  };
+
+  const removeRoundAt = (idx: number) => {
+    setSeriesIds((prev) => {
+      const next = prev.filter((_, i) => i !== idx);
+      return next;
+    });
+  };
 
   const act = async (key: string, path: string, body?: unknown) => {
     setBusy(key);
@@ -305,9 +347,11 @@ export function Battles() {
 
   const create = async () => {
     if (!user) return setAuthOpen(true);
-    if (!chosen) return;
+    if (activeSeries.length === 0) return;
+    const caseIds = activeSeries.map((entry) => entry.id);
     const created = await act('create', '/api/battles', {
-      caseId: chosen.id,
+      caseId: caseIds[0],
+      caseIds,
       seats,
       rule,
       withBots,
@@ -316,7 +360,7 @@ export function Battles() {
     });
     if (!created) return;
     if (withBots) {
-      toast('Баттл с ботами запущен', 'ok');
+      toast(`Серия из ${caseIds.length} р. с ботами запущена!`, 'ok');
     } else if (created.visibility === 'private') {
       setInviteCode(created.code);
       setJoinCode(created.code ?? '');
@@ -325,6 +369,22 @@ export function Battles() {
     } else {
       toast(`Лобби на ${seats} создано — зовите соперников или вызовите бота`, 'ok');
     }
+  };
+
+  const rematch = async (prevBattle: BattleView) => {
+    if (!user) return setAuthOpen(true);
+    const caseIds =
+      prevBattle.rounds && prevBattle.rounds.length > 0
+        ? prevBattle.rounds.map((r) => r.caseId)
+        : [prevBattle.caseId];
+    await act('create', '/api/battles', {
+      caseId: caseIds[0],
+      caseIds,
+      seats: prevBattle.seats,
+      rule: prevBattle.rule ?? 'high',
+      withBots: true,
+      visibility: 'public',
+    });
   };
 
   const summonBots = async (battle: BattleView) => {
@@ -375,15 +435,15 @@ export function Battles() {
   return (
     <div className="container page battlesPage">
       <section className="battleHero modeHeroBand">
-        <img className="modeHeroArt" src="/art/modes/bot-arena.jpg" alt="" loading="eager" decoding="async" />
+        <img className="modeHeroArt" src="/art/modes/multi-battle.jpg" alt="" loading="eager" decoding="async" />
         <div className="modeHeroCopy">
           <span className="eyebrow">
-            <Swords size={14} /> Баттлы кейсов · Живые дуэли и Боты арены
+            <Swords size={14} /> Мульти-кейс Баттлы · До 5 раундов · Боты 24/7
           </span>
-          <h1>Один кейс — весь банк победителю</h1>
+          <h1>Собери серию до 5 кейсов — забери весь банк стола</h1>
           <p>
-            2–4 участника синхронно вскрывают один кейс. В классике забирает самый дорогой дроп, в <b>Крейзи</b> — самый
-            дешёвый. Не хочешь ждать лобби — вызывай ботов в один клик.
+            От 2 до 4 участников синхронно вскрывают от 1 до 5 кейсов подряд. В классике банк забирает максимальная
+            сумма дропа, в <b>Крейзи</b> — минимальная. Нет желания ждать — сажай за стол ботов в один клик.
           </p>
         </div>
         <div className="battleHeroStats">
@@ -397,22 +457,57 @@ export function Battles() {
           </div>
           <div>
             <span>Боты арены</span>
-            <b>Онлайн 24/7</b>
+            <b>Мгновенно</b>
           </div>
         </div>
       </section>
 
       <section className="battleCreate" aria-label="Создать баттл">
-        <label className="battleField">
-          <span>Кейс</span>
-          <select value={caseId} onChange={(event) => setCaseId(event.target.value)}>
-            {cases.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name} · {money(entry.price)} капель
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="battleField battleSeriesField">
+          <span>Кейсы в серии ({activeSeries.length}/5)</span>
+          <div className="battleSeriesRow">
+            <select
+              value={caseId}
+              onChange={(event) => {
+                const nextId = event.target.value;
+                setCaseId(nextId);
+                setSeriesIds((prev) => (prev.length <= 1 ? [nextId] : prev));
+              }}
+            >
+              {cases.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.name} · {money(entry.price)}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btnSm"
+              onClick={addRound}
+              disabled={!chosen || activeSeries.length >= 5}
+              title="Добавить ещё один раунд с этим кейсом (до 5 раундов)"
+            >
+              + Раунд
+            </button>
+          </div>
+          {activeSeries.length > 1 && (
+            <div className="battleRoundTray" aria-label="Раунды серии">
+              {activeSeries.map((entry, idx) => (
+                <button
+                  key={`${entry.id}-${idx}`}
+                  type="button"
+                  className="battleRoundChip"
+                  onClick={() => removeRoundAt(idx)}
+                  title="Убрать раунд"
+                >
+                  <img src={entry.image} alt="" />
+                  <span>Р{idx + 1}: {entry.name}</span>
+                  <X size={11} />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="battleField">
           <span>Формат</span>
@@ -505,14 +600,14 @@ export function Battles() {
         </div>
 
         <div className="battleField battleCostField">
-          <span>Ставка</span>
+          <span>Ставка ({activeSeries.length} р.)</span>
           <b className="battleCost">
-            <DropGlyph size={14} /> {chosen ? money(chosen.price) : '—'}
+            <DropGlyph size={14} /> {activeSeries.length > 0 ? money(totalSeriesPrice) : '—'}
           </b>
           <em>{seatsWord(seats)}</em>
         </div>
 
-        <button className="btn btnGreen battleCreateBtn" onClick={create} disabled={!chosen || busy !== null}>
+        <button className="btn btnGreen battleCreateBtn" onClick={create} disabled={activeSeries.length === 0 || busy !== null}>
           {user
             ? busy === 'create'
               ? 'Запускаем…'
@@ -714,6 +809,7 @@ export function Battles() {
           battle={result}
           viewerId={user?.id}
           sellbackRate={economy.sellbackRate}
+          onRematch={(prev) => void rematch(prev)}
           onClose={() => setResult(null)}
         />
       )}

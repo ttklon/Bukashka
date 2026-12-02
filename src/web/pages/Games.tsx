@@ -158,7 +158,6 @@ export function Games() {
 
       <div className="gamesGrid">
         {GAMES.map((game) => {
-          const value = game.returnPct?.(stats);
           return (
             <Link
               className="gameHubCard gameHubCardVisual"
@@ -175,8 +174,7 @@ export function Games() {
                 <p>{game.text}</p>
                 <span className="gameHubMeta">
                   {game.limits && <em>{game.limits(stats)} капель</em>}
-                  {value !== undefined && <em className="gameHubRtp">RTP {Math.round(value * 100)}%</em>}
-                  <i>Открыть →</i>
+                  <i>Играть →</i>
                 </span>
               </div>
             </Link>

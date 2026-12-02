@@ -1,15 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Backpack, Bell, Boxes, ChevronDown, Crown, Flame, Gamepad2, Layers, LogIn, Plus, Search, ShieldCheck, Swords, Trophy, X } from 'lucide-react';
+import { Backpack, Bell, Boxes, ChevronDown, Crown, Flame, Gamepad2, Layers, LogIn, Plus, Search, Settings, ShieldCheck, Swords, Trophy, Volume2, VolumeX, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api, ApiError } from './lib/api.ts';
-import { useFeed } from './lib/feed.ts';
 import { useApp } from './state.tsx';
 import { Coins, DropGlyph } from './components/Coins.tsx';
 import type { CaseSummary, Item, NotificationItem } from '../shared/types.ts';
 import { useCountUp } from './lib/useCountUp.ts';
 import { getVolume, setVolume } from './lib/sound.ts';
-import { Sidebar } from './components/Sidebar.tsx';
 import { LiveTicker } from './components/LiveTicker.tsx';
 import { WalletMenu } from './components/WalletMenu.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
@@ -67,7 +65,7 @@ function initials(name: string) {
 /* ─────────────────────────── верхняя панель ─────────────────────────── */
 
 function Header() {
-  const { user, setAuthOpen, setDepositOpen } = useApp();
+  const { user, muted, toggleMuted, setAuthOpen, setDepositOpen, setSettingsOpen } = useApp();
   const [searchOpen, setSearchOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
@@ -233,8 +231,23 @@ function Header() {
                 <Plus size={14} />
                 Пополнить
               </button>
+              <Link to="/inventory" className="iconBtn" aria-label="Склад скинов" title="Склад скинов">
+                <Backpack size={17} />
+              </Link>
               <button className="iconBtn searchBtn" onClick={() => setSearchOpen(true)} aria-label="Поиск (Ctrl+K)">
                 <Search size={17} />
+              </button>
+              <button
+                className="iconBtn"
+                onClick={toggleMuted}
+                aria-pressed={!muted}
+                aria-label={muted ? 'Включить звук' : 'Выключить звук'}
+                title={muted ? 'Включить звук' : 'Выключить звук'}
+              >
+                {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              </button>
+              <button className="iconBtn" onClick={() => setSettingsOpen(true)} aria-label="Настройки" title="Настройки">
+                <Settings size={16} />
               </button>
               <NotificationBell />
               <Link to="/profile" className="iconBtn" aria-label={`Профиль ${user.name}`} title={`Профиль ${user.name}`}>
@@ -251,6 +264,15 @@ function Header() {
             <>
               <button className="iconBtn searchBtn" onClick={() => setSearchOpen(true)} aria-label="Поиск (Ctrl+K)">
                 <Search size={17} />
+              </button>
+              <button
+                className="iconBtn"
+                onClick={toggleMuted}
+                aria-pressed={!muted}
+                aria-label={muted ? 'Включить звук' : 'Выключить звук'}
+                title={muted ? 'Включить звук' : 'Выключить звук'}
+              >
+                {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
               </button>
               <button className="btn btnGreen btnSm" onClick={() => setAuthOpen(true)}>
                 <LogIn size={15} />
@@ -479,36 +501,6 @@ function NotificationBell() {
   );
 }
 
-/* ─────────────────────────── лента на мобильном ─────────────────────────── */
-
-function FeedStrip() {
-  const drops = useFeed(14);
-  if (drops.length === 0) return null;
-  return (
-    <div className="feedStrip" aria-label="Последние дропы">
-      <span className="feedStripLabel">
-        <span className="dot" aria-hidden="true" />
-        Лента
-      </span>
-      <div className="feedStripList">
-        {drops.map((drop) => (
-          <div className="feedStripItem" key={drop.id} style={{ ['--tier' as string]: RARITY_TINT[drop.item.rarity] }}>
-            <img src={drop.item.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
-            <span>{shortName(drop.item.name)}</span>
-            <b>
-              <DropGlyph size={10} />
-              {money(drop.item.price)}
-              {drop.casePrice && drop.casePrice > 0 ? (
-                <em>×{Math.max(0.1, Math.round((drop.item.price / drop.casePrice) * 10) / 10).toLocaleString('ru-RU')}</em>
-              ) : null}
-            </b>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 /* ─────────────────────────── мобильные табы ─────────────────────────── */
 
 function TabBar() {
@@ -679,7 +671,7 @@ function AuthModal() {
           <>
             <div className="divider">стенд предпросмотра</div>
             <button className="btn btnGreen btnBlock" onClick={() => void devLogin()} disabled={!ageConfirmed}>
-              Быстрый вход на стенд (+500 капель)
+              Демо-вход в 1 клик
             </button>
           </>
         )}
@@ -1056,11 +1048,9 @@ export function App() {
     );
   }
   return (
-    <div className="appShell">
-      <Sidebar />
+    <div className="appShell appShellUnified">
       <div className="appColumn">
         <Header />
-        <FeedStrip />
         <main id="main">
           {user?.blocked && (
             <div className="container">

@@ -80,9 +80,8 @@ export function Contract() {
           <span className="eyebrow">Контракт</span>
           <h1>Один крупный скин из нескольких</h1>
           <p>
-            От {MIN_ITEMS} до {MAX_ITEMS} предметов из инвентаря превращаются в один скин в вилке{' '}
-            {Math.round(BAND_LOW * 100)}–{Math.round(BAND_HIGH * 100)}% от суммы набора (средний возврат{' '}
-            {Math.round(BAND_MEAN * 100)}%).
+            От {MIN_ITEMS} до {MAX_ITEMS} предметов со склада объединяются в один скин из каталога CS2 стоимостью до{' '}
+            <b>×{BAND_HIGH.toLocaleString('ru-RU')}</b> от суммы набора.
           </p>
         </div>
         <Link className="btn btnSm" to="/fair">

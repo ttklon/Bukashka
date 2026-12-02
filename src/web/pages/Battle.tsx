@@ -239,7 +239,8 @@ export function Battle({ id }: { id: string }) {
                       <span>
                         <b>{shortName(player.item.name)}</b>
                         <em>
-                          <DropGlyph size={11} /> {money(player.item.price)}
+                          <DropGlyph size={11} /> {money(player.value)}
+                          {(player.roundDrops?.length ?? 0) > 1 ? ` · ${player.roundDrops!.length} скина` : ''}
                         </em>
                       </span>
                     </div>

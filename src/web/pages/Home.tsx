@@ -171,7 +171,7 @@ export function Home() {
               <span className="flashLiveBadge">
                 <Flame size={13} /> Горячая ротация · {flashTimer}
               </span>
-              <span className="arenaMetaPill">{cases.length || 42} кейса · 2 508 скинов · выкуп 90%</span>
+              <span className="arenaMetaPill">{cases.length || 42} кейса · 2 508 скинов CS2 · вывод в Steam</span>
             </div>
             <h1>Открывай редкие коллекции CS2, рубись с ботами и меняй дроп на нужный скин</h1>
             <div className="arenaBannerActions">
@@ -192,7 +192,7 @@ export function Home() {
               )}
               {!user ? (
                 <button className="btn" onClick={() => setAuthOpen(true)}>
-                  Войти и забрать +500
+                  Войти и открыть кейс
                 </button>
               ) : (
                 <Link className="btn" to="/daily">

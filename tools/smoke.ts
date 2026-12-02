@@ -1520,6 +1520,65 @@ async function main() {
     skip('обменник скинов', 'нет исходного предмета или цели');
   }
 
+  // ─────────────────────────── P36: серийные мульти-кейс баттлы + казна владельца ───────────────────────────
+  await p35Actor.client.post('/api/wallet/demo-topup', { amount: 2500 });
+  const multiBattle = await p35Actor.client.post<{
+    battle?: BattleView & { totalValue?: number; roundCount?: number; players?: { roundDrops?: unknown[] }[] };
+  }>('/api/battles', {
+    caseIds: [cheapest.id, cheapest.id, cheapest.id],
+    seats: 2,
+    rule: 'high',
+    withBots: true,
+  });
+  check(
+    'баттлы: серия из 3 кейсов за один стол (multi-round)',
+    multiBattle.status === 200 &&
+      multiBattle.data.battle?.status === 'finished' &&
+      multiBattle.data.battle?.roundCount === 3 &&
+      (multiBattle.data.battle?.players?.[0]?.roundDrops?.length ?? 0) === 3,
+    `раундов ${multiBattle.data.battle?.roundCount ?? '?'} · банк ${multiBattle.data.battle?.totalValue ?? '?'}`,
+  );
+
+  const feedCheck = await p35Actor.client.get<{ drops?: { caseId?: string }[] }>('/api/feed');
+  check(
+    'живая лента: прямая привязка caseId для клика в кейс',
+    feedCheck.status === 200 && (feedCheck.data.drops ?? []).some((d) => Boolean(d.caseId)),
+    `дропов в ленте ${feedCheck.data.drops?.length ?? 0}`,
+  );
+
+  if (ADMIN_TOKEN) {
+    const treasuryRes = await new Client().get<{
+      simulation?: { guaranteedPositive?: boolean; netOwnerCashProfitRub?: number };
+      presets?: { id: string }[];
+    }>('/api/admin/treasury?deposits=500000', { 'x-admin-token': ADMIN_TOKEN });
+    check(
+      'казна владельца: /api/admin/treasury и симулятор прибыли',
+      treasuryRes.status === 200 &&
+        treasuryRes.data.simulation?.guaranteedPositive === true &&
+        (treasuryRes.data.presets?.length ?? 0) === 3,
+      `чистая прибыль с 500k = +${treasuryRes.data.simulation?.netOwnerCashProfitRub ?? '?'} ₽`,
+    );
+
+    const presetBalanced = await new Client().post<{ economy?: { targetRtp?: number } }>(
+      '/api/admin/treasury/preset',
+      { presetId: 'balanced' },
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    const presetRestore = await new Client().post<{ economy?: { targetRtp?: number } }>(
+      '/api/admin/treasury/preset',
+      { presetId: 'streamer' },
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'казна владельца: переключение пресета маржи в 1 клик',
+      presetBalanced.status === 200 &&
+        Math.abs((presetBalanced.data.economy?.targetRtp ?? 0) - 0.91) < 0.001 &&
+        presetRestore.status === 200 &&
+        Math.abs((presetRestore.data.economy?.targetRtp ?? 0) - 0.94) < 0.001,
+      `91% → возврат 94%`,
+    );
+  }
+
   const failed = results.filter((entry) => !entry.ok);
   console.log(`\nИтого: ${results.length - failed.length}/${results.length} проверок пройдено`);
   if (failed.length > 0) {

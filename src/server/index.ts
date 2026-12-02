@@ -75,6 +75,12 @@ import { computeOwnerUnitEconomics, TICKET_SPACE } from '../shared/round-math.ts
 import { buildFlashSchedule, type FlashDeal, type FlashSchedule } from '../shared/flash-sale.ts';
 import { CHANGER_MAX_ITEMS, quoteSkinExchange } from '../shared/skin-changer.ts';
 import { evaluateProfitValve } from '../shared/profit-valve.ts';
+import {
+  evaluateWithdrawalShield,
+  simulateOwnerCashflow,
+  YIELD_PRESETS,
+  type YieldPresetId,
+} from '../shared/treasury-engine.ts';
 import { csvCell, csvText } from '../shared/csv.ts';
 import type { PublicProfileView } from '../shared/public-profile.ts';
 import type { PublicStatus, ServiceComponent } from '../shared/status.ts';
@@ -3773,6 +3779,7 @@ app.post('/api/cases/:id/open', async (req, reply) => {
     userName: user.name,
     avatar: user.avatar,
     item: prize,
+    caseId: record.id,
     caseName: record.name,
     casePrice: price,
     at: inventoryItem.obtainedAt,
@@ -3861,6 +3868,7 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
       userName: user.name,
       avatar: user.avatar,
       item: prize,
+      caseId: record.id,
       caseName: record.name,
       casePrice: price,
       at: inventoryItem.obtainedAt,
@@ -4393,20 +4401,83 @@ function validateWithdrawalSelection(
   return true;
 }
 
+function currentHouseCashPool(): {
+  realDepositsRub: number;
+  completedWithdrawCatalogRub: number;
+  estimatedWholesaleCostRub: number;
+  netCashPoolRub: number;
+  shieldHeldCount: number;
+} {
+  let realDepositsRub = 0;
+  let completedWithdrawCatalogRub = 0;
+  let shieldHeldCount = 0;
+  for (const account of allUsers()) {
+    const isTest = isTestAccountName(account.name) || account.steamId === null;
+    for (const w of account.withdrawals ?? []) {
+      if (w.status === 'hold' && (w.note ?? '').startsWith('Щит казны:')) {
+        shieldHeldCount += 1;
+      }
+      if (!isTest && w.status === 'done') {
+        completedWithdrawCatalogRub += withdrawalValue(w);
+      }
+    }
+    if (!isTest) {
+      realDepositsRub += Math.max(0, Math.round(account.depositedTotal ?? 0));
+    }
+  }
+  const estimatedWholesaleCostRub = Math.round(completedWithdrawCatalogRub * 0.78);
+  const netCashPoolRub = realDepositsRub - estimatedWholesaleCostRub;
+  return {
+    realDepositsRub,
+    completedWithdrawCatalogRub,
+    estimatedWholesaleCostRub,
+    netCashPoolRub,
+    shieldHeldCount,
+  };
+}
+
 function createWithdrawal(user: User, entries: InventoryItem[]): ActiveWithdrawal {
   const sorted = [...entries].sort((a, b) => b.item.price - a.item.price);
   const total = sorted.reduce((sum, entry) => sum + entry.item.price, 0);
   const best = sorted[0]!;
   const now = new Date().toISOString();
+  const withdrawnDone = (user.withdrawals ?? [])
+    .filter((w) => w.status === 'done' || w.status === 'sent')
+    .reduce((sum, w) => sum + withdrawalValue(w), 0);
+  const bonusReceived = (user.history ?? [])
+    .filter((h) => h.kind === 'bonus' && h.value > 0)
+    .reduce((sum, h) => sum + h.value, 0);
+  const treasuryPool = currentHouseCashPool();
+  const shield = evaluateWithdrawalShield({
+    requestValue: total,
+    depositedTotal: user.depositedTotal ?? 0,
+    wageredTotal: user.stats?.spent ?? 0,
+    withdrawnDone,
+    bonusReceived,
+    netHouseCashPool: treasuryPool.netCashPoolRub,
+  });
+
   const request: ActiveWithdrawal = {
     id: randomUUID(),
     item: best,
     items: sorted,
-    status: 'pending',
+    status: shield.autoHold ? 'hold' : 'pending',
+    holdReason: shield.autoHold && shield.holdReason ? shield.holdReason : undefined,
+    note: shield.autoHold && shield.note ? shield.note : undefined,
     createdAt: now,
     updatedAt: now,
     tradeUrl: user.tradeUrl,
   };
+  if (shield.autoHold) {
+    addAudit({
+      id: randomUUID(),
+      at: now,
+      actor: 'system',
+      action: 'treasury_shield_hold',
+      target: request.id.slice(0, 8),
+      detail: `${user.name} · ${total} капель · ${shield.code}`,
+    });
+  }
   const uids = new Set(sorted.map((entry) => entry.uid));
   user.inventory = user.inventory.filter((item) => !uids.has(item.uid));
   user.withdrawals.unshift(request);
@@ -4650,11 +4721,29 @@ const HOUSE_BOT_POOL = [
 /** Клиент видит сид только после завершения — до этого только его хеш. */
 function publicBattle(battle: Battle, viewerId?: string) {
   const finished = battle.status !== 'waiting';
+  const rounds =
+    Array.isArray(battle.rounds) && battle.rounds.length > 0
+      ? battle.rounds.map((r) => ({
+          caseId: r.caseId,
+          caseName: r.caseName,
+          caseImage: CASE_ART_OVERRIDES[r.caseId] ?? r.caseImage,
+          price: r.price,
+        }))
+      : [
+          {
+            caseId: battle.caseId,
+            caseName: battle.caseName,
+            caseImage: CASE_ART_OVERRIDES[battle.caseId] ?? battle.caseImage,
+            price: battle.price,
+          },
+        ];
   return {
     id: battle.id,
     caseId: battle.caseId,
     caseName: battle.caseName,
     caseImage: CASE_ART_OVERRIDES[battle.caseId] ?? battle.caseImage,
+    rounds,
+    roundCount: rounds.length,
     price: battle.price,
     seats: battle.seats,
     rule: battle.rule === 'crazy' ? 'crazy' : 'high',
@@ -4678,27 +4767,42 @@ function publicBattle(battle: Battle, viewerId?: string) {
       avatar: player.avatar,
       isBot: player.userId.startsWith('bot:'),
       item: player.item ?? null,
+      roundDrops: player.roundDrops ?? (player.item ? [player.item] : []),
       value: player.value,
       roll: player.roll ?? null,
     })),
   };
 }
 
-/** Победитель забирает все скины баттла; при равной сумме решает старший ролл. */
+/** Победитель забирает все скины всех раундов баттла; при равной сумме решает старший ролл. */
 function settleBattle(battle: Battle) {
-  const record = rawCase(battle.caseId);
-  if (!record) {
+  const roundSpecs =
+    Array.isArray(battle.rounds) && battle.rounds.length > 0
+      ? battle.rounds
+      : [{ caseId: battle.caseId, caseName: battle.caseName, caseImage: battle.caseImage, price: battle.price }];
+  const roundRecords = roundSpecs.map((spec) => rawCase(spec.caseId));
+  if (roundRecords.some((rec) => !rec)) {
     battle.status = 'cancelled';
     saveBattle(battle);
     return;
   }
   const seed = battle.seed!;
   battle.players.forEach((player, index) => {
-    const roll = provableRoll(seed, battle.id, index, record.id);
-    const item = drawItem(record, roll, hexToUnit(roll, 2));
-    player.item = item;
-    player.value = item.price;
-    player.roll = roll;
+    const drops: NonNullable<typeof player.item>[] = [];
+    let firstRoll = '';
+    roundRecords.forEach((rec, rIdx) => {
+      const record = rec!;
+      const tag = roundRecords.length === 1 ? record.id : `${record.id}:r${rIdx}`;
+      const roll = provableRoll(seed, battle.id, index, tag);
+      if (rIdx === 0) firstRoll = roll;
+      const item = drawItem(record, roll, hexToUnit(roll, 2));
+      drops.push(item);
+    });
+    const bestDrop = [...drops].sort((a, b) => b.price - a.price)[0]!;
+    player.roundDrops = drops;
+    player.item = bestDrop;
+    player.value = drops.reduce((sum, d) => sum + d.price, 0);
+    player.roll = firstRoll;
   });
   const isCrazy = battle.rule === 'crazy';
   const winner = battle.players.reduce((best, player) => {
@@ -4721,23 +4825,26 @@ function settleBattle(battle: Battle) {
   const owner = userById(winner.userId);
   if (owner) {
     for (const player of battle.players) {
-      if (!player.item) continue;
-      const uid = randomUUID();
-      owner.inventory.unshift({
-        uid,
-        item: player.item,
-        caseId: battle.caseId,
-        caseName: battle.caseName,
-        obtainedAt: battle.finishedAt,
-      });
-      addHistory(owner, {
-        id: uid,
-        kind: 'battle',
-        title: `баттл: ${battle.caseName}`,
-        item: player.item,
-        value: player.item.price,
-        at: battle.finishedAt,
-        detail: player.userId === winner.userId ? 'мой скин' : `скин ${player.name}`,
+      const drops = player.roundDrops && player.roundDrops.length > 0 ? player.roundDrops : player.item ? [player.item] : [];
+      drops.forEach((dropItem, rIdx) => {
+        const spec = roundSpecs[rIdx] ?? roundSpecs[0]!;
+        const uid = randomUUID();
+        owner.inventory.unshift({
+          uid,
+          item: dropItem,
+          caseId: spec.caseId,
+          caseName: spec.caseName,
+          obtainedAt: battle.finishedAt!,
+        });
+        addHistory(owner, {
+          id: uid,
+          kind: 'battle',
+          title: `баттл: ${battle.caseName}`,
+          item: dropItem,
+          value: dropItem.price,
+          at: battle.finishedAt!,
+          detail: player.userId === winner.userId ? 'мой скин' : `скин ${player.name}`,
+        });
       });
     }
     owner.stats.won += battle.totalValue;
@@ -4767,6 +4874,7 @@ function settleBattle(battle: Battle) {
       userName: player.name,
       avatar: player.avatar,
       item: player.item,
+      caseId: battle.caseId,
       caseName: `${battle.caseName} · баттл`,
       casePrice: battle.price,
       at: new Date().toISOString(),
@@ -4843,14 +4951,33 @@ app.post('/api/battles', async (req, reply) => {
   }
   const body = (req.body ?? {}) as {
     caseId?: string;
+    caseIds?: string[];
     seats?: number;
     visibility?: string;
     password?: string;
     rule?: string;
     withBots?: boolean;
   };
-  const record = rawCase(String(body.caseId ?? ''));
-  if (!record) return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  const requestedIds =
+    Array.isArray(body.caseIds) && body.caseIds.length > 0
+      ? body.caseIds.map((id) => String(id).trim()).filter(Boolean)
+      : body.caseId
+        ? [String(body.caseId).trim()]
+        : [];
+  if (requestedIds.length < 1 || requestedIds.length > 5) {
+    return reply.status(400).send({ error: 'В одном баттле от 1 до 5 кейсов', code: 'bad_rounds' });
+  }
+  const roundRecords = requestedIds.map((id) => rawCase(id));
+  if (roundRecords.some((rec) => !rec)) {
+    return reply.status(404).send({ error: 'Кейс не найден', code: 'not_found' });
+  }
+  const record = roundRecords[0]!;
+  const rounds = roundRecords.map((rec) => ({
+    caseId: rec!.id,
+    caseName: rec!.name,
+    caseImage: CASE_ART_OVERRIDES[rec!.id] ?? rec!.image,
+    price: effectiveCasePrice(rec!),
+  }));
   const seats = Math.round(Number(body.seats));
   if (!BATTLE_SEATS.includes(seats as 2 | 3 | 4)) {
     return reply.status(400).send({ error: 'Мест может быть 2, 3 или 4', code: 'bad_seats' });
@@ -4870,13 +4997,15 @@ app.post('/api/battles', async (req, reply) => {
   if (openOwn.length >= BATTLE_OPEN_LIMIT) {
     return reply.status(409).send({ error: 'У вас уже 3 открытых лобби', code: 'too_many_battles' });
   }
-  const price = effectiveCasePrice(record);
+  const price = rounds.reduce((sum, r) => sum + r.price, 0);
+  const battleTitle =
+    rounds.length > 1 ? `${record.name} + ещё ${rounds.length - 1} (${rounds.length} р.)` : record.name;
   if (!guardPlay(user, reply, price)) return;
   if (user.balance < price) {
     return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
   }
 
-  applyBalance(user, -price, 'battle', `баттл: ${record.name}`);
+  applyBalance(user, -price, 'battle', `баттл: ${battleTitle}`);
   user.stats.spent += price;
   trackMode(user, 'battles', price, 0);
   recordWager(user, price);
@@ -4886,8 +5015,9 @@ app.post('/api/battles', async (req, reply) => {
   const battle: Battle = {
     id: randomUUID(),
     caseId: record.id,
-    caseName: record.name,
+    caseName: battleTitle,
     caseImage: CASE_ART_OVERRIDES[record.id] ?? record.image,
+    rounds,
     price,
     seats,
     rule,
@@ -7516,6 +7646,85 @@ function economyAdminPayload() {
 app.get('/api/admin/economy', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   return economyAdminPayload();
+});
+
+function buildTreasuryAdminPayload(customDepositsRub?: number, customDiscount?: number) {
+  const eco = economy();
+  const pool = currentHouseCashPool();
+  const depositsBase = customDepositsRub ?? 500_000;
+  const discount = customDiscount ?? 0.22;
+  const simulation = simulateOwnerCashflow({
+    monthlyDepositsRub: depositsBase,
+    targetRtp: eco.targetRtp,
+    sellbackRate: eco.sellbackRate,
+    marketWholesaleDiscount: discount,
+    bonusBudgetCapPct: eco.bonusBudgetCapPct,
+  });
+  const activePreset = (Object.values(YIELD_PRESETS).find(
+    (p) =>
+      Math.abs((p.patch.targetRtp ?? 0) - eco.targetRtp) < 0.004 &&
+      Math.abs((p.patch.sellbackRate ?? 0) - eco.sellbackRate) < 0.006,
+  )?.id ?? null) as YieldPresetId | null;
+
+  return {
+    pool,
+    activePreset,
+    presets: Object.values(YIELD_PRESETS).map((preset) => ({
+      id: preset.id,
+      title: preset.title,
+      subtitle: preset.subtitle,
+      targetRtp: preset.patch.targetRtp,
+      sellbackRate: preset.patch.sellbackRate,
+      changerEdge: preset.patch.changerEdge,
+      projectedPer500k: simulateOwnerCashflow({
+        monthlyDepositsRub: 500_000,
+        targetRtp: preset.patch.targetRtp ?? eco.targetRtp,
+        sellbackRate: preset.patch.sellbackRate ?? eco.sellbackRate,
+        marketWholesaleDiscount: discount,
+        bonusBudgetCapPct: preset.patch.bonusBudgetCapPct ?? eco.bonusBudgetCapPct,
+      }),
+    })),
+    simulation,
+    economy: eco,
+    profitValve: currentProfitValve(),
+  };
+}
+
+app.get('/api/admin/treasury', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const q = req.query as { deposits?: string; discount?: string };
+  const deposits = q.deposits ? Number(q.deposits) : undefined;
+  const discount = q.discount ? Number(q.discount) : undefined;
+  return buildTreasuryAdminPayload(deposits, discount);
+});
+
+app.post('/api/admin/treasury/preset', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { presetId?: string };
+  const presetId = String(body.presetId ?? '') as YieldPresetId;
+  const preset = YIELD_PRESETS[presetId];
+  if (!preset) {
+    return reply.status(400).send({ error: 'Неизвестный пресет доходности', code: 'bad_preset' });
+  }
+  const merged = {
+    ...economy(),
+    ...preset.patch,
+    updatedAt: new Date().toISOString(),
+    updatedBy: `preset:${preset.id}`,
+  };
+  const normalized = normalizeEconomyConfig(merged);
+  counters.economyUpdates += 1;
+  economyConfig = normalized.config;
+  saveSetting('economy', economyConfig);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'admin',
+    action: 'treasury_preset_applied',
+    target: preset.id,
+    detail: `${preset.title} · RTP ${Math.round(economyConfig.targetRtp * 100)}% · выкуп ${Math.round(economyConfig.sellbackRate * 100)}%`,
+  });
+  return { ok: true, ...buildTreasuryAdminPayload() };
 });
 
 /**

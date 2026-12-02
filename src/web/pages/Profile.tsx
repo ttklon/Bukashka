@@ -625,20 +625,13 @@ export function Profile() {
                 <b>{user.limits.dailySpend > 0 ? money(user.limits.dailySpend) : 'не задан'}</b>
               </li>
               <li>
-                <span>Лимит проигрыша</span>
-                <b>{user.limits.dailyLoss > 0 ? money(user.limits.dailyLoss) : 'не задан'}</b>
-              </li>
-              <li>
-                <span>Пауза</span>
+                <span>Тайм-аут</span>
                 <b>{user.limits.selfExclusionUntil ? dateRu(user.limits.selfExclusionUntil) : 'нет'}</b>
               </li>
             </ul>
             <div className="profileSafetyActions">
-              <Link className="btn btnSm" to="/inventory">
-                Настроить лимиты
-              </Link>
               <a className="btn btnSm" href="/api/me/export.csv" download>
-                <Download size={13} /> CSV
+                <Download size={13} /> Выписка CSV
               </a>
             </div>
             <div className={`profilePublic ${publicOn ? 'isOn' : ''}`}>
@@ -717,8 +710,7 @@ export function Profile() {
       <div className="profileFoot">
         <DropGlyph size={14} aria-hidden="true" />
         <span>
-          Капли — внутренняя валюта, вывод только скинами. Если игра перестала приносить удовольствие, сделайте
-          паузу: <Link to="/legal">правила и ответственная игра</Link>.
+          Вывод предметов в Steam по Trade URL · <Link to="/legal">правила платформы</Link>.
         </span>
       </div>
     </div>

@@ -947,27 +947,20 @@ export function Inventory() {
         </p>
       </section>
 
-      <section className="section rgPanel">
-        <div className="historyHead">
-          <h2 className="sectionTitle">Ответственная игра</h2>
-          <span className="rgStatus">{excluded ? 'пауза активна' : 'лимиты работают'}</span>
-        </div>
+      <details className="section rgPanel rgCollapsedDrawer">
+        <summary className="rgDrawerSummary">
+          <span>Лимиты, пауза аккаунта и выгрузка данных</span>
+          <span className="rgStatus">{excluded ? 'пауза активна' : 'открыть'}</span>
+        </summary>
 
         {excluded && excludedUntil ? (
           <p className="rgCallout">
-            Пауза до {excludedUntil.toLocaleDateString('ru-RU')}. Открытия кейсов, апгрейды, раскладки и пополнения
-            заблокированы — снять паузу досрочно нельзя.
+            Пауза активна до {excludedUntil.toLocaleDateString('ru-RU')}.
           </p>
-        ) : (
-          <p className="rgCallout">
-            Сутки считаются по UTC. Траты — кейсы и ставки баттлов; проигрыш — траты минус продажи скинов за тот
-            же день. Лимит ниже уже накопленного не блокирует вход, но следующая игра вернёт отказ — это нормально,
-            а не баг.
-          </p>
-        )}
+        ) : null}
 
         <div className="rgRow">
-          <span className="rgLabel">Лимит трат</span>
+          <span className="rgLabel">Дневной лимит</span>
           <div className="rgChoices">
             {[0, 1000, 5000, 10_000].map((value) => (
               <button
@@ -984,7 +977,7 @@ export function Inventory() {
         </div>
 
         <div className="rgRow">
-          <span className="rgLabel">Лимит проигрыша</span>
+          <span className="rgLabel">Стоп-лимит</span>
           <div className="rgChoices">
             {[0, 1000, 5000, 10_000].map((value) => (
               <button
@@ -997,11 +990,10 @@ export function Inventory() {
               </button>
             ))}
           </div>
-          <span className="rgToday">сегодня −{money(today.loss)}</span>
         </div>
 
         <div className="rgRow">
-          <span className="rgLabel">Пауза</span>
+          <span className="rgLabel">Тайм-аут</span>
           <div className="rgChoices">
             {pauseAsk ? (
               <>
@@ -1028,11 +1020,6 @@ export function Inventory() {
             )}
           </div>
         </div>
-        {pauseAsk && (
-          <p className="rgWarn">
-            Пауза необратима: до конца срока вы не сможете играть и пополнять баланс. Выберите срок осознанно.
-          </p>
-        )}
         <div className="rgRow">
           <span className="rgLabel">Мои данные</span>
           <div className="rgChoices">
@@ -1046,10 +1033,7 @@ export function Inventory() {
         </div>
         {eraseAsk && (
           <div className="rgErase">
-            <p>
-              Удаляем имя, аватар, Steam ID и Trade URL, аккаунт закрывается. Финансовые записи (леджер) сохраняем —
-              этого требует учёт. Баланс должен быть нулевым, активных выводов быть не должно.
-            </p>
+            <p>Баланс должен быть нулевым, активных выводов быть не должно.</p>
             <label className="field">
               <span>Введите УДАЛИТЬ для подтверждения</span>
               <input value={eraseConfirm} onChange={(event) => setEraseConfirm(event.target.value)} placeholder="УДАЛИТЬ" />
@@ -1063,10 +1047,7 @@ export function Inventory() {
             </button>
           </div>
         )}
-        <p className="historyHint" style={{ marginBlockStart: '0.4rem' }}>
-          Нужна помощь? Напишите на help@bubsdrop.example — отвечаем в течение дня.
-        </p>
-      </section>
+      </details>
 
       <section className="section supportPanel">
         <div className="historyHead">

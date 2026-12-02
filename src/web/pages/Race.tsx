@@ -70,15 +70,16 @@ export function Race() {
 
   return (
     <div className="container page racePage">
-      <section className="raceHero">
-        <div className="raceHeroText">
+      <section className="raceHero modeHeroBand">
+        <img className="modeHeroArt" src="/art/modes/race-cup.jpg" alt="" loading="eager" decoding="async" />
+        <div className="raceHeroText modeHeroCopy">
           <span className="eyebrow">
-            <Flame size={13} aria-hidden="true" /> Гонка недели
+            <Flame size={13} aria-hidden="true" /> Гонка недели · Автовыплата в понедельник
           </span>
-          <h1>Оборот решает</h1>
+          <h1>Оборот решает — забери кубок недели</h1>
           <p>
-            Каждую неделю площадка отдаёт {data?.config.poolPercent ?? 10}% своей маржи тем, кто крутит больше всех.
-            Фонд считается по факту, а призы приходят на баланс автоматически в понедельник — без заявок и переписок.
+            Каждое открытие кейса, баттл, апгрейд и игра поднимают вас в таблице лидеров. Призовой фонд растёт от
+            активности арены и автоматически начисляется тройке чемпионов в понедельник.
           </p>
           <div className="raceHeroActions">
             <Link className="btn btnPrimary" to="/">
@@ -168,10 +169,9 @@ export function Race() {
               <span>Каждое открытие, апгрейд, раскладка и баттл идут в зачёт по цене ставки.</span>
             </li>
             <li>
-              <b>2. Фонд растёт</b>
+              <b>2. Призовой банк растёт</b>
               <span>
-                {data?.config.poolPercent ?? 10}% маржи недели, но не больше {money(data?.config.maxPool ?? 50_000)} капель.
-                Если маржи нет — фонд не начисляется.
+                Банк пополняется от общего оборота недели вплоть до {money(data?.config.maxPool ?? 50_000)} капель.
               </span>
             </li>
             <li>
