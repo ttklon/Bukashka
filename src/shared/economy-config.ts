@@ -14,6 +14,13 @@ import { FIRST_CASE_GUARANTEE_MAX, FIRST_CASE_GUARANTEE_PERCENT } from './first-
 
 export type CasePriceMode = 'catalog' | 'target-rtp';
 
+/**
+ * Жёсткий потолок возврата: даже ручная цена не может сделать кейс убыточным.
+ * 98 % — это минимум 2 % валовой маржи до бонусов; для промо есть отдельные
+ * бонусы и кейс дня, а не отрицательный RTP на витрине.
+ */
+export const MAX_CASE_RTP = 0.98;
+
 export interface EconomyConfig {
   version: 1;
   /** catalog — цены из data/catalog.json, target-rtp — пересчёт от EV кейса. */
@@ -112,9 +119,9 @@ export function normalizeEconomyConfig(
   const casePriceMode: CasePriceMode = mode === 'catalog' || mode === 'target-rtp' ? mode : fallback.casePriceMode;
   if (mode !== undefined && mode !== casePriceMode) warnings.push('casePriceMode: ожидалось catalog или target-rtp');
 
-  const targetRtp = clamp(Number(pick('targetRtp')), 0.8, 1.05, fallback.targetRtp);
+  const targetRtp = clamp(Number(pick('targetRtp')), 0.8, MAX_CASE_RTP, fallback.targetRtp);
   if (pick('targetRtp') !== undefined && Number(pick('targetRtp')) !== targetRtp) {
-    warnings.push('targetRtp: допустимо 0,80–1,05');
+    warnings.push('targetRtp: допустимо 0,80–0,98 — выше площадка работала бы в минус');
   }
 
   const overrides: Record<string, number> = {};
@@ -167,21 +174,31 @@ export function normalizeEconomyConfig(
  * Цена кейса по правилам владельца. В target-rtp округляем до капли, а не до 5:
  * не появлялись цены вида 137,3, и не опускаемся ниже 25.
  */
+export function casePriceFloor(ev: number): number {
+  const safeEv = Math.max(0, Number(ev) || 0);
+  if (safeEv <= 0) return 25;
+  return Math.max(25, Math.ceil(safeEv / MAX_CASE_RTP));
+}
+
 export function casePriceOf(
   caseId: string,
   catalogPrice: number,
   ev: number,
   config: EconomyConfig,
 ): number {
+  // Пол: ни ручная цена, ни каталожная не могут продать кейс с RTP выше 98 %.
+  // Это и есть «замок прибыли»: отдельный исход не гарантирован, но математика
+  // на дистанции всегда остаётся на стороне площадки.
+  const floor = casePriceFloor(ev);
   const manual = config.casePriceOverrides[caseId];
-  if (Number.isFinite(manual) && manual > 0) return Math.max(5, Math.round(manual));
+  if (Number.isFinite(manual) && manual > 0) return Math.max(floor, 5, Math.round(manual));
   // Свой кейс: цену задаёт владелец, а не глобальный целевой RTP. Иначе поле
   // «цена» в конструкторе молча игнорировалось бы в режиме target-rtp.
-  if (caseId.startsWith('custom-') && catalogPrice > 0) return Math.max(25, Math.round(catalogPrice));
+  if (caseId.startsWith('custom-') && catalogPrice > 0) return Math.max(floor, 25, Math.round(catalogPrice));
   if (config.casePriceMode === 'target-rtp' && ev > 0) {
     return Math.max(25, Math.round(ev / Math.max(0.8, config.targetRtp)));
   }
-  return catalogPrice;
+  return Math.max(floor, 5, Math.round(catalogPrice));
 }
 
 /** Фактический возврат кейса при текущей цене: EV / цена. */

@@ -10,7 +10,9 @@ import { useApp } from '../state.tsx';
 import { SupportMacros } from './SupportMacros.tsx';
 import { ErrorBoundary } from '../components/ErrorBoundary.tsx';
 import { OwnerPnlPanel } from '../components/OwnerPnlPanel.tsx';
+import { ProfitGuardPanel } from '../components/ProfitGuardPanel.tsx';
 import type { OwnerPnlReport } from '../../shared/owner-pl.ts';
+import type { ProfitGuardReport } from '../../shared/profit.ts';
 import { readSession, removeSession, writeSession } from '../lib/storage.ts';
 
 /**
@@ -451,7 +453,7 @@ export function Admin() {
   const [autopilot, setAutopilot] = useState<Autopilot | null>(null);
   const [digest, setDigest] = useState<AdminDigest | null>(null);
   const [digestBusy, setDigestBusy] = useState(false);
-  const [autoBusy, setAutoBusy] = useState<'ledger' | 'battles' | 'retention' | 'digest' | null>(null);
+  const [autoBusy, setAutoBusy] = useState<'ledger' | 'battles' | 'retention' | 'digest' | 'profit' | null>(null);
   const [race, setRace] = useState<AdminRace | null>(null);
   const [partners, setPartners] = useState<PartnerReport | null>(null);
   const [reviewBusy, setReviewBusy] = useState<string | null>(null);
@@ -476,6 +478,8 @@ export function Admin() {
   const [pnlDays, setPnlDays] = useState(14);
   const [pnlTests, setPnlTests] = useState(false);
   const [pnlAutoTested, setPnlAutoTested] = useState(false);
+  const [profit, setProfit] = useState<ProfitGuardReport | null>(null);
+  const [profitBusy, setProfitBusy] = useState(false);
   const [economyBusy, setEconomyBusy] = useState<'save' | 'reset' | null>(null);
 
   const fail = useCallback(
@@ -560,7 +564,7 @@ export function Admin() {
     }
   };
 
-  const runAutomation = async (job: 'ledger' | 'battles' | 'retention' | 'digest') => {
+  const runAutomation = async (job: 'ledger' | 'battles' | 'retention' | 'digest' | 'profit') => {
     setAutoBusy(job);
     try {
       const result = await api.post<{ ok?: boolean; detail?: string }>(
@@ -576,7 +580,9 @@ export function Admin() {
             ? 'Мёртвые лобби отменены'
             : job === 'retention'
               ? 'Возврат игроков проверен'
-              : result.detail ?? 'Дайджест проверен',
+              : job === 'profit'
+                ? result.detail ?? 'Замок прибыли проверен'
+                : result.detail ?? 'Дайджест проверен',
         'ok',
       );
     } catch (error) {
@@ -604,7 +610,7 @@ export function Admin() {
     async (key: string, search = '') => {
       if (!key) return;
       try {
-        const [head, list, queue, skinQueue, depositFunnelData, ticketQueue, chart, promoList, economyData, auto, digestData, raceData, partnerData, giftData, riskData, pnlData] = await Promise.all([
+        const [head, list, queue, skinQueue, depositFunnelData, ticketQueue, chart, promoList, economyData, auto, digestData, raceData, partnerData, giftData, riskData, pnlData, profitData] = await Promise.all([
           api.get<Overview>('/api/admin/overview', adminHeaders(key)),
           api.get<{ users: AdminUser[] }>(`/api/admin/users?limit=50&q=${encodeURIComponent(search)}`, adminHeaders(key)),
           api.get<{ requests: AdminWithdrawal[] }>('/api/admin/withdrawals', adminHeaders(key)),
@@ -621,6 +627,7 @@ export function Admin() {
           api.get<AdminGiftReport>(`/api/admin/gifts?days=${giftDays}`, adminHeaders(key)).catch(() => null),
           api.get<AdminRiskPayload>('/api/admin/risk', adminHeaders(key)).catch(() => null),
           api.get<OwnerPnlReport>('/api/admin/pnl?days=14', adminHeaders(key)).catch(() => null),
+          api.get<ProfitGuardReport>('/api/admin/profit', adminHeaders(key)).catch(() => null),
         ]);
         setOverview(head);
         setUsers(list.users);
@@ -641,6 +648,7 @@ export function Admin() {
         setGifts(giftData);
         setRisk(riskData);
         setPnl(pnlData);
+        setProfit(profitData);
         setSelected((current) => {
           if (!current) return current;
           const fresh = list.users.find((user) => user.id === current.id);
@@ -652,6 +660,42 @@ export function Admin() {
     },
     [fail, giftDays],
   );
+
+  const runProfitAutofit = async () => {
+    if (!token) return;
+    setProfitBusy(true);
+    try {
+      const data = await api.post<ProfitGuardReport & { detail?: string }>(
+        '/api/admin/profit/autofit',
+        {},
+        adminHeaders(token),
+      );
+      setProfit(data);
+      toast(data.detail ?? 'Кейсы выровнены по цели', 'ok');
+    } catch (error) {
+      fail(error);
+    } finally {
+      setProfitBusy(false);
+    }
+  };
+
+  const toggleProfitAutoFit = async () => {
+    if (!token || !profit) return;
+    setProfitBusy(true);
+    try {
+      const data = await api.post<ProfitGuardReport>(
+        '/api/admin/profit/guard',
+        { autoFit: !profit.autoFit },
+        adminHeaders(token),
+      );
+      setProfit(data);
+      toast(data.autoFit ? 'Авто-fit включён' : 'Авто-fit выключен', 'ok');
+    } catch (error) {
+      fail(error);
+    } finally {
+      setProfitBusy(false);
+    }
+  };
 
   const loadPnl = async (days: number, tests: boolean) => {
     if (!token) return;
@@ -1268,6 +1312,15 @@ export function Admin() {
         />
       )}
 
+      {token && (
+        <ProfitGuardPanel
+          report={profit}
+          busy={profitBusy}
+          onAutofit={() => void runProfitAutofit()}
+          onToggleAutoFit={() => void toggleProfitAutoFit()}
+        />
+      )}
+
       {autopilot && (
         <section className="panel adminAutopilot" id="admin-autopilot" aria-label="Автопилот площадки">
           <div className="historyHead">
@@ -1301,6 +1354,13 @@ export function Admin() {
                 disabled={autoBusy !== null}
               >
                 <RefreshCw size={14} /> Вернуть игроков
+              </button>
+              <button
+                className="btn btnSm"
+                onClick={() => void runAutomation('profit')}
+                disabled={autoBusy !== null}
+              >
+                <ShieldCheck size={14} /> Замок прибыли
               </button>
               <button
                 className="btn btnSm"
@@ -1839,12 +1899,12 @@ export function Admin() {
                   </select>
                 </label>
                 <label className="field">
-                  <span>Целевой RTP кейсов, 0–1</span>
+                  <span>Целевой RTP кейсов, 0,80–0,98</span>
                   <input
                     type="number"
                     step="0.01"
                     min="0.8"
-                    max="1.05"
+                    max="0.98"
                     value={economyDraft.targetRtp}
                     onChange={(event) => patchEconomy({ targetRtp: Number(event.target.value) })}
                   />

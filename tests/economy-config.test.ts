@@ -34,9 +34,10 @@ test('ручная цена важнее режима, а каталог — з�
     ...DEFAULT_ECONOMY,
     casePriceOverrides: { 'c1': 777 },
   };
-  assert.equal(casePriceOf('c1', 100, 1000, manual), 777);
+  // Ручная цена ниже пола не может продавать кейс в минус: 1000 / 0,98 = 1021.
+  assert.equal(casePriceOf('c1', 100, 1000, manual), 1021);
   const catalog: EconomyConfig = { ...DEFAULT_ECONOMY, casePriceMode: 'catalog' };
-  assert.equal(casePriceOf('c1', 123, 1000, catalog), 123);
+  assert.equal(casePriceOf('c1', 123, 80, catalog), 123);
 });
 
 test('нормализация чинит мусор и объясняет, что не так', () => {
@@ -56,7 +57,7 @@ test('нормализация чинит мусор и объясняет, чт
     vipBoost: 9,
     referralPercent: 999,
   });
-  assert.equal(config.targetRtp, 1.05);
+  assert.equal(config.targetRtp, 0.98);
   assert.equal(config.sellbackRate, 0.5);
   assert.equal(config.upgradeEdge, 0.3);
   assert.equal(config.minesEdge, 0.3);

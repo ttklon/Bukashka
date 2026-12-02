@@ -446,6 +446,17 @@ export function Profile() {
           <span>Выпало</span>
           <b>{money(user.stats.won)}</b>
         </div>
+        <div className={user.stats.won - user.stats.spent >= 0 ? 'moneyPlus' : 'moneyMinus'}>
+          <span>Итог по играм</span>
+          <b>
+            {user.stats.won - user.stats.spent > 0 ? '+' : ''}
+            {money(user.stats.won - user.stats.spent)}
+          </b>
+        </div>
+        <div>
+          <span>Возврат ставок</span>
+          <b>{user.stats.spent > 0 ? `${Math.round((user.stats.won / user.stats.spent) * 100)}%` : '—'}</b>
+        </div>
         <div>
           <span>Пополнено</span>
           <b>{money(user.depositedTotal)}</b>

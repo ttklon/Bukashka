@@ -142,6 +142,24 @@ export function trackedDay(key: string): MoneyDay | null {
   return live.days[key] ?? null;
 }
 
+/** Оборот и выплаты по режимам за окно: для недельного среза прибыли. */
+export function trackedModesRange(fromMs: number, toMs: number): Partial<Record<PlayMode, MoneyModeDay>> {
+  const startKey = dayKey(fromMs);
+  const endKey = dayKey(toMs);
+  const out: Partial<Record<PlayMode, MoneyModeDay>> = {};
+  for (const [key, bucket] of Object.entries(live.days)) {
+    if (key <= live.since || key < startKey || key > endKey) continue;
+    for (const mode of PLAY_MODES) {
+      const row = bucket.modes?.[mode];
+      if (!row) continue;
+      const target = out[mode] ?? (out[mode] = { stake: 0, payout: 0 });
+      target.stake += row.stake;
+      target.payout += row.payout;
+    }
+  }
+  return out;
+}
+
 /** Последние полные дни до сегодняшнего, по возрастанию даты. */
 export function recentTrackedDays(count: number): Array<{ key: string; day: MoneyDay }> {
   const limit = Math.max(1, Math.min(31, Math.round(count) || 3));

@@ -10,6 +10,7 @@ import type { CaseSummary, Item, NotificationItem } from '../shared/types.ts';
 import { useCountUp } from './lib/useCountUp.ts';
 import { getVolume, setVolume } from './lib/sound.ts';
 import { Sidebar } from './components/Sidebar.tsx';
+import { LiveTicker } from './components/LiveTicker.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { Home } from './pages/Home.tsx';
 
@@ -125,6 +126,7 @@ function Header() {
 
   return (
     <header className="siteHeader">
+      <LiveTicker />
       <div className="container headerRow">
         <Link className="wordmark" to="/" aria-label="BUBS DROP — на главную">
           <span className="bolt" aria-hidden="true">

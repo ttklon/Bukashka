@@ -11,6 +11,7 @@ import { useEconomy } from '../lib/economy.ts';
 import { useFeed } from '../lib/feed.ts';
 import { partnerPercent } from '../../shared/partner.ts';
 import { CASE_TAGS } from '../../shared/case-tags.ts';
+import { levelProgress } from '../../shared/level.ts';
 import { readLocal, writeLocal } from '../lib/storage.ts';
 
 type Sort = 'popular' | 'cheap' | 'rich' | 'new' | 'risk';
@@ -233,6 +234,97 @@ function LiveWins() {
   );
 }
 
+/**
+ * «Для вас» — не рекомендации из воздуха: баланс, последний кейс и лимит
+ * берутся из профиля. Гость видит дешёвый старт, игрок — продолжение и
+ * подборку, которая не съедает весь баланс за один клик.
+ */
+function ForYou({ cases }: { cases: CaseSummary[] }) {
+  const { user } = useApp();
+  if (cases.length === 0) return null;
+  const history = user?.history ?? [];
+  const lastOpen = history.find((entry) => entry.kind === 'open' && entry.caseId && entry.caseId !== 'daily');
+  const lastCase = lastOpen?.caseId ? cases.find((item) => item.id === lastOpen.caseId) ?? null : null;
+  const budget = user?.balance ?? 100;
+  const target = Math.min(320, Math.max(45, Math.round(budget * 0.08)));
+  const pool = cases
+    .filter((item) => item.id !== lastCase?.id && item.price <= target * 1.8)
+    .sort((a, b) => {
+      const riskRank = (item: CaseSummary) => (item.risk?.level === 'low' ? 0 : item.risk?.level === 'mid' ? 1 : 2);
+      return riskRank(a) - riskRank(b) || (b.topChance ?? 0) - (a.topChance ?? 0);
+    });
+  const picks = (pool.length >= 3 ? pool : [...cases].sort((a, b) => a.price - b.price)).slice(0, 3);
+  const level = user ? levelProgress(user.xp) : null;
+  const dailyReady = Boolean(user && !user.dailyClaimedAt);
+  const firstGuarantee = Boolean(user && !user.firstCaseGuaranteeUsed && user.stats.opened === 0);
+
+  return (
+    <section className="forYou" aria-labelledby="for-you-title">
+      <div className="forYouIntro">
+        <span className="forYouKicker">{user ? 'ваш расклад' : 'первый заход'}</span>
+        <h2 id="for-you-title">{user ? 'Под ваш баланс' : 'Начните с ровного кейса'}</h2>
+        <p>
+          {user
+            ? `Баланс ${money(user.balance)} капель. Подборка держит один кейс в пределах ${money(target)} — чтобы хватило на несколько попыток, а не на одну.`
+            : 'Три кейса с понятной ценой и ровным риском. Без регистрации видно состав, шансы и средний возврат.'}
+        </p>
+        {user && level ? (
+          <div className="forYouMeta">
+            <span>
+              уровень <b>{level.level}</b>
+            </span>
+            <span>
+              до следующего <b>{Math.max(0, level.nextAt - user.xp)} XP</b>
+            </span>
+            <span>
+              лимит дня <b>{user.limits.dailySpend > 0 ? money(user.limits.dailySpend) : 'не задан'}</b>
+            </span>
+          </div>
+        ) : null}
+        <div className="forYouActions">
+          {lastCase ? (
+            <Link className="btn btnSm" to={`/case/${lastCase.id}`}>
+              Продолжить {shortName(lastCase.name)}
+            </Link>
+          ) : null}
+          {dailyReady ? (
+            <Link className="btn btnSm" to="/daily">
+              <Gift size={14} /> забрать кейс дня
+            </Link>
+          ) : null}
+          {firstGuarantee ? (
+            <Link className="forYouGuarantee" to="/how">
+              гарантия первого кейса
+            </Link>
+          ) : null}
+        </div>
+      </div>
+      <div className="forYouCards">
+        {picks.map((item, index) => (
+          <Link
+            className="forYouCard"
+            key={item.id}
+            to={`/case/${item.id}`}
+            style={{ ['--accent' as string]: item.accent }}
+          >
+            <span className="forYouIndex">{String(index + 1).padStart(2, '0')}</span>
+            <span className="forYouArt">
+              <img src={item.image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" />
+            </span>
+            <span className="forYouCopy">
+              <b>{shortName(item.name)}</b>
+              <small>
+                топ {item.topChance ? percent(item.topChance) : '—'} · ×{item.risk?.multiplier ?? '—'}
+              </small>
+            </span>
+            <span className="forYouPrice">{money(item.price)}</span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function Home() {
   const economy = useEconomy();
   // Единый переключатель «меньше движения»; стартовое значение учитывает систему, но выбор в настройках главнее.
@@ -414,6 +506,8 @@ export function Home() {
         </section>
 
         <LiveWins />
+
+        <ForYou cases={cases} />
 
       <section className="playModes" aria-label="Во что играть">
         <a className="playMode playModeCases" href="#catalog">

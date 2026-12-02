@@ -55,7 +55,7 @@ const num = (value: unknown) => {
 /** Цена под целевой RTP — та же арифметика, что в `casePriceOf`. */
 export function fitCasePrice(ev: number, targetRtp: number): number {
   const safeEv = Math.max(0, num(ev));
-  const target = Math.min(1.05, Math.max(0.8, num(targetRtp) || 0.94));
+  const target = Math.min(0.98, Math.max(0.8, num(targetRtp) || 0.94));
   if (safeEv <= 0) return 0;
   return Math.max(25, Math.round(safeEv / target));
 }
@@ -65,7 +65,7 @@ export function evaluateCase(
   targetRtp: number,
   tolerance = CASE_RTP_TOLERANCE,
 ): CaseHealthRow {
-  const target = Math.min(1.05, Math.max(0.8, num(targetRtp) || 0.94));
+  const target = Math.min(0.98, Math.max(0.8, num(targetRtp) || 0.94));
   const price = num(input.price);
   const ev = Math.max(0, num(input.ev));
   const rtp = price > 0 ? ev / price : 0;

@@ -176,7 +176,7 @@ async function main() {
   );
   check(
     'каталог: свои обложки поверх Steam',
-    cases.filter((entry) => entry.image.startsWith('/art/cases/')).length >= 10,
+    cases.filter((entry) => entry.image.startsWith('/art/cases/')).length >= 16,
     `${cases.filter((entry) => entry.image.startsWith('/art/cases/')).length} обложек`,
   );
   check(
@@ -938,6 +938,37 @@ async function main() {
         Array.isArray(fitAll.data.skipped) &&
         (fitAll.data.summary?.total ?? 0) > 0,
       `выровнено ${fitAll.data.changed ?? '?'} · пропущено ${fitAll.data.skipped?.length ?? 0}`,
+    );
+
+    const profit = await new Client().get<{
+      maxRtp?: number;
+      targetRtp?: number;
+      autoFit?: boolean;
+      modesScope?: string;
+      coverage?: { published?: number; ok?: number };
+      cases?: { rtp?: number; expectedNetPer1000?: number }[];
+    }>('/api/admin/profit', { 'x-admin-token': ADMIN_TOKEN });
+    const profitCases = profit.data.cases ?? [];
+    check(
+      'замок прибыли: потолок 98% и все кейсы в коридоре',
+      profit.status === 200 &&
+        profit.data.maxRtp === 0.98 &&
+        (profit.data.coverage?.published ?? 0) >= 42 &&
+        profitCases.length >= 42 &&
+        profitCases.every((row) => (row.rtp ?? 0) <= 0.9801),
+      `кейсов ${profitCases.length} · в коридоре ${profit.data.coverage?.ok ?? '?'} · потолок ${profit.data.maxRtp ?? '?'} · режимы ${profit.data.modesScope ?? '?'}`,
+    );
+    const profitDenied = await new Client().get('/api/admin/profit');
+    check('замок прибыли: только с токеном', profitDenied.status === 401, `код ${profitDenied.status}`);
+    const profitFit = await new Client().post<{ detail?: string; coverage?: { published?: number } }>(
+      '/api/admin/profit/autofit',
+      {},
+      { 'x-admin-token': ADMIN_TOKEN },
+    );
+    check(
+      'замок прибыли: авто-fit отвечает и не ломает каталог',
+      profitFit.status === 200 && typeof profitFit.data.detail === 'string' && (profitFit.data.coverage?.published ?? 0) >= 42,
+      profitFit.data.detail ?? 'нет детали',
     );
 
     const customCases = await new Client().get<{

@@ -287,6 +287,8 @@ import {
 import { riskScore, type RiskFacts, type RiskView } from '../shared/risk.ts';
 import { buildOwnerDigest } from '../shared/digest.ts';
 import { lowMarginStreak } from '../shared/margin-alert.ts';
+import type { ProfitCaseRow, ProfitGuardReport, ProfitModeRow, ProfitWindow } from '../shared/profit.ts';
+import { MAX_CASE_RTP } from '../shared/economy-config.ts';
 import {
   buildPartnerReport,
   type PartnerPayoutItem,
@@ -321,6 +323,7 @@ import {
   trackLedgerMoney,
   trackModeMoney,
   trackedDay,
+  trackedModesRange,
   trackedRange,
 } from './money-tracker.ts';
 import { createProviderPayment, fetchProviderPayment, paymentsConfigured } from './payments.ts';
@@ -7317,6 +7320,233 @@ app.post('/api/admin/cases/reset-prices', async (req, reply) => {
   return { ok: true, removed, ...caseHealthPayload() };
 });
 
+/* ─────────────────────────── пульт прибыли ─────────────────────────── */
+
+interface ProfitGuardSetting {
+  autoFit: boolean;
+  lastFitAt: string | null;
+}
+
+function profitGuardSetting(): ProfitGuardSetting {
+  const raw = getSetting<Partial<ProfitGuardSetting>>('profit_guard');
+  return {
+    autoFit: raw?.autoFit !== false,
+    lastFitAt: typeof raw?.lastFitAt === 'string' ? raw.lastFitAt : null,
+  };
+}
+
+function saveProfitGuardSetting(next: ProfitGuardSetting) {
+  saveSetting('profit_guard', next);
+}
+
+function profitWindow(startMs: number): ProfitWindow {
+  const window = moneyWindow(startMs);
+  const net = window.stakes - window.payout - window.bonuses;
+  return {
+    stakes: Math.round(window.stakes),
+    payout: Math.round(window.payout),
+    bonuses: Math.round(window.bonuses),
+    deposits: Math.round(window.deposits),
+    net: Math.round(net),
+    margin: window.stakes > 0 ? Math.round((net / window.stakes) * 10000) / 10000 : null,
+    active: window.active,
+  };
+}
+
+/**
+ * Автоматический замок прибыли: раз в сутки возвращает к цели кейсы, которые
+ * вышли из коридора. Цену не «подкручиваем» под отдельный исход — меняем только
+ * математику каталога. Каждый проданный кейс всё равно не может иметь RTP выше
+ * 98 % из-за пола в `casePriceOf`.
+ */
+async function runProfitGuardJob(): Promise<{ ok: boolean; detail: string }> {
+  const setting = profitGuardSetting();
+  if (!setting.autoFit) return { ok: true, detail: 'авто-fit выключен владельцем' };
+  const rows = caseHealthPayload().cases.filter((row) => row.published !== false);
+  const outliers = rows.filter((row) => row.status === 'high' || row.status === 'low');
+  const changed: string[] = [];
+  for (const row of outliers) {
+    const result = fitCaseToTarget(row.id);
+    if (result.ok) changed.push(`${result.name} → ${result.fitted}`);
+  }
+  const at = new Date().toISOString();
+  saveProfitGuardSetting({ ...setting, lastFitAt: at });
+  if (changed.length > 0) {
+    addAudit({
+      id: randomUUID(),
+      at,
+      actor: 'automation',
+      action: 'profit_guard_fit',
+      target: 'каталог',
+      detail: `выровнено ${changed.length} из ${outliers.length}: ${changed.slice(0, 6).join(', ')}${changed.length > 6 ? '…' : ''}`,
+    });
+  }
+  return {
+    ok: true,
+    detail:
+      changed.length > 0
+        ? `выровнено ${changed.length} из ${outliers.length} кейсов`
+        : `все ${rows.length} кейсов в коридоре цели`,
+  };
+}
+
+function profitGuardPayload(): ProfitGuardReport {
+  const now = new Date();
+  const startOfDay = new Date(now);
+  startOfDay.setUTCHours(0, 0, 0, 0);
+  const today = profitWindow(startOfDay.getTime());
+  const week = profitWindow(now.getTime() - 7 * 86_400_000);
+  const targetRtp = economy().targetRtp;
+  const health = caseHealthPayload();
+  const published = health.cases.filter((row) => row.published !== false);
+  const cases: ProfitCaseRow[] = published
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      price: row.price,
+      ev: row.ev,
+      rtp: Math.round(row.rtp * 10000) / 10000,
+      marginPercent: row.marginPercent,
+      topPrice: row.topPrice,
+      multiplier: row.price > 0 ? Math.round((row.topPrice / row.price) * 10) / 10 : 0,
+      status: row.status,
+      source: row.source,
+      expectedNetPer1000: Math.round((1 - row.rtp) * 1000),
+    }))
+    .sort((a, b) => a.rtp - b.rtp);
+  const outliers = cases.filter((row) => row.status === 'high' || row.status === 'low');
+
+  // Недельный срез режимов; если учёт только что включён, честно показываем
+  // пожизненную книгу и подписываем это в интерфейсе.
+  const weekModes = trackedModesRange(now.getTime() - 7 * 86_400_000, now.getTime());
+  const lifetimeModes: Partial<Record<PlayMode, { stake: number; payout: number }>> = {};
+  for (const user of allUsers()) {
+    for (const mode of PLAY_MODES) {
+      const row = user.stats.modes?.[mode];
+      if (!row) continue;
+      const target = lifetimeModes[mode] ?? (lifetimeModes[mode] = { stake: 0, payout: 0 });
+      target.stake += row.stake;
+      target.payout += row.payout;
+    }
+  }
+  // Сегодняшний неполный день не выдаём за неделю: если ни одного полного дня
+  // с книгой режимов ещё нет, честно показываем пожизненный срез.
+  const completeModeDay = recentTrackedDays(7).some(({ day }) =>
+    Object.values(day.modes ?? {}).some((row) => (row?.stake ?? 0) > 0),
+  );
+  const modeSource = completeModeDay ? weekModes : lifetimeModes;
+  const modesScope: ProfitGuardReport['modesScope'] = completeModeDay ? 'week' : 'lifetime';
+  const modes: ProfitModeRow[] = PLAY_MODES.map((mode) => {
+    const row = modeSource[mode] ?? { stake: 0, payout: 0 };
+    return {
+      mode,
+      label: PLAY_MODE_LABELS[mode],
+      cash: mode === 'cases' || mode === 'games' || mode === 'battles',
+      stake: Math.round(row.stake),
+      payout: Math.round(row.payout),
+      net: Math.round(row.stake - row.payout),
+      rtp: row.stake > 0 ? Math.round((row.payout / row.stake) * 10000) / 10000 : null,
+    };
+  });
+
+  const notes: string[] = [];
+  let level: ProfitGuardReport['status']['level'] = 'ok';
+  const highRtp = cases.filter((row) => row.rtp > MAX_CASE_RTP + 0.0001);
+  const bonusShare = week.stakes > 0 ? week.bonuses / week.stakes : 0;
+  if (week.stakes < 1_000) {
+    level = 'warming';
+    notes.push(`Оборот недели ${Math.round(week.stakes)} из 1 000 капель: вывод о марже делать рано.`);
+  } else if (week.net < 0) {
+    level = 'risk';
+    notes.push('NET недели отрицательный: выплачена стоимость скинов и бонусов больше, чем собрано ставок.');
+  } else if (week.margin !== null && week.margin < 0.05) {
+    level = 'watch';
+    notes.push(`Маржа ${(week.margin * 100).toFixed(1)}% ниже ориентира 5%: проверьте бонусы и дорогие дропы.`);
+  }
+  if (highRtp.length > 0) {
+    level = 'risk';
+    notes.push(`${highRtp.length} кейсов выше потолка ${Math.round(MAX_CASE_RTP * 100)}% — замок прибыли заблокирует убыточную цену.`);
+  }
+  if (bonusShare > 0.15) {
+    if (level === 'ok') level = 'watch';
+    notes.push(`Бонусы ${(bonusShare * 100).toFixed(1)}% оборота: потолок 15%.`);
+  }
+  if (outliers.length > 0) {
+    notes.push(`${outliers.length} кейсов вне коридора цели: авто-fit выровняет их в ближайший прогон.`);
+  }
+  if (level === 'ok') notes.push('Замок прибыли включён: RTP каждого кейса не выше 98%, бонусы в бюджете.');
+  const headline =
+    level === 'risk'
+      ? 'Прибыль под риском'
+      : level === 'watch'
+        ? 'Маржа под наблюдением'
+        : level === 'warming'
+          ? 'Рано делать вывод'
+          : 'Замок прибыли включён';
+
+  const setting = profitGuardSetting();
+  const edgePer1000 = Math.round(1000 * (1 - targetRtp));
+  const days = 7;
+  const breakEvenTurnover =
+    week.bonuses > 0 && targetRtp < 1 ? Math.round(week.bonuses / Math.max(0.0001, 1 - targetRtp)) : 0;
+  return {
+    generatedAt: new Date().toISOString(),
+    targetRtp,
+    maxRtp: MAX_CASE_RTP,
+    autoFit: setting.autoFit,
+    lastFitAt: setting.lastFitAt,
+    status: { level, headline, notes: notes.slice(0, 4) },
+    today,
+    week,
+    projection: {
+      avgDailyNet: Math.round(week.net / days),
+      monthlyNet: Math.round((week.net / days) * 30),
+      edgePer1000,
+      breakEvenTurnover,
+      days,
+    },
+    cases,
+    modes,
+    modesScope,
+    outliers,
+    coverage: {
+      published: cases.length,
+      ok: cases.filter((row) => row.status === 'ok').length,
+      high: cases.filter((row) => row.status === 'high').length,
+      low: cases.filter((row) => row.status === 'low').length,
+    },
+  };
+}
+
+app.get('/api/admin/profit', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return profitGuardPayload();
+});
+
+app.post('/api/admin/profit/autofit', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const result = await runProfitGuardJob();
+  return { ok: true, detail: result.detail, ...profitGuardPayload() };
+});
+
+app.post('/api/admin/profit/guard', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { autoFit?: unknown };
+  const current = profitGuardSetting();
+  if (typeof body.autoFit === 'boolean') {
+    saveProfitGuardSetting({ ...current, autoFit: body.autoFit });
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: 'admin',
+      action: body.autoFit ? 'profit_guard_on' : 'profit_guard_off',
+      target: 'каталог',
+      detail: body.autoFit ? 'авто-fit включён' : 'авто-fit выключен',
+    });
+  }
+  return { ok: true, ...profitGuardPayload() };
+});
+
 /* ─────────────────────────── конструктор кейсов ─────────────────────────── */
 
 function normalizeCustomName(value: unknown): string {
@@ -10057,7 +10287,7 @@ app.get('/sitemap.xml', async (req, reply) => {
  * сверка леджера и автоотмена «мёртвых» лобби баттлов с возвратом ставки.
  * Статус виден в админке, любую задачу можно запустить руками.
  */
-type JobId = 'ledger' | 'battles' | 'race' | 'retention' | 'digest' | 'og';
+type JobId = 'ledger' | 'battles' | 'race' | 'retention' | 'digest' | 'og' | 'profit';
 
 interface JobState {
   id: JobId;
@@ -10128,6 +10358,19 @@ const jobStates = new Map<JobId, JobState>([
     {
       id: 'og',
       label: 'Проверка OG',
+      everyMs: 24 * 3_600_000,
+      lastRunAt: null,
+      lastOk: null,
+      lastDetail: 'ещё не запускалась',
+      running: false,
+      nextRunAt: null,
+    },
+  ],
+  [
+    'profit',
+    {
+      id: 'profit',
+      label: 'Замок прибыли',
       everyMs: 24 * 3_600_000,
       lastRunAt: null,
       lastOk: null,
@@ -10516,6 +10759,7 @@ async function runJob(id: JobId): Promise<JobState> {
       retention: runRetentionJob,
       digest: runDigestJob,
       og: runOgJob,
+      profit: runProfitGuardJob,
     };
     const result = await runners[id]();
     state.lastOk = result.ok;
@@ -10584,6 +10828,7 @@ if (AUTOMATION_ON) {
   scheduleJob('retention', 120_000);
   scheduleJob('digest', 240_000);
   scheduleJob('og', 600_000);
+  scheduleJob('profit', 300_000);
 }
 
 function jobsSnapshot(): JobState[] {
@@ -11232,7 +11477,7 @@ app.post('/api/admin/digest/test', async (req, reply) => {
 app.post('/api/admin/autopilot/run', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const body = (req.body ?? {}) as { job?: string };
-  const job = (['ledger', 'battles', 'race', 'retention', 'digest', 'og'] as const).find((id) => id === body.job) ?? null;
+  const job = (['ledger', 'battles', 'race', 'retention', 'digest', 'og', 'profit'] as const).find((id) => id === body.job) ?? null;
   if (!job) return reply.status(400).send({ error: 'Неизвестная задача', code: 'bad_job' });
   const result = await runJob(job);
   addAudit({
