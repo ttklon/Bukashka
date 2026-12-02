@@ -643,6 +643,38 @@ export function Inventory() {
         </div>
       </div>
 
+      {user.goalItem && (
+        <section className="panel goalBannerCard" aria-label="Моя цель CS2">
+          <img src={user.goalItem.image} alt={user.goalItem.name} referrerPolicy="no-referrer" />
+          <div className="goalBannerBody">
+            <div className="goalBannerTop">
+              <div>
+                <span className="eyebrow">Моя цель CS2</span>
+                <b>{shortName(user.goalItem.name)}</b>
+              </div>
+              <strong>
+                {money(totals.value + user.balance)} / {money(user.goalItem.price)} капель
+              </strong>
+            </div>
+            <div className="eventProgressBar">
+              <div
+                style={{
+                  width: `${Math.min(100, Math.round(((totals.value + user.balance) / Math.max(1, user.goalItem.price)) * 100))}%`,
+                }}
+              />
+            </div>
+          </div>
+          <div className="goalBannerActions">
+            <Link className="btn btnSm btnPrimary" to={`/upgrade?target=${encodeURIComponent(user.goalItem.id)}`}>
+              В апгрейд
+            </Link>
+            <Link className="btn btnSm btnGreen" to="/changer?auto=knife">
+              Обменять
+            </Link>
+          </div>
+        </section>
+      )}
+
       <section className="panel tradePanel">
         <div className="tradePanelHead">
           <div>

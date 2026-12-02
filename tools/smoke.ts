@@ -1639,6 +1639,73 @@ async function main() {
         typeof treasuryAutoRtp.data.autoRtp?.effectiveRtp === 'number',
       `state=${treasuryAutoRtp.data.autoRtp?.state} · effRtp=${treasuryAutoRtp.data.autoRtp?.effectiveRtp}`,
     );
+
+    // ── P38: Монте-Карло стресс-аудит, Операция АРЕНА, Цель-Мечта и чистота витрины ──
+    const eventHtml = await fetch(`${BASE}/event`);
+    check(
+      'P38 · Витрина /event («Операция АРЕНА · Сезон I») отвечает 200',
+      eventHtml.status === 200,
+      `HTTP ${eventHtml.status}`,
+    );
+
+    const mcRes = await new Client().post<{
+      ok?: boolean;
+      audit?: {
+        spins?: number;
+        netOwnerProfitRub?: number;
+        netOwnerMarginOfDepositsPct?: number;
+        wholesaleArbitrageSavedRub?: number;
+        profitable99?: boolean;
+      };
+      sampleItems?: { name: string }[];
+    }>('/api/admin/treasury/monte-carlo', { spins: 10_000 }, { 'x-admin-token': ADMIN_TOKEN });
+    check(
+      'P38 · Монте-Карло стресс-аудит казны (10 000 спинов по 42 кейсам CS2)',
+      mcRes.status === 200 &&
+        mcRes.data.ok === true &&
+        mcRes.data.audit?.profitable99 === true &&
+        (mcRes.data.audit?.netOwnerProfitRub ?? 0) > 0 &&
+        (mcRes.data.audit?.wholesaleArbitrageSavedRub ?? 0) > 0 &&
+        (mcRes.data.sampleItems?.length ?? 0) > 0,
+      `чистая прибыль +${mcRes.data.audit?.netOwnerProfitRub ?? 0} ₽ (${mcRes.data.audit?.netOwnerMarginOfDepositsPct ?? 0}%) · арбитраж +${mcRes.data.audit?.wholesaleArbitrageSavedRub ?? 0} ₽`,
+    );
+
+    const passState = await p37Client.get<{
+      seasonName?: string;
+      points?: number;
+      tiers?: { level: number; canClaim: boolean; rewardKind: string }[];
+    }>('/api/event-pass');
+    check(
+      'P38 · Event Pass «Операция АРЕНА» считает очки реального оборота',
+      passState.status === 200 &&
+        Boolean(passState.data.seasonName) &&
+        (passState.data.tiers?.length ?? 0) === 8,
+      `очков ${passState.data.points ?? 0} · ступеней ${passState.data.tiers?.length ?? 0}`,
+    );
+
+    const goalCandidates = await p37Client.get<{ items?: { id: string; name: string }[] }>('/api/items?min=300&max=2500&limit=2');
+    const goalTargetId = goalCandidates.data.items?.[0]?.id ?? '';
+    const goalSetRes = await p37Client.post<{ ok?: boolean; goalItem?: { id: string; name: string } | null }>(
+      '/api/me/goal',
+      { itemId: goalTargetId },
+    );
+    check(
+      'P38 · Закрепление Цели-Мечты CS2 в профиле и на складе',
+      goalSetRes.status === 200 &&
+        goalSetRes.data.ok === true &&
+        goalSetRes.data.goalItem?.id === goalTargetId,
+      `цель: ${goalSetRes.data.goalItem?.name ?? '—'}`,
+    );
+
+    const { GUIDES } = await import('../src/shared/guides.ts');
+    const guidesCorpus = JSON.stringify(GUIDES);
+    check(
+      'P38 · В гайдах и витрине вычищены нравоучения («готовы потерять» / «остановитесь»)',
+      GUIDES.length > 0 &&
+        !guidesCorpus.includes('готовы потерять') &&
+        !guidesCorpus.includes('Остановитесь, если игра'),
+      `гайдов проверено: ${GUIDES.length}`,
+    );
   }
 
   const failed = results.filter((entry) => !entry.ok);

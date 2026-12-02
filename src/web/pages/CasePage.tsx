@@ -229,6 +229,8 @@ function OpeningOverlay({
 
   const rollBatch = async () => {
     setBusy(true);
+    setSkip(false);
+    setPhase(fast ? 'result' : 'spin');
     try {
       const payload = await api.post<OpenBatchResult>(`/api/cases/${data.id}/open-batch`, { count });
       if (!mounted.current) return;
@@ -269,20 +271,19 @@ function OpeningOverlay({
   const sellBatch = async () => {
     if (!batch) return;
     setBusy(true);
-    let total = 0;
     try {
-      for (const entry of batch.items) {
-        const payload = await api.post<{ balance: number }>(`/api/inventory/${entry.item.uid}/sell`);
-        total += payload.balance;
-      }
-      toast(`Продано ${batch.items.length} предметов`, 'ok');
+      const uids = batch.items.map((entry) => entry.item.uid);
+      const payload = await api.post<{ balance: number; sold: number; amount: number }>('/api/inventory/sell-batch', {
+        uids,
+      });
+      if (user) setUser({ ...user, balance: payload.balance });
+      toast(`Продано ${payload.sold} шт. · +${money(payload.amount)} капель`, 'ok');
       void refresh();
       onClose();
     } catch {
-      toast('Часть предметов не удалось продать', 'error');
+      toast('Не удалось продать предметы', 'error');
       void refresh();
     } finally {
-      void total;
       setBusy(false);
     }
   };
@@ -328,51 +329,73 @@ function OpeningOverlay({
         </div>
 
         {batch ? (
-          <div className="batchResult">
-            <div className="batchGrid">
-              {batch.items.map((entry) => (
-                <div
-                  className="batchItem"
+          phase === 'spin' ? (
+            <div className="multiReelStack">
+              {batch.items.map((entry, idx) => (
+                <Reel
                   key={entry.item.uid}
-                  style={{ ['--tier' as string]: RARITY_TINT[entry.item.item.rarity] }}
-                >
-                  <img loading="lazy" decoding="async" src={entry.item.item.image} alt={entry.item.item.name} referrerPolicy="no-referrer" />
-                  <span>{shortName(entry.item.item.name)}</span>
-                  <Coins value={entry.item.item.price} size={10} />
-                </div>
-              ))}
-            </div>
-            {batch.items.some((entry) => entry.guarantee) && (
-              <p className="resultGuarantee">
-                Гарантия первого кейса: +{money(batch.items.reduce((sum, entry) => sum + (entry.guarantee?.amount ?? 0), 0))}{' '}
-                капель уже на балансе
-              </p>
-            )}
-            <div className="batchFoot">
-              <div className="batchTotal">
-                <span>Суммарно выпало</span>
-                <b>
-                  <Coins value={batch.items.reduce((sum, entry) => sum + entry.item.item.price, 0)} size={14} />
-                </b>
-                <MoneyTrail
-                  spent={batch.spent}
-                  gross={batch.items.reduce((sum, entry) => sum + entry.item.item.price, 0)}
-                  sellbackRate={economy.sellbackRate}
+                  result={entry}
+                  skip={skip}
+                  reduceMotion={reduceMotion}
+                  onDone={idx === batch.items.length - 1 ? () => setPhase('result') : () => undefined}
                 />
-              </div>
-              <div className="resultActions">
-                <button className="btn btnGreen btnSm" onClick={() => void sellBatch()} disabled={busy}>
-                  Продать всё
-                </button>
-                <button className="btn btnSm" onClick={onClose} disabled={busy}>
-                  Оставить в инвентаре
-                </button>
-                <button className="btn btnSm" onClick={() => void rollBatch()} disabled={busy}>
-                  Ещё {batch.items.length} · {money(batch.spent)}
+              ))}
+              <div className="multiReelSkipRow">
+                <button type="button" className="btn btnSm" onClick={() => setSkip(true)}>
+                  Пропустить прокрутку
                 </button>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="batchResult">
+              <div className="batchGrid">
+                {batch.items.map((entry) => (
+                  <div
+                    className="batchItem"
+                    key={entry.item.uid}
+                    style={{ ['--tier' as string]: RARITY_TINT[entry.item.item.rarity] }}
+                  >
+                    <img loading="lazy" decoding="async" src={entry.item.item.image} alt={entry.item.item.name} referrerPolicy="no-referrer" />
+                    <span>{shortName(entry.item.item.name)}</span>
+                    <Coins value={entry.item.item.price} size={10} />
+                  </div>
+                ))}
+              </div>
+              {batch.items.some((entry) => entry.guarantee) && (
+                <p className="resultGuarantee">
+                  Бонус первого кейса: +{money(batch.items.reduce((sum, entry) => sum + (entry.guarantee?.amount ?? 0), 0))}{' '}
+                  капель на счёте
+                </p>
+              )}
+              <div className="batchFoot">
+                <div className="batchTotal">
+                  <span>Улов из {batch.items.length} кейсов</span>
+                  <b>
+                    <Coins value={batch.items.reduce((sum, entry) => sum + entry.item.item.price, 0)} size={14} />
+                  </b>
+                  <MoneyTrail
+                    spent={batch.spent}
+                    gross={batch.items.reduce((sum, entry) => sum + entry.item.item.price, 0)}
+                    sellbackRate={economy.sellbackRate}
+                  />
+                </div>
+                <div className="resultActions">
+                  <button className="btn btnGreen btnSm" onClick={() => void sellBatch()} disabled={busy}>
+                    Продать всё (+{money(batch.items.reduce((s, e) => s + Math.floor(e.item.item.price * economy.sellbackRate), 0))})
+                  </button>
+                  <Link className="btn btnSm" to="/upgrade" onClick={onClose}>
+                    В апгрейд
+                  </Link>
+                  <Link className="btn btnSm" to="/changer?auto=knife" onClick={onClose}>
+                    В обменник
+                  </Link>
+                  <button className="btn btnPrimary btnSm" onClick={() => void rollBatch()} disabled={busy}>
+                    Ещё ×{batch.items.length} · {money(batch.spent)}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )
         ) : result ? (
           phase === 'spin' ? (
             <Reel result={result} skip={skip} reduceMotion={reduceMotion} onDone={() => setPhase('result')} />
@@ -808,63 +831,55 @@ export function CasePage({ id }: { id: string }) {
         <button className="btn btnPrimary" onClick={startOpen}>
           {count > 1 ? `Открыть ×${count}` : 'Открыть кейс'}
         </button>
-        <span className={`fastToggle${count > 1 ? ' isMuted' : ''}`}>
+        <button
+          type="button"
+          className="btn btnSm"
+          onClick={() => {
+            if (!data.contents.length) {
+              toast('В этом кейсе пока нет предметов', 'error');
+              return;
+            }
+            setDemoOpen(true);
+          }}
+        >
+          <Dices size={14} /> Демо
+        </button>
+        <span className="fastToggle">
           <button
             className="switch"
             role="switch"
             aria-checked={fast}
             aria-label="Быстрое открытие без рулетки"
-            onClick={() => count === 1 && setFast((value) => !value)}
-            disabled={count > 1}
+            onClick={() => setFast((value) => !value)}
           >
             <span />
           </button>
           Быстро
         </span>
         <span className="openBarHint">
-          {user ? `Баланс: ${money(user.balance)} капель` : 'Нужен вход через Steam'}
+          {user ? `Баланс: ${money(user.balance)}` : 'Вход в 1 клик'}
         </span>
       </div>
 
-      {user && !user.firstCaseGuaranteeUsed && (
-        <div className="firstCasePromise">
-          <ShieldCheck size={18} aria-hidden="true" />
-          <div>
-            <b>Первый платный кейс — без минуса</b>
-            <span>
-              Если дроп окажется меньше {economy.firstCaseGuaranteePercent}% цены, начислим разницу на баланс.
-              Один раз на профиль, максимум {economy.firstCaseGuaranteeMax} капель — для дорогих кейсов гарантия
-              ограничена этим потолком.
-            </span>
-          </div>
-        </div>
-      )}
-
-      <div className="fairStrip">
-        <ShieldCheck size={16} aria-hidden="true" />
-        <span>Дроп считает сервер, а проверить результат можно на странице правил.</span>
-        <Link to="/fair" className="fairMore">
-          как это работает
-        </Link>
+      <div className="oddsRail" role="list" aria-label="Шансы по редкостям" style={{ marginBottom: 18 }}>
+        {[...data.odds]
+          .sort((a, b) => b.chance - a.chance)
+          .map((odd) => (
+            <div className="oddChip" role="listitem" key={odd.tier} style={{ ['--tier' as string]: odd.color }}>
+              <span className="oddTier">{RARITY_RU[odd.tier]}</span>
+              <b>{percent(odd.chance)}</b>
+              <i style={{ width: `${Math.max(3, odd.chance * 100)}%` }} aria-hidden="true" />
+            </div>
+          ))}
       </div>
 
-      <CaseTransparency
-        data={data}
-        sellbackRate={economy.sellbackRate}
-        onDemo={() => {
-          if (!data.contents.length) {
-            toast('В этом кейсе пока нет предметов', 'error');
-            return;
-          }
-          setDemoOpen(true);
-        }}
-      />
-
       {recent.length > 0 && (
-        <section className="recentOpens" aria-label="Ваши недавние открытия">
+        <section className="recentOpens" aria-label="Недавние дропы из этого кейса">
           <div className="recentOpensHead">
-            <h2>Ваши недавние открытия</h2>
-            <span>хранятся только в этом браузере</span>
+            <h2>Свежие дропы из {data.name}</h2>
+            <Link to="/inventory" className="fairMore">
+              на склад →
+            </Link>
           </div>
           <div className="recentOpensGrid">
             {recent.map((entry) => (
@@ -888,11 +903,11 @@ export function CasePage({ id }: { id: string }) {
 
       <div className="contentsHead">
         <div>
-          <h2>Содержимое кейса</h2>
+          <h2>Все скины кейса ({data.contents.length})</h2>
           <p className="evNote">
-            {data.contents.length} предметов · шкала 1–100 000 билетов ·{' '}
+            Прозрачные диапазоны билетов 1–100 000 ·{' '}
             <Link className="verifiedInline" to="/fair">
-              Проверено HMAC
+              Проверка Provably Fair
             </Link>
           </p>
         </div>
@@ -917,18 +932,20 @@ export function CasePage({ id }: { id: string }) {
       </div>
 
       <div className="lootGrid">
-        {data.contents.map((entry) => (
-          <article className="lootCard" key={entry.skin.id} style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}>
-            <img src={entry.skin.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
-            <span className="lootName">{shortName(entry.skin.name)}</span>
-            <span className="lootChance">
-              {showTickets && entry.ticketFrom && entry.ticketTo
-                ? `#${String(entry.ticketFrom).padStart(5, '0')}–${String(entry.ticketTo).padStart(5, '0')}`
-                : percent(entry.chance)}
-            </span>
-            <Coins className="lootPrice" value={entry.price} size={10} />
-          </article>
-        ))}
+        {[...data.contents]
+          .sort((a, b) => b.price - a.price)
+          .map((entry) => (
+            <article className="lootCard" key={entry.skin.id} style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}>
+              <img src={entry.skin.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+              <span className="lootName">{shortName(entry.skin.name)}</span>
+              <span className="lootChance">
+                {showTickets && entry.ticketFrom && entry.ticketTo
+                  ? `#${String(entry.ticketFrom).padStart(5, '0')}–${String(entry.ticketTo).padStart(5, '0')}`
+                  : percent(entry.chance)}
+              </span>
+              <Coins className="lootPrice" value={entry.price} size={10} />
+            </article>
+          ))}
       </div>
 
       <div className="tierRail" aria-label="Редкости в кейсе">
@@ -940,27 +957,6 @@ export function CasePage({ id }: { id: string }) {
           </span>
         ))}
       </div>
-
-      <ul className="noteList caseNotes">
-        <li>
-          <Check size={15} aria-hidden="true" />
-          Состав и вероятности открыты до покупки — на <Link to="/fair">странице правил</Link>. Ставки нет, только
-          фиксированная цена кейса.
-        </li>
-        <li>
-          <Check size={15} aria-hidden="true" />
-          Продажа в один клик: {Math.round(economy.sellbackRate * 100)}% цены сразу на баланс.
-        </li>
-        <li>
-          <Check size={15} aria-hidden="true" />
-          «Быстро» отключает рулетку: результат приходит сразу после ответа сервера.
-        </li>
-        <li>
-          <Check size={15} aria-hidden="true" />
-          Новичкам: если первый платный кейс вернёт меньше {economy.firstCaseGuaranteePercent}% цены, разницу
-          зачислим на баланс — один раз на профиль, не больше {economy.firstCaseGuaranteeMax} капель.
-        </li>
-      </ul>
 
       {demoOpen && (
         <DemoOverlay
@@ -978,7 +974,7 @@ export function CasePage({ id }: { id: string }) {
       {opening && (
         <OpeningOverlay
           data={data}
-          fast={fast || count > 1}
+          fast={fast}
           count={count}
           onClose={() => setOpening(false)}
           onRecent={setRecent}

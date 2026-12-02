@@ -50,6 +50,7 @@ const Crash = lazy(() => import('./pages/Crash.tsx').then((module) => ({ default
 const Wheel = lazy(() => import('./pages/Wheel.tsx').then((module) => ({ default: module.Wheel })));
 const Games = lazy(() => import('./pages/Games.tsx').then((module) => ({ default: module.Games })));
 const Changer = lazy(() => import('./pages/Changer.tsx').then((module) => ({ default: module.Changer })));
+const EventPass = lazy(() => import('./pages/EventPass.tsx').then((module) => ({ default: module.EventPass })));
 const Guides = lazy(() => import('./pages/Guides.tsx').then((module) => ({ default: module.Guides })));
 const GuidePage = lazy(() => import('./pages/GuidePage.tsx').then((module) => ({ default: module.GuidePage })));
 
@@ -154,6 +155,9 @@ function Header() {
           </Link>
           <Link className="navLink" to="/changer" aria-current={isActive('/changer') ? 'page' : undefined}>
             Обменник
+          </Link>
+          <Link className="navLink" to="/event" aria-current={isActive('/event') ? 'page' : undefined}>
+            Операция
           </Link>
           <Link
             className="navLink"
@@ -935,6 +939,7 @@ function Routes() {
   if (publicProfileMatch) return <PublicProfile id={decodeURIComponent(publicProfileMatch[1])} />;
   if (path === '/games') return <Games />;
   if (path === '/changer') return <Changer />;
+  if (path === '/event') return <EventPass />;
   if (path === '/upgrade') return <Upgrade />;
   if (path === '/mines') return <Mines />;
   if (path === '/plinko') return <Plinko />;

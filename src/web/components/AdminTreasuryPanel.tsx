@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ShieldCheck, Sliders, TrendingUp, Zap } from 'lucide-react';
+import { Dices, ShieldCheck, Sliders, TrendingUp, Zap } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { resetEconomyCache } from '../lib/economy.ts';
 import { simulateOwnerCashflow, type YieldPresetId } from '../../shared/treasury-engine.ts';
+import type { MonteCarloAuditResult, WholesaleSkinQuote } from '../../shared/wholesale-pricer.ts';
 
 interface TreasuryPayload {
   pool: {
@@ -50,6 +51,24 @@ export function AdminTreasuryPanel({
   const [busyPreset, setBusyPreset] = useState<string | null>(null);
   const [simDeposits, setSimDeposits] = useState(500_000);
   const [simDiscountPct, setSimDiscountPct] = useState(22);
+  const [mcBusy, setMcBusy] = useState(false);
+  const [mcReport, setMcReport] = useState<{
+    audit: MonteCarloAuditResult;
+    sampleItems: { name: string; quote: WholesaleSkinQuote }[];
+  } | null>(null);
+
+  const runMonteCarlo = async () => {
+    setMcBusy(true);
+    try {
+      const res = await api.post<{
+        audit: MonteCarloAuditResult;
+        sampleItems: { name: string; quote: WholesaleSkinQuote }[];
+      }>('/api/admin/treasury/monte-carlo', { spins: 10_000 }, headers);
+      setMcReport(res);
+    } finally {
+      setMcBusy(false);
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -202,6 +221,60 @@ export function AdminTreasuryPanel({
             </b>
           </div>
         </div>
+      </div>
+
+      <div className="treasuryMonteCarlo">
+        <div className="treasuryMcBar">
+          <div>
+            <b>Живой стресс-аудит Монте-Карло + Оптовый Прайсер скинов (CSFloat / Market.CSGO)</b>
+            <span>
+              Прогоняет 10 000 реальных открытий по всем 42 кейсам каталога с учётом выкупа, чейнджера и оптового закупа скинов трейд-ботом
+            </span>
+          </div>
+          <button type="button" className="btn btnSm btnGreen" onClick={() => void runMonteCarlo()} disabled={mcBusy}>
+            <Dices size={14} />
+            {mcBusy ? 'Прогон 10 000 спинов…' : 'Прогнать 10 000 спинов'}
+          </button>
+        </div>
+
+        {mcReport && (
+          <div className="treasuryMcBody">
+            <div className="treasurySimMetrics">
+              <div className="treasuryMetric">
+                <span>Депозиты на {money(mcReport.audit.spins)} спинов</span>
+                <b>{money(mcReport.audit.totalDepositsSimulatedRub)} ₽</b>
+                <small>факт RTP каталога: {mcReport.audit.realizedCatalogRtpPct}%</small>
+              </div>
+              <div className="treasuryMetric">
+                <span>Сгорело (выкуп + апгрейд)</span>
+                <b>+{money(mcReport.audit.sellbackBurnProfitDrops + mcReport.audit.changerAndUpgradeBurnDrops)}</b>
+                <small>макс. просадка банка: {mcReport.audit.maxBankDrawdownPct}%</small>
+              </div>
+              <div className="treasuryMetric">
+                <span>Оптовый арбитраж выдачи</span>
+                <b>+{money(mcReport.audit.wholesaleArbitrageSavedRub)} ₽</b>
+                <small>витрина {money(mcReport.audit.skinsWithdrawnSiteValue)} → закуп {money(mcReport.audit.skinsWithdrawnWholesaleCostRub)} ₽</small>
+              </div>
+              <div className="treasuryMetric isProfit">
+                <span>Доказанный плюс владельца</span>
+                <b>
+                  +{money(mcReport.audit.netOwnerProfitRub)} ₽ ({mcReport.audit.netOwnerMarginOfDepositsPct}%)
+                </b>
+                <small>после эквайринга и бонусов</small>
+              </div>
+            </div>
+            {mcReport.sampleItems.length > 0 && (
+              <div className="treasuryWholesaleStrip">
+                {mcReport.sampleItems.map((row) => (
+                  <span key={row.name} className="wholesaleSampleChip">
+                    <b>{row.name}</b>: витрина {money(row.quote.sitePriceRub)} ₽ → закуп бота{' '}
+                    <em>{money(row.quote.wholesaleCostRub)} ₽</em> ({row.quote.sourceMarket}, −{row.quote.discountPct}%)
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );

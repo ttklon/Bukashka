@@ -331,6 +331,11 @@ export interface User {
   /** Временный буст к следующему депозиту из Барабана бонусов (2 ч). */
   activeDepositCoupon?: DepositCoupon | null;
   lastDrumSpinAt?: string | null;
+  /** Забранные уровни сезонного Event Pass «Операция АРЕНА». */
+  eventClaimedLevels?: number[];
+  /** Закреплённый игроком целевой скин-мечта («Моя цель»). */
+  goalItemId?: string | null;
+  goalItem?: Item | null;
 }
 
 export interface DepositCoupon {

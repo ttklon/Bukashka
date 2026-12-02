@@ -86,6 +86,11 @@ import {
   evaluateAutoRtpController,
   spinBonusDrum,
 } from '../shared/auto-rtp-controller.ts';
+import {
+  estimateWholesaleSkinQuote,
+  runMonteCarloTreasuryAudit,
+} from '../shared/wholesale-pricer.ts';
+import { evaluateEventPass } from '../shared/event-pass.ts';
 import { csvCell, csvText } from '../shared/csv.ts';
 import type { PublicProfileView } from '../shared/public-profile.ts';
 import type { PublicStatus, ServiceComponent } from '../shared/status.ts';
@@ -487,8 +492,33 @@ function economy(): EconomyConfig {
 }
 
 /** Резолвер цены для каталога: админка меняет цену — каталог отдаёт её сразу. */
+let autoRtpCache: { at: number; baseTarget: number; effectiveRtp: number } = { at: 0, baseTarget: 0, effectiveRtp: 0 };
+
+function liveEffectiveEconomy() {
+  const now = Date.now();
+  if (
+    now - autoRtpCache.at > 15_000 ||
+    autoRtpCache.effectiveRtp <= 0 ||
+    autoRtpCache.baseTarget !== economyConfig.targetRtp
+  ) {
+    const realWin = moneyWindow(now - 7 * 86_400_000, now, { tests: false });
+    const snap = evaluateAutoRtpController({
+      enabled: true,
+      targetRtp: economyConfig.targetRtp,
+      realTurnover: realWin.stakes,
+      realCashPaidPrizes: realWin.payout,
+      bonusSpend: realWin.bonuses,
+    });
+    autoRtpCache = { at: now, baseTarget: economyConfig.targetRtp, effectiveRtp: snap.effectiveRtp };
+  }
+  if (Math.abs(autoRtpCache.effectiveRtp - economyConfig.targetRtp) < 0.0005) {
+    return economyConfig;
+  }
+  return { ...economyConfig, targetRtp: autoRtpCache.effectiveRtp };
+}
+
 function priceResolver(id: string, basePrice: number, ev: number): number {
-  return casePriceOf(id, basePrice, ev, economyConfig);
+  return casePriceOf(id, basePrice, ev, liveEffectiveEconomy());
 }
 
 function currentFlashSchedule(now = Date.now()): FlashSchedule {
@@ -529,7 +559,9 @@ function recordWager(user: User, amount: number) {
   if (result.level > user.rewardedLevel) {
     const gained = result.level - user.rewardedLevel;
     user.rewardedLevel = result.level;
-    const reward = economy().levelReward * gained;
+    const rawReward = economy().levelReward * gained;
+    const valve = !isTestAccountName(user.name) && currentProfitValve().bonusThrottleActive;
+    const reward = valve ? Math.max(1, Math.floor(rawReward * 0.5)) : rawReward;
     if (reward > 0) {
       counters.levelRewards += 1;
       applyBalance(user, reward, 'bonus', `награда за уровень ${result.level}`);
@@ -972,7 +1004,8 @@ function vipFor(user: User) {
 
 function publicUser(user: User) {
   const { regIp: _regIp, lastIp: _lastIp, crash: _crash, crashLast: _crashLast, ...visible } = user;
-  return { ...visible, vip: vipFor(user) };
+  const goalItem = user.goalItemId ? findTarget(user.goalItemId) : null;
+  return { ...visible, vip: vipFor(user), goalItem };
 }
 
 /**
@@ -2202,20 +2235,22 @@ app.post('/api/me/quests/claim', async (req, reply) => {
   }
   user.quests.claimed.push(quest.id);
   counters.questClaims += 1;
-  applyBalance(user, quest.reward, 'bonus', `квест: ${quest.id}`);
+  const questThrottled = !isTestAccountName(user.name) && currentProfitValve().bonusThrottleActive;
+  const questReward = questThrottled ? Math.max(1, Math.floor(quest.reward * 0.5)) : quest.reward;
+  applyBalance(user, questReward, 'bonus', `квест: ${quest.id}`);
   addHistory(user, {
     id: randomUUID(),
     kind: 'bonus',
     title: `Квест выполнен: ${quest.title}`,
-    value: quest.reward,
+    value: questReward,
     at: now.toISOString(),
     detail: 'ежедневный квест',
   });
-  notify(user, { kind: 'bonus', title: `Квест: +${quest.reward} капель`, body: quest.title });
+  notify(user, { kind: 'bonus', title: `Квест: +${questReward} капель`, body: quest.title });
   updateUser(user);
   return {
     balance: user.balance,
-    reward: quest.reward,
+    reward: questReward,
     quests: questViews(user.quests, user.rewardedLevel, now),
   };
 });
@@ -3734,7 +3769,10 @@ app.post('/api/cases/:id/open', async (req, reply) => {
   const serverSeed = secretOf(user.id);
   const roll = provableRoll(serverSeed, user.clientSeed, user.nonce, record.id);
   const prize = drawItem(record, roll, hexToUnit(roll, 2));
-  const guarantee = firstCaseGuarantee(price, prize.price, Boolean(user.firstCaseGuaranteeUsed));
+  const eligibleForGuarantee = user.depositedTotal > 0 || isTestAccountName(user.name);
+  const guarantee = eligibleForGuarantee
+    ? firstCaseGuarantee(price, prize.price, Boolean(user.firstCaseGuaranteeUsed))
+    : null;
   // Гарантия «один раз» списывается только реальной выплатой: если первый дроп
   // оказался не ниже порога, обещание остаётся в силе до первой доплаты.
   if (guarantee) user.firstCaseGuaranteeUsed = true;
@@ -3831,7 +3869,10 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
     user.nonce += 1;
     const roll = provableRoll(secretOf(user.id), user.clientSeed, user.nonce, record.id);
     const prize = drawItem(record, roll, hexToUnit(roll, 2));
-    const guarantee = firstCaseGuarantee(price, prize.price, Boolean(user.firstCaseGuaranteeUsed));
+    const eligibleForGuarantee = user.depositedTotal > 0 || isTestAccountName(user.name);
+    const guarantee = eligibleForGuarantee
+      ? firstCaseGuarantee(price, prize.price, Boolean(user.firstCaseGuaranteeUsed))
+      : null;
     if (guarantee) user.firstCaseGuaranteeUsed = true;
     const inventoryItem = {
       uid: randomUUID(),
@@ -7916,6 +7957,156 @@ app.get('/api/admin/treasury', async (req, reply) => {
   const deposits = q.deposits ? Number(q.deposits) : undefined;
   const discount = q.discount ? Number(q.discount) : undefined;
   return buildTreasuryAdminPayload(deposits, discount);
+});
+
+app.post('/api/admin/treasury/monte-carlo', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as { spins?: number };
+  const eco = economy();
+  const summaries = listCases(priceResolver);
+  const mcCases = summaries
+    .map((summary) => {
+      const rec = rawCase(summary.id);
+      if (!rec) return null;
+      return {
+        id: summary.id,
+        name: summary.name,
+        price: effectiveCasePrice(rec),
+        items: rec.contents.map((entry) => ({
+          price: entry.price,
+          weight: Math.max(1, Math.round(entry.chance * 100_000)),
+          rarity: entry.tier,
+          name: entry.skin.name,
+        })),
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+
+  const audit = runMonteCarloTreasuryAudit(mcCases, {
+    spins: body.spins ?? 10_000,
+    sellbackRate: eco.sellbackRate,
+    changerEdge: eco.changerEdge,
+    bonusCapPct: eco.bonusBudgetCapPct,
+    seed: Date.now() & 0x7fffffff,
+  });
+
+  // 5 показательных скинов из каталога с живой оптовой оценкой закупа трейд-бота:
+  const sampleItems = summaries
+    .slice(0, 5)
+    .map((s) => s.topItem)
+    .filter((t): t is NonNullable<typeof t> => Boolean(t))
+    .map((top) => ({
+      name: top.name,
+      quote: estimateWholesaleSkinQuote({
+        name: top.name,
+        price: top.price,
+        rarity: 'Extraordinary',
+      }),
+    }));
+
+  return { ok: true, audit, sampleItems };
+});
+
+/* ─────────────── P38: Сезонный Event Pass «Операция АРЕНА» и Цель-Мечта ─────────────── */
+
+app.get('/api/event-pass', async (req) => {
+  const viewer = currentUser(req);
+  if (!viewer) {
+    return evaluateEventPass({ spent: 0, depositedTotal: 0, claimedLevels: [] });
+  }
+  return evaluateEventPass({
+    spent: viewer.stats.spent,
+    depositedTotal: viewer.depositedTotal,
+    claimedLevels: viewer.eventClaimedLevels ?? [],
+  });
+});
+
+app.post('/api/event-pass/claim', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  const body = (req.body ?? {}) as { level?: number };
+  const level = Math.round(Number(body.level));
+  const state = evaluateEventPass({
+    spent: user.stats.spent,
+    depositedTotal: user.depositedTotal,
+    claimedLevels: user.eventClaimedLevels ?? [],
+  });
+  const tier = state.tiers.find((t) => t.level === level);
+  if (!tier) {
+    return reply.status(404).send({ error: 'Ступень операции не найдена', code: 'not_found' });
+  }
+  if (tier.claimed) {
+    return reply.status(409).send({ error: 'Награда ступени уже получена', code: 'already_claimed' });
+  }
+  if (tier.lockReason === 'need_wager') {
+    return reply.status(400).send({ error: 'Недостаточно очков оборота для этой ступени', code: 'locked_wager' });
+  }
+  if (tier.lockReason === 'need_deposit') {
+    return reply.status(403).send({ error: 'Эта ступень открывается после первого пополнения', code: 'locked_deposit' });
+  }
+
+  const claimedLevels = [...new Set([...(user.eventClaimedLevels ?? []), tier.level])];
+  user.eventClaimedLevels = claimedLevels;
+  const nowIso = new Date().toISOString();
+
+  if (tier.rewardKind === 'drops') {
+    const throttled = !isTestAccountName(user.name) && currentProfitValve().bonusThrottleActive;
+    const rewardDrops = throttled ? Math.max(5, Math.floor(tier.rewardValue * 0.5)) : tier.rewardValue;
+    applyBalance(user, rewardDrops, 'bonus', `операция арена · ступень ${tier.level}`);
+    addHistory(user, {
+      id: randomUUID(),
+      kind: 'bonus',
+      title: `Операция АРЕНА #${tier.level}: +${rewardDrops}`,
+      value: rewardDrops,
+      at: nowIso,
+      detail: tier.title,
+    });
+  } else {
+    user.activeDepositCoupon = {
+      percent: tier.rewardValue,
+      createdAt: nowIso,
+      expiresAt: new Date(Date.now() + COUPON_TTL_MS).toISOString(),
+    };
+    addHistory(user, {
+      id: randomUUID(),
+      kind: 'bonus',
+      title: `Операция АРЕНА #${tier.level}: купон +${tier.rewardValue}%`,
+      value: 0,
+      at: nowIso,
+      detail: 'действует 2 часа на следующее пополнение',
+    });
+  }
+  updateUser(user);
+
+  return {
+    ok: true,
+    balance: user.balance,
+    activeDepositCoupon: user.activeDepositCoupon ?? null,
+    pass: evaluateEventPass({
+      spent: user.stats.spent,
+      depositedTotal: user.depositedTotal,
+      claimedLevels: user.eventClaimedLevels ?? [],
+    }),
+  };
+});
+
+app.post('/api/me/goal', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const body = (req.body ?? {}) as { itemId?: string | null };
+  if (!body.itemId) {
+    user.goalItemId = null;
+    updateUser(user);
+    return { ok: true, goalItem: null };
+  }
+  const item = findTarget(String(body.itemId));
+  if (!item) {
+    return reply.status(404).send({ error: 'Скин не найден в каталоге', code: 'not_found' });
+  }
+  user.goalItemId = item.id;
+  updateUser(user);
+  return { ok: true, goalItem: item };
 });
 
 app.post('/api/admin/treasury/preset', async (req, reply) => {

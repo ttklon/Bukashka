@@ -195,12 +195,29 @@ export function Upgrade() {
 
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get('target');
-    if (!wanted) return;
-    void api
-      .get<{ item: Item }>(`/api/items/${encodeURIComponent(wanted)}`)
-      .then((data) => setTarget(data.item))
-      .catch(() => undefined);
-  }, []);
+    if (wanted) {
+      void api
+        .get<{ item: Item }>(`/api/items/${encodeURIComponent(wanted)}`)
+        .then((data) => setTarget(data.item))
+        .catch(() => undefined);
+      return;
+    }
+    if (!target && user?.goalItem) {
+      setTarget(user.goalItem);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.goalItem?.id]);
+
+  const pinGoal = async (item: Item | null) => {
+    if (!user) return setAuthOpen(true);
+    try {
+      await api.post('/api/me/goal', { itemId: item ? item.id : null });
+      toast(item ? `Цель закреплена: ${shortName(item.name)}` : 'Цель снята', 'ok');
+      void refresh();
+    } catch {
+      toast('Не удалось сохранить цель', 'error');
+    }
+  };
   const [pickerOpen, setPickerOpen] = useState(false);
   const [phase, setPhase] = useState<'idle' | 'rolling'>('idle');
   const [displayChance, setDisplayChance] = useState(0);
@@ -534,6 +551,14 @@ export function Upgrade() {
                 {RARITY_RU[target.rarity]} · {WEAR_RU[target.wear] ?? target.wear}
               </span>
               <Coins value={target.price} size={12} />
+              <button
+                type="button"
+                className="linkBtn"
+                style={{ marginTop: 6, fontSize: 12 }}
+                onClick={() => void pinGoal(user?.goalItemId === target.id ? null : target)}
+              >
+                {user?.goalItemId === target.id ? '★ Закреплено в Моей цели' : '☆ Закрепить как Мою цель'}
+              </button>
             </div>
           ) : (
             <div className="targetEmpty">

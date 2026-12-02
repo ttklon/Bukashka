@@ -53,8 +53,10 @@ export function Home() {
 
   const openPeek = (id: string) => {
     void api
-      .get<{ case: CaseDetails }>(`/api/cases/${encodeURIComponent(id)}`)
-      .then((res) => setPeekDetail(res.case))
+      .get<CaseDetails>(`/api/cases/${encodeURIComponent(id)}`)
+      .then((detail) => {
+        if (detail && Array.isArray(detail.contents)) setPeekDetail(detail);
+      })
       .catch(() => undefined);
   };
   const [band, setBand] = useState<PriceBand>('all');
@@ -285,20 +287,22 @@ export function Home() {
             <small>Сложи дроп → забери конкретный скин</small>
           </div>
         </Link>
-        <Link className="playMode modeArtTile" to="/contract">
-          <img className="modeTileBg" src="/art/modes/flash.jpg" alt="" loading="lazy" decoding="async" />
+        <Link className="playMode modeArtTile" to="/event">
+          <img className="modeTileBg" src="/art/modes/event-pass.jpg" alt="" loading="lazy" decoding="async" />
           <div className="modeTileContent">
-            <span>3 — 10 предметов</span>
-            <b>Контракты CS2</b>
-            <small>Сборка пула в один мощный дроп</small>
+            <span>
+              <Flame size={13} /> Сезон I · 8 рубежей
+            </span>
+            <b>Операция АРЕНА</b>
+            <small>Капли и VIP-купоны +30% за оборот</small>
           </div>
         </Link>
-        <Link className="playMode modeArtTile" to="/daily">
-          <img className="modeTileBg" src="/art/modes/daily-vault.jpg" alt="" loading="lazy" decoding="async" />
+        <Link className="playMode modeArtTile" to="/bonus">
+          <img className="modeTileBg" src="/art/modes/bonus-drum.jpg" alt="" loading="lazy" decoding="async" />
           <div className="modeTileContent">
             <span>Каждые 24 часа</span>
-            <b>Ежедневный сейф</b>
-            <small>Бесплатный кейс и бонус серии</small>
+            <b>Барабан бонусов</b>
+            <small>Спин бустов до +30% и капли</small>
           </div>
         </Link>
       </nav>
