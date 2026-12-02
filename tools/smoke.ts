@@ -1555,8 +1555,9 @@ async function main() {
       'казна владельца: /api/admin/treasury и симулятор прибыли',
       treasuryRes.status === 200 &&
         treasuryRes.data.simulation?.guaranteedPositive === true &&
-        (treasuryRes.data.presets?.length ?? 0) === 3,
-      `чистая прибыль с 500k = +${treasuryRes.data.simulation?.netOwnerCashProfitRub ?? '?'} ₽`,
+        (treasuryRes.data.presets?.length ?? 0) === 4 &&
+        treasuryRes.data.presets?.some((p) => p.id === 'cis_pro') === true,
+      `пресетов ${treasuryRes.data.presets?.length ?? 0} · чистая прибыль с 500k = +${treasuryRes.data.simulation?.netOwnerCashProfitRub ?? '?'} ₽`,
     );
 
     const presetBalanced = await new Client().post<{ economy?: { targetRtp?: number } }>(
@@ -1706,6 +1707,84 @@ async function main() {
         !guidesCorpus.includes('Остановитесь, если игра'),
       `гайдов проверено: ${GUIDES.length}`,
     );
+
+    // ─── P39: Депозитные промокоды (ARENA15/START20/VIP25), Билеты 1..100k, /api/fair/stats и Когорта 100 игроков ───
+    const publicPromos = await new Client().get<{
+      promos?: { code: string; percent: number; minDeposit: number; freeDrumSpin: boolean }[];
+    }>('/api/bonus/public-promos');
+    check(
+      'P39 · Витрина публичных депозитных промокодов (ARENA15 / START20 / VIP25)',
+      publicPromos.status === 200 &&
+        Array.isArray(publicPromos.data.promos) &&
+        publicPromos.data.promos.some((p) => p.code === 'ARENA15' && p.percent === 15),
+      `кодов в кассе: ${publicPromos.data.promos?.length ?? 0}`,
+    );
+
+    const { client: p39Player } = await login(`P39Promo_${Date.now().toString(36).slice(-4)}`);
+    const redeemArena = await p39Player.post<{
+      kind?: string;
+      percent?: number;
+      freeDrumSpin?: boolean;
+      activeDepositCoupon?: { percent: number };
+    }>('/api/bonus/promo', { code: 'ARENA15' });
+    check(
+      'P39 · Активация промокода ARENA15 выдаёт +15% купон к пополнению и спин Барабана',
+      redeemArena.status === 200 &&
+        redeemArena.data.kind === 'deposit_percent' &&
+        redeemArena.data.percent === 15 &&
+        redeemArena.data.activeDepositCoupon?.percent === 15,
+      `купон +${redeemArena.data.percent ?? 0}% · барабан ${Boolean(redeemArena.data.freeDrumSpin)}`,
+    );
+
+    const fairStats = await new Client().get<{
+      ticketSpace?: number;
+      users?: number;
+      economy?: { targetRtp?: number };
+    }>('/api/fair/stats');
+    check(
+      'P39 · Публичный /api/fair/stats отвечает 200 со шкалой 100 000 билетов',
+      fairStats.status === 200 &&
+        fairStats.data.ticketSpace === 100_000 &&
+        typeof fairStats.data.users === 'number',
+      `ticketSpace=${fairStats.data.ticketSpace ?? '?'} · users=${fairStats.data.users ?? '?'}`,
+    );
+
+    const caseWithTickets = await new Client().get<{
+      contents?: { ticketFrom?: number; ticketTo?: number }[];
+    }>(`/api/cases/${encodeURIComponent(cheapest.id)}`);
+    const cItems = caseWithTickets.data.contents ?? [];
+    const lastTicketTo = cItems.reduce((mx, row) => Math.max(mx, row.ticketTo ?? 0), 0);
+    check(
+      'P39 · Состав кейса отдаёт непрерывные диапазоны билетов 1..100 000',
+      caseWithTickets.status === 200 && cItems.length > 0 && lastTicketTo === 100_000,
+      `предметов ${cItems.length} · потолок билетов #${lastTicketTo}`,
+    );
+
+    check(
+      'P39 · Гайды полностью очищены от внутренних ремарок про админку и маржу',
+      !guidesCorpus.includes('жадничать') &&
+        !guidesCorpus.includes('заработок площадки') &&
+        !guidesCorpus.includes('в админке'),
+      `чистый коммерческий тон во всех ${GUIDES.length} гайдах`,
+    );
+
+    if (ADMIN_TOKEN) {
+      const cohortRes = await new Client().post<{
+        ok?: boolean;
+        cohort?: { players: number; netOwnerCashProfitRub: number; netOwnerRoiPct: number };
+      }>(
+        '/api/admin/treasury/simulate-cohort',
+        { players: 100, avgDepositRub: 2500, promoDepositBonusPct: 15 },
+        { 'x-admin-token': ADMIN_TOKEN },
+      );
+      check(
+        'P39 · Когортный симулятор 100 игроков считает гарантированный чистый кэш владельца',
+        cohortRes.status === 200 &&
+          cohortRes.data.ok === true &&
+          (cohortRes.data.cohort?.netOwnerCashProfitRub ?? 0) > 0,
+        `чистая прибыль +${cohortRes.data.cohort?.netOwnerCashProfitRub ?? 0} ₽ (${cohortRes.data.cohort?.netOwnerRoiPct ?? 0}%)`,
+      );
+    }
   }
 
   const failed = results.filter((entry) => !entry.ok);

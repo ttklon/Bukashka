@@ -299,7 +299,12 @@ const RISK_LABEL: Record<AdminRiskRow['level'], string> = {
 interface AdminPromo {
   id: string;
   code: string;
+  kind?: 'balance' | 'flat' | 'deposit_percent';
   amount: number;
+  percent?: number;
+  bonusPct?: number;
+  minDeposit?: number;
+  freeDrumSpin?: boolean;
   maxUses: number;
   uses: number;
   createdAt: string;
@@ -464,8 +469,12 @@ export function Admin() {
   const [ledgerBusy, setLedgerBusy] = useState<'check' | 'backfill' | null>(null);
   const [promos, setPromos] = useState<AdminPromo[]>([]);
   const [promoCode, setPromoCode] = useState('');
+  const [promoKind, setPromoKind] = useState<'deposit_percent' | 'flat'>('deposit_percent');
   const [promoAmount, setPromoAmount] = useState('500');
-  const [promoUses, setPromoUses] = useState('10');
+  const [promoBonusPct, setPromoBonusPct] = useState('15');
+  const [promoMinDeposit, setPromoMinDeposit] = useState('100');
+  const [promoFreeDrum, setPromoFreeDrum] = useState(true);
+  const [promoUses, setPromoUses] = useState('500');
   const [promoExpires, setPromoExpires] = useState('');
   const [promoBusy, setPromoBusy] = useState(false);
   const [sessionsBusy, setSessionsBusy] = useState(false);
@@ -934,7 +943,11 @@ export function Admin() {
         '/api/admin/promos',
         {
           code: promoCode,
-          amount: Math.round(Number(promoAmount)),
+          kind: promoKind,
+          amount: promoKind === 'flat' ? Math.round(Number(promoAmount)) : 0,
+          bonusPct: promoKind === 'deposit_percent' ? Math.round(Number(promoBonusPct)) : undefined,
+          minDeposit: promoKind === 'deposit_percent' ? Math.round(Number(promoMinDeposit)) : undefined,
+          freeDrumSpin: promoKind === 'deposit_percent' ? promoFreeDrum : false,
           maxUses: Math.round(Number(promoUses)),
           expiresAt: promoExpires ? new Date(promoExpires).toISOString() : null,
         },
@@ -2511,21 +2524,64 @@ export function Admin() {
                 <input
                   value={promoCode}
                   onChange={(event) => setPromoCode(event.target.value.toUpperCase())}
-                  placeholder="DROP2026"
+                  placeholder="STREAM20"
                   maxLength={24}
                   autoComplete="off"
                 />
               </label>
               <label className="field">
-                <span>Капель</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={100000}
-                  value={promoAmount}
-                  onChange={(event) => setPromoAmount(event.target.value)}
-                />
+                <span>Механика</span>
+                <select
+                  value={promoKind}
+                  onChange={(event) => setPromoKind(event.target.value as 'deposit_percent' | 'flat')}
+                >
+                  <option value="deposit_percent">% к пополнению (коммерческий)</option>
+                  <option value="flat">Фикс. капли (стрим-розыгрыш)</option>
+                </select>
               </label>
+              {promoKind === 'deposit_percent' ? (
+                <>
+                  <label className="field">
+                    <span>Бонус % (5–40)</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={40}
+                      value={promoBonusPct}
+                      onChange={(event) => setPromoBonusPct(event.target.value)}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Мин. депозит</span>
+                    <input
+                      type="number"
+                      min={50}
+                      max={100000}
+                      value={promoMinDeposit}
+                      onChange={(event) => setPromoMinDeposit(event.target.value)}
+                    />
+                  </label>
+                  <label className="field" style={{ justifyContent: 'center' }}>
+                    <span>+ Спин барабана</span>
+                    <input
+                      type="checkbox"
+                      checked={promoFreeDrum}
+                      onChange={(event) => setPromoFreeDrum(event.target.checked)}
+                    />
+                  </label>
+                </>
+              ) : (
+                <label className="field">
+                  <span>Капель</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100000}
+                    value={promoAmount}
+                    onChange={(event) => setPromoAmount(event.target.value)}
+                  />
+                </label>
+              )}
               <label className="field">
                 <span>Погашений</span>
                 <input
@@ -2553,7 +2609,11 @@ export function Admin() {
               {promos.map((promo) => (
                 <div key={promo.id} className={`adminPromoRow${promo.active ? '' : ' adminPromoOff'}`}>
                   <b>{promo.code}</b>
-                  <span>{money(promo.amount)}</span>
+                  <span>
+                    {promo.kind === 'deposit_percent'
+                      ? `+${promo.percent ?? promo.bonusPct ?? promo.amount ?? 15}% от ${money(promo.minDeposit ?? 100)}${promo.freeDrumSpin ? ' + Барабан' : ''}`
+                      : `${money(promo.amount)} кап.`}
+                  </span>
                   <span>
                     {promo.uses} / {promo.maxUses}
                   </span>

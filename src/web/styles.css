@@ -27343,3 +27343,158 @@ html[data-motion='reduced'] .gameHubCardVisual:hover .gameHubArt {
     align-items: stretch;
   }
 }
+
+/* ─────────────────────────── P39: Коммерческие промокоды, Избранные кейсы и Билеты 1..100k ─────────────────────────── */
+
+.walletPromoBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-block: 6px;
+  border-radius: 10px;
+  background: rgba(24, 240, 173, 0.06);
+  border: 1px solid rgba(24, 240, 173, 0.24);
+}
+
+.walletPromoRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--mint);
+}
+
+.walletPromoBox small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.walletQuickPromoChip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 12px;
+  margin-block: 6px;
+  border-radius: 10px;
+  border: 1px dashed rgba(255, 190, 61, 0.45);
+  background: rgba(255, 190, 61, 0.08);
+  color: var(--amber);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.walletQuickPromoChip:hover {
+  background: rgba(255, 190, 61, 0.14);
+  border-color: rgba(255, 190, 61, 0.72);
+  transform: translateY(-1px);
+}
+
+.depositPromoField {
+  margin-block: 10px 6px;
+}
+
+.promoQuickChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-start: 6px;
+}
+
+.promoChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 190, 61, 0.32);
+  background: rgba(255, 190, 61, 0.07);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.promoChip:hover,
+.promoChip.isOn {
+  background: rgba(24, 240, 173, 0.14);
+  border-color: var(--mint);
+  color: var(--mint);
+}
+
+.caseFavTrigger {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 4;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(12, 14, 20, 0.78);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+}
+
+.caseFavTrigger:hover {
+  color: var(--amber);
+  border-color: rgba(255, 190, 61, 0.5);
+  transform: scale(1.06);
+}
+
+.caseFavTrigger.isActive {
+  color: var(--amber);
+  background: rgba(255, 190, 61, 0.16);
+  border-color: rgba(255, 190, 61, 0.65);
+}
+
+.peekPinGoalBtn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(12, 14, 20, 0.84);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.peekPinGoalBtn:hover {
+  color: var(--mint);
+  border-color: var(--mint);
+  background: rgba(24, 240, 173, 0.14);
+}
+
+.peekItem {
+  position: relative;
+}
+
+.fairTabsBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dailyVaultVisual {
+  padding: 0;
+  overflow: hidden;
+  min-height: 190px;
+  border: 1px solid rgba(255, 190, 61, 0.28);
+}
+

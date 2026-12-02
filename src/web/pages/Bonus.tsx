@@ -135,14 +135,35 @@ export function Bonus() {
     }
   };
 
-  const applyPromo = async () => {
+  const applyPromo = async (overrideCode?: string) => {
     if (!user) return;
+    const clean = (overrideCode ?? code).trim().toUpperCase();
+    if (!clean) return;
     setBusy('promo');
     try {
-      const data = await api.post<{ balance: number; amount: number; code: string }>('/api/bonus/promo', { code });
-      setUser({ ...user, balance: data.balance });
+      const data = await api.post<{
+        balance: number;
+        kind?: 'balance' | 'deposit_percent';
+        amount: number;
+        percent?: number;
+        freeDrumSpin?: boolean;
+        activeDepositCoupon?: DepositCoupon | null;
+        code: string;
+      }>('/api/bonus/promo', { code: clean });
+      setUser({
+        ...user,
+        balance: data.balance,
+        activeDepositCoupon: data.activeDepositCoupon ?? user.activeDepositCoupon,
+      });
       setCode('');
-      toast(`Промокод ${data.code}: +${money(data.amount)} капель`, 'ok');
+      if (data.kind === 'deposit_percent') {
+        toast(
+          `Промокод ${data.code}: буст +${data.percent}% к пополнению${data.freeDrumSpin ? ' + бесплатный спин Барабана!' : '!'}`,
+          'ok',
+        );
+      } else {
+        toast(`Промокод ${data.code}: +${money(data.amount)} капель`, 'ok');
+      }
       void refresh();
       void load();
     } catch (error) {
@@ -305,8 +326,8 @@ export function Bonus() {
                 <input
                   value={code}
                   onChange={(event) => setCode(event.target.value.toUpperCase())}
-                  placeholder="BUBS150"
-                  maxLength={16}
+                  placeholder="ARENA15 / START20 / VIP25"
+                  maxLength={24}
                   aria-label="Промокод"
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && code.trim()) void applyPromo();
@@ -315,6 +336,25 @@ export function Bonus() {
                 <button className="btn btnPrimary" onClick={() => void applyPromo()} disabled={!code.trim() || busy !== null}>
                   Применить
                 </button>
+              </div>
+              <div className="promoQuickChips">
+                {[
+                  { code: 'ARENA15', label: '+15% + спин Барабана' },
+                  { code: 'START20', label: '+20% к пополнению' },
+                  { code: 'VIP25', label: '+25% VIP' },
+                ]
+                  .filter((p) => !(state?.promos ?? user?.promos ?? []).includes(p.code))
+                  .map((p) => (
+                    <button
+                      key={p.code}
+                      type="button"
+                      className="promoQuickChip"
+                      disabled={busy !== null}
+                      onClick={() => void applyPromo(p.code)}
+                    >
+                      <b>{p.code}</b> {p.label}
+                    </button>
+                  ))}
               </div>
               <div className="promoUsed">
                 {state?.promos.length ? (

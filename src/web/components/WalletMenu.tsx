@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDownRight, ArrowUpRight, History, Package, Plus, ShieldCheck, Wallet } from 'lucide-react';
-import { api } from '../lib/api.ts';
+import { Crown, Flame, Package, Plus, Sparkles, Ticket, Trophy, Wallet } from 'lucide-react';
+import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
@@ -30,17 +30,17 @@ interface WalletReport {
   payout: { etaHours: number; source: 'rule' | 'observed'; medianHours: number | null; sample: number };
 }
 
-const signed = (value: number) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${money(Math.abs(value))}`;
-
 /**
- * Кошелёк в шапке: игрок в один клик видит, сколько поставил и сколько выпало
- * сегодня, сколько лежит в инвентаре и сколько уже выведено. Не дублирует
- * профиль, а отвечает на вопрос «где мои деньги» без перехода по трём экранам.
+ * Кошелёк в шапке коммерческой арены CS2:
+ * мгновенный доступ к счёту, стоимости склада, активному купону/промокоду к пополнению
+ * и быстрому вводу промокода (например, ARENA15) без негативных красных плашек.
  */
 export function WalletMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { user, setDepositOpen } = useApp();
+  const { user, setDepositOpen, refresh, toast } = useApp();
   const [report, setReport] = useState<WalletReport | null>(null);
   const [error, setError] = useState('');
+  const [promo, setPromo] = useState('');
+  const [promoBusy, setPromoBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -53,7 +53,7 @@ export function WalletMenu({ open, onClose }: { open: boolean; onClose: () => vo
         if (alive) setReport(data);
       })
       .catch(() => {
-        if (alive) setError('Кошелёк не загрузился');
+        if (alive) setError('Кошелёк временно не загрузился');
       });
     return () => {
       alive = false;
@@ -78,23 +78,54 @@ export function WalletMenu({ open, onClose }: { open: boolean; onClose: () => vo
 
   if (!open) return null;
 
-  const today = report?.today;
-  const positive = (today?.net ?? 0) >= 0;
+  const activeCoupon =
+    user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now()
+      ? user.activeDepositCoupon
+      : null;
+
+  const activateQuickPromo = async (codeRaw?: string) => {
+    const clean = (codeRaw ?? promo).trim().toUpperCase();
+    if (!clean || promoBusy) return;
+    setPromoBusy(true);
+    try {
+      const res = await api.post<{
+        kind?: 'balance' | 'deposit_percent';
+        amount: number;
+        percent?: number;
+        freeDrumSpin?: boolean;
+        code: string;
+      }>('/api/bonus/promo', { code: clean });
+      setPromo('');
+      await refresh();
+      if (res.kind === 'deposit_percent') {
+        toast(
+          `Код ${res.code}: буст +${res.percent}% к пополнению активирован${res.freeDrumSpin ? ' + спин Барабана!' : '!'}`,
+          'ok',
+        );
+      } else {
+        toast(`Код ${res.code}: +${money(res.amount)} зачислено!`, 'ok');
+      }
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'Промокод не подошёл', 'error');
+    } finally {
+      setPromoBusy(false);
+    }
+  };
 
   return (
-    <div className="walletPop" ref={ref} role="dialog" aria-label="Кошелёк">
+    <div className="walletPop" ref={ref} role="dialog" aria-label="Кошелёк игрока">
       <div className="walletPopHead">
         <span className="walletPopIcon" aria-hidden="true">
           <Wallet size={16} />
         </span>
         <div>
-          <b>Кошелёк</b>
-          <span>баланс, инвентарь и дропы за день</span>
+          <b>Игровой кошелёк</b>
+          <span>баланс, склад скинов и активные бусты</span>
         </div>
       </div>
 
       {error ? (
-        <p className="walletPopError">{error}. Обновите страницу.</p>
+        <p className="walletPopError">{error}. Попробуйте ещё раз.</p>
       ) : !report ? (
         <div className="walletPopSkeleton" aria-hidden="true">
           <i />
@@ -104,64 +135,114 @@ export function WalletMenu({ open, onClose }: { open: boolean; onClose: () => vo
       ) : (
         <>
           <div className="walletPopBalance">
-            <span>На балансе</span>
+            <span>Доступный счёт</span>
             <b>{money(report.balance)}</b>
-            <button type="button" className="btn btnGreen btnSm" onClick={() => { onClose(); setDepositOpen(true); }}>
+            <button
+              type="button"
+              className="btn btnGreen btnSm"
+              onClick={() => {
+                onClose();
+                setDepositOpen(true);
+              }}
+            >
               <Plus size={13} /> Пополнить
             </button>
           </div>
 
           <div className="walletPopToday">
             <div>
-              <span>Сегодня поставили</span>
-              <b>{money(today?.stakes ?? 0)}</b>
+              <span>На складе</span>
+              <b>{money(report.inventory.value)}</b>
             </div>
             <div>
-              <span>Выпало</span>
-              <b>{money((today?.drops ?? 0) + (today?.bonus ?? 0))}</b>
+              <span>Лучший дроп</span>
+              <b>{money(user?.stats.best ?? 0)}</b>
             </div>
-            <div className={positive ? 'moneyPlus' : 'moneyMinus'}>
-              <span>По дропам</span>
-              <b>
-                {positive ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}
-                {signed(today?.net ?? 0)}
-              </b>
+            <div className="moneyPlus">
+              <span>Открытий</span>
+              <b>{user?.stats.opened ?? 0}</b>
             </div>
           </div>
+
+          {activeCoupon ? (
+            <div className="walletCouponRow">
+              <Sparkles size={14} color="var(--mint)" />
+              <span>
+                Активен буст <b>+{activeCoupon.percent}%</b> к следующему пополнению
+              </span>
+              <button
+                type="button"
+                className="btn btnSm btnGreen"
+                onClick={() => {
+                  onClose();
+                  setDepositOpen(true);
+                }}
+              >
+                Внести
+              </button>
+            </div>
+          ) : (
+            <div className="walletPromoBox">
+              <div className="walletPromoRow">
+                <Ticket size={13} />
+                <input
+                  value={promo}
+                  onChange={(e) => setPromo(e.target.value.toUpperCase())}
+                  placeholder="Промокод (ARENA15)"
+                  maxLength={20}
+                  onKeyDown={(e) => e.key === 'Enter' && void activateQuickPromo()}
+                />
+                <button
+                  type="button"
+                  className="btn btnSm"
+                  disabled={promoBusy || !promo.trim()}
+                  onClick={() => void activateQuickPromo()}
+                >
+                  ОК
+                </button>
+              </div>
+              {!(user?.promos ?? []).includes('ARENA15') && (
+                <button
+                  type="button"
+                  className="walletQuickPromoChip"
+                  disabled={promoBusy}
+                  onClick={() => void activateQuickPromo('ARENA15')}
+                >
+                  Активировать <b>ARENA15</b> (+15% к пополнению + Барабан)
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="walletPopRows">
             <Link to="/inventory" onClick={onClose}>
               <Package size={14} />
               <span>
-                Инвентарь <small>{report.inventory.count} предметов</small>
+                Склад скинов <small>{report.inventory.count} шт. к обмену или выводу</small>
               </span>
               <b>{money(report.inventory.value)}</b>
             </Link>
-            <Link to="/profile" onClick={onClose}>
-              <History size={14} />
+            <Link to="/event" onClick={onClose}>
+              <Flame size={14} />
               <span>
-                Итог по играм <small>с учётом продаж</small>
+                Операция АРЕНА <small>награды за оборот ставок</small>
               </span>
-              <b className={report.lifetime.net >= 0 ? 'moneyPlus' : 'moneyMinus'}>
-                {signed(report.lifetime.net)}
-              </b>
+              <b>8 ступеней</b>
             </Link>
-            <Link to="/inventory" onClick={onClose}>
-              <Package size={14} />
+            <Link to="/vip" onClick={onClose}>
+              <Crown size={14} />
               <span>
-                Выведено в Steam <small>по завершённым заявкам</small>
+                VIP-статус <small>{user?.vip?.tier.name ?? 'Старт'}</small>
               </span>
-              <b>{report.lifetime.withdrawn > 0 ? money(report.lifetime.withdrawn) : '—'}</b>
+              <b>Рейкбек</b>
             </Link>
-          </div>
-
-          <div className="walletPopFoot">
-            <ShieldCheck size={13} />
-            <span>
-              {report.payout.sample > 0
-                ? `Вывод: медиана ${report.payout.medianHours ?? '—'} ч по ${report.payout.sample} заявкам`
-                : `Вывод: ориентир ${report.payout.etaHours} ч, минимум 100 капель`}
-            </span>
+            <Link to="/bonus" onClick={onClose}>
+              <Trophy size={14} />
+              <span>
+                Барабан Бонусов <small>спин каждые 24ч</small>
+              </span>
+              <b>до +30%</b>
+            </Link>
           </div>
         </>
       )}

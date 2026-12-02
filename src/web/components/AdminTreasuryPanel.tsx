@@ -5,6 +5,7 @@ import { money } from '../lib/format.ts';
 import { resetEconomyCache } from '../lib/economy.ts';
 import { simulateOwnerCashflow, type YieldPresetId } from '../../shared/treasury-engine.ts';
 import type { MonteCarloAuditResult, WholesaleSkinQuote } from '../../shared/wholesale-pricer.ts';
+import type { CohortSimulationResult } from '../../shared/ticket-ranges.ts';
 
 interface TreasuryPayload {
   pool: {
@@ -56,6 +57,26 @@ export function AdminTreasuryPanel({
     audit: MonteCarloAuditResult;
     sampleItems: { name: string; quote: WholesaleSkinQuote }[];
   } | null>(null);
+  const [cohortBusy, setCohortBusy] = useState(false);
+  const [cohortAvgDep, setCohortAvgDep] = useState(2500);
+  const [cohortPromoPct, setCohortPromoPct] = useState(15);
+  const [cohortReport, setCohortReport] = useState<{
+    cohort: CohortSimulationResult;
+  } | null>(null);
+
+  const runCohortSim = async () => {
+    setCohortBusy(true);
+    try {
+      const res = await api.post<{ cohort: CohortSimulationResult }>(
+        '/api/admin/treasury/simulate-cohort',
+        { players: 100, avgDepositRub: cohortAvgDep, promoDepositBonusPct: cohortPromoPct },
+        headers,
+      );
+      setCohortReport(res);
+    } finally {
+      setCohortBusy(false);
+    }
+  };
 
   const runMonteCarlo = async () => {
     setMcBusy(true);
@@ -273,6 +294,88 @@ export function AdminTreasuryPanel({
                 ))}
               </div>
             )}
+          </div>
+        )}
+      </div>
+
+      <div className="treasuryMonteCarlo" style={{ marginTop: 14 }}>
+        <div className="treasuryMcBar">
+          <div>
+            <b>Когортный водопад 100 игроков по всем режимам (Кейсы + Баттлы + Апгрейд + Чейнджер + Быстрые игры)</b>
+            <span>
+              Считает путь живых рублей от пополнения с промокодом +{cohortPromoPct}% до закупа выводимых скинов трейд-ботом со скидкой 22% и отсечения фрилоадеров Щитом 3x
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              Средний чек ₽:
+              <input
+                type="number"
+                min={200}
+                max={50000}
+                step={100}
+                value={cohortAvgDep}
+                onChange={(e) => setCohortAvgDep(Math.max(200, Number(e.target.value) || 2500))}
+                style={{ width: 84, padding: '4px 8px', borderRadius: 8 }}
+              />
+            </label>
+            <label style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              Промо %:
+              <input
+                type="number"
+                min={0}
+                max={40}
+                step={5}
+                value={cohortPromoPct}
+                onChange={(e) => setCohortPromoPct(Math.max(0, Math.min(40, Number(e.target.value) || 0)))}
+                style={{ width: 62, padding: '4px 8px', borderRadius: 8 }}
+              />
+            </label>
+            <button type="button" className="btn btnSm btnPrimary" onClick={() => void runCohortSim()} disabled={cohortBusy}>
+              <TrendingUp size={14} />
+              {cohortBusy ? 'Расчёт когорты…' : 'Симуляция 100 игроков'}
+            </button>
+          </div>
+        </div>
+
+        {cohortReport && (
+          <div className="treasuryMcBody">
+            <div className="treasurySimMetrics">
+              <div className="treasuryMetric">
+                <span>Внесено живыми деньгами ({cohortReport.cohort.players} игр.)</span>
+                <b>{money(cohortReport.cohort.grossDepositsRub)} ₽</b>
+                <small>промо-бонус на счёте: +{money(cohortReport.cohort.promoBonusIssuedRub)} капель</small>
+              </div>
+              <div className="treasuryMetric">
+                <span>Маржа всех игровых режимов</span>
+                <b>
+                  +{money(cohortReport.cohort.modes.reduce((s, m) => s + m.ownerGainRub, 0) + cohortReport.cohort.sellbackRetainedRub)}
+                </b>
+                <small>
+                  оборот ставок: {money(cohortReport.cohort.totalTurnoverRub)} (×{cohortReport.cohort.wagerVelocity})
+                </small>
+              </div>
+              <div className="treasuryMetric">
+                <span>Закуп скинов ботом + Щит 3x</span>
+                <b>−{money(cohortReport.cohort.wholesaleBotPaidRub)} ₽</b>
+                <small>задержано Щитом: {money(cohortReport.cohort.shieldHeldRub)} ₽ · опт +{money(cohortReport.cohort.wholesaleArbitrageSavedRub)} ₽</small>
+              </div>
+              <div className="treasuryMetric isProfit">
+                <span>Чистая прибыль владельца на расчётный счёт</span>
+                <b>
+                  +{money(cohortReport.cohort.netOwnerCashProfitRub)} ₽ ({cohortReport.cohort.netOwnerRoiPct}%)
+                </b>
+                <small>после эквайринга (−{money(cohortReport.cohort.paymentGatewayFeeRub)} ₽) и закупа скинов</small>
+              </div>
+            </div>
+            <div className="treasuryWholesaleStrip">
+              {cohortReport.cohort.modes.map((m) => (
+                <span key={m.mode} className="wholesaleSampleChip">
+                  <b>{m.mode}</b>: оборот {money(m.turnoverRub)} · edge {m.houseEdgePct}% →{' '}
+                  <em>+{money(m.ownerGainRub)}</em>
+                </span>
+              ))}
+            </div>
           </div>
         )}
       </div>

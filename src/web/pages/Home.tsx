@@ -1,14 +1,23 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowRight, Eye, Flame, Search, Sparkles, Swords, TrendingUp, X } from 'lucide-react';
-import type { CaseDetails, CaseSummary } from '../../shared/types.ts';
+import { ArrowRight, Crosshair, Eye, Flame, Search, Sparkles, Star, Swords, TrendingUp, X } from 'lucide-react';
+import type { CaseDetails, CaseSummary, Item } from '../../shared/types.ts';
+import { buildCaseTicketTable } from '../../shared/ticket-ranges.ts';
 import { api } from '../lib/api.ts';
 import { money, RARITY_TINT, shortName } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { Coins, DropGlyph } from '../components/Coins.tsx';
 
-const PeekCaseContext = createContext<(caseId: string) => void>(() => undefined);
+const PeekCaseContext = createContext<{
+  onPeek: (caseId: string) => void;
+  favIds: Set<string>;
+  onToggleFav: (caseId: string) => void;
+}>({
+  onPeek: () => undefined,
+  favIds: new Set(),
+  onToggleFav: () => undefined,
+});
 
 type PriceBand = 'all' | 'flash' | 'low' | 'mid' | 'high';
 type SortBy = 'popular' | 'price-asc' | 'price-desc' | 'max-desc';
@@ -46,10 +55,47 @@ function caseRiskMeta(item: CaseSummary): { label: string; cls: string } {
 }
 
 export function Home() {
-  const { user, setAuthOpen, setDepositOpen } = useApp();
+  const { user, setAuthOpen, setDepositOpen, refresh, toast } = useApp();
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [peekDetail, setPeekDetail] = useState<CaseDetails | null>(null);
+  const [favIds, setFavIds] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem('bubs_fav_cases');
+      return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      return new Set();
+    }
+  });
+
+  const toggleFav = (id: string) => {
+    setFavIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        localStorage.setItem('bubs_fav_cases', JSON.stringify([...next]));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
+  const pinGoalSkin = async (skin: { id: string; name: string }) => {
+    if (!user) {
+      setPeekDetail(null);
+      setAuthOpen(true);
+      return;
+    }
+    try {
+      await api.post('/api/me/goal', { itemId: skin.id });
+      await refresh();
+      toast(`Закреплено в «Моя цель CS2»: ${shortName(skin.name)}`, 'ok');
+    } catch {
+      toast('Не удалось закрепить цель', 'error');
+    }
+  };
 
   const openPeek = (id: string) => {
     void api
@@ -148,6 +194,7 @@ export function Home() {
       return slice;
     };
 
+    const favorites = cases.filter((c) => favIds.has(c.id));
     const flash = take((c) => Boolean(c.flash));
     const custom = take((c) => c.custom === true);
     const knives = take(
@@ -163,8 +210,8 @@ export function Home() {
     const arenaHits = take((c) => c.price > 65 && c.price < 240, 12);
     const classic = take(() => true);
 
-    return { flash, custom, knives, fast, arenaHits, classic };
-  }, [cases, isFiltering]);
+    return { favorites, flash, custom, knives, fast, arenaHits, classic };
+  }, [cases, isFiltering, favIds]);
 
   const clearFilters = () => {
     setBand('all');
@@ -172,8 +219,14 @@ export function Home() {
     setQuery('');
   };
 
+  const peekTicketsMap = useMemo(() => {
+    if (!peekDetail) return new Map<string, string>();
+    const rows = buildCaseTicketTable([...peekDetail.contents].sort((a, b) => b.price - a.price));
+    return new Map(rows.map((r) => [r.skinId, r.rangeLabel]));
+  }, [peekDetail]);
+
   return (
-    <PeekCaseContext.Provider value={openPeek}>
+    <PeekCaseContext.Provider value={{ onPeek: openPeek, favIds, onToggleFav: toggleFav }}>
     <div className="container page homePage">
       {/* Компактная боевая шапка арены: ивент горячей ротации + флагманский кейс */}
       <section className="arenaTopDeck">
@@ -408,6 +461,18 @@ export function Home() {
         )
       ) : shelves ? (
         <div className="caseShelvesStack">
+          {shelves.favorites.length > 0 && (
+            <CaseShelf
+              id="shelf-favorites"
+              kicker="Закреплено вами · Быстрый доступ"
+              title="Избранные кейсы"
+              subtitle="Ваша личная подборка коллекций для мгновенного открытия и серийных баттлов"
+              accent="gold"
+              items={shelves.favorites}
+              priority
+            />
+          )}
+
           {shelves.flash.length > 0 && (
             <CaseShelf
               id="shelf-flash"
@@ -502,9 +567,18 @@ export function Home() {
                     <img src={entry.skin.image} alt={entry.skin.name} loading="lazy" referrerPolicy="no-referrer" />
                     <b>{shortName(entry.skin.name)}</b>
                     <div className="peekDropMeta">
-                      <span>{(entry.chance * 100).toFixed(2)}%</span>
+                      <span title="Диапазон билетов из 100 000">
+                        {peekTicketsMap.get(entry.skin.id) ?? `${(entry.chance * 100).toFixed(2)}%`}
+                      </span>
                       <Coins value={entry.price} size={10} />
                     </div>
+                    <button
+                      type="button"
+                      className="peekPinGoalBtn"
+                      onClick={() => void pinGoalSkin(entry.skin)}
+                    >
+                      <Crosshair size={11} /> В цель CS2
+                    </button>
                   </div>
                 ))}
             </div>
@@ -565,7 +639,8 @@ function CaseShelf({
 
 function CaseCard({ item, priority = false }: { item: CaseSummary; priority?: boolean }) {
   const { reduceMotion } = useApp();
-  const onPeek = useContext(PeekCaseContext);
+  const { onPeek, favIds, onToggleFav } = useContext(PeekCaseContext);
+  const isFav = favIds.has(item.id);
   const topTint = item.accent || 'var(--gold)';
   const risk = caseRiskMeta(item);
 
@@ -576,6 +651,19 @@ function CaseCard({ item, priority = false }: { item: CaseSummary; priority?: bo
       whileTap={reduceMotion ? undefined : { scale: 0.985 }}
       transition={{ type: 'spring', stiffness: 420, damping: 28 }}
     >
+      <button
+        type="button"
+        className={`caseFavTrigger${isFav ? ' isFav' : ''}`}
+        title={isFav ? 'Убрать из избранного' : 'В избранные кейсы'}
+        aria-label={isFav ? 'Убрать из избранного' : 'Добавить в избранное'}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onToggleFav(item.id);
+        }}
+      >
+        <Star size={12} fill={isFav ? 'currentColor' : 'none'} />
+      </button>
       <button
         type="button"
         className="casePeekTrigger"

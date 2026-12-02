@@ -1046,15 +1046,25 @@ export function promoByCode(raw: string): PromoCode | null {
 
 export function createPromo(input: {
   code: string;
+  kind?: 'balance' | 'deposit_percent';
   amount: number;
+  percent?: number;
+  minDeposit?: number;
+  freeDrumSpin?: boolean;
   maxUses: number;
   expiresAt: string | null;
   createdBy: string;
 }): PromoCode {
+  const kind = input.kind === 'deposit_percent' ? 'deposit_percent' : 'balance';
+  const percent = kind === 'deposit_percent' ? Math.max(1, Math.min(100, Math.round(input.percent ?? input.amount))) : undefined;
   const promo: PromoCode = {
     id: randomUUID(),
     code: normalizePromoCode(input.code),
-    amount: Math.round(input.amount),
+    kind,
+    amount: kind === 'deposit_percent' ? (percent ?? 15) : Math.round(input.amount),
+    percent,
+    minDeposit: input.minDeposit && input.minDeposit > 0 ? Math.round(input.minDeposit) : undefined,
+    freeDrumSpin: Boolean(input.freeDrumSpin),
     maxUses: Math.max(1, Math.round(input.maxUses)),
     uses: 0,
     createdAt: new Date().toISOString(),

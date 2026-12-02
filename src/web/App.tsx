@@ -545,8 +545,8 @@ function Footer() {
               </span>
             </Link>
             <p>
-              Кейсы Counter-Strike 2: реальные скины, цена и шанс до покупки, продажа на баланс в один клик.
-              Капли — внутренняя валюта 1:1 к рублю, вывести можно только скины.
+              Платформа открытия редких коллекций Counter-Strike 2: синхронные баттлы, точный апгрейд скинов, обменник без
+              рандома и прямой вывод предметов в инвентарь Steam.
             </p>
           </div>
           <div className="footerCols">
@@ -707,8 +707,58 @@ function DepositModal() {
   const { depositOpen, setDepositOpen, devLoginAvailable, refresh, toast, user, setAuthOpen } = useApp();
   const [amount, setAmount] = useState(1000);
   const [busy, setBusy] = useState(false);
+  const [promoInput, setPromoInput] = useState('');
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [publicPromos, setPublicPromos] = useState<{ code: string; percent: number; minDeposit: number; freeDrumSpin: boolean }[]>([]);
+
+  useEffect(() => {
+    if (!depositOpen) return;
+    void api
+      .get<{ promos: { code: string; percent: number; minDeposit: number; freeDrumSpin: boolean }[] }>('/api/bonus/public-promos')
+      .then((res) => setPublicPromos(res.promos ?? []))
+      .catch(() => undefined);
+  }, [depositOpen]);
 
   if (!depositOpen) return null;
+
+  const activeCoupon =
+    user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now()
+      ? user.activeDepositCoupon
+      : null;
+
+  const applyModalPromo = async (raw?: string) => {
+    if (!user) {
+      setDepositOpen(false);
+      setAuthOpen(true);
+      return;
+    }
+    const clean = (raw ?? promoInput).trim().toUpperCase();
+    if (!clean || promoBusy) return;
+    setPromoBusy(true);
+    try {
+      const res = await api.post<{
+        kind?: 'balance' | 'deposit_percent';
+        amount: number;
+        percent?: number;
+        freeDrumSpin?: boolean;
+        code: string;
+      }>('/api/bonus/promo', { code: clean });
+      setPromoInput('');
+      await refresh();
+      if (res.kind === 'deposit_percent') {
+        toast(
+          `Промокод ${res.code} активирован: +${res.percent}% к пополнению${res.freeDrumSpin ? ' + бесплатный спин Барабана!' : '!'}`,
+          'ok',
+        );
+      } else {
+        toast(`Промокод ${res.code}: +${money(res.amount)} капель`, 'ok');
+      }
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'Промокод не подошёл', 'error');
+    } finally {
+      setPromoBusy(false);
+    }
+  };
 
   const goToDeposit = async () => {
     if (devLoginAvailable) {
@@ -724,8 +774,8 @@ function DepositModal() {
         setDepositOpen(false);
         toast(
           demo.bonus > 0
-            ? `Баланс пополнен на ${money(demo.amount)} + ${money(demo.bonus)} капель`
-            : `Баланс пополнен на ${money(demo.amount)} капель`,
+            ? `Баланс пополнен на ${money(demo.amount)} + бонус ${money(demo.bonus)}`
+            : `Баланс пополнен на ${money(demo.amount)}`,
           'ok',
         );
         return;
@@ -739,13 +789,15 @@ function DepositModal() {
     navigate(`/deposit?amount=${amount}`);
   };
 
+  const bonusExtra = activeCoupon ? Math.min(2500, Math.round((amount * activeCoupon.percent) / 100)) : 0;
+
   return (
     <Overlay onClose={() => setDepositOpen(false)}>
       <div className="modalCard modalWide">
         <div className="modalHead">
           <div>
-            <h2>Пополнение баланса</h2>
-            <p className="modalSub">1 ₽ = 1 капля · мгновенное зачисление на игровой счёт.</p>
+            <h2>Пополнение счёта</h2>
+            <p className="modalSub">Мгновенное зачисление + применение активных промокодов и купонов Барабана.</p>
           </div>
           <button className="closeBtn" onClick={() => setDepositOpen(false)} aria-label="Закрыть">
             <X size={17} />
@@ -755,7 +807,7 @@ function DepositModal() {
         <div className="depositGrid">
           <div>
             <label className="field">
-              <span>Сумма, ₽</span>
+              <span>Сумма пополнения, ₽</span>
               <input
                 type="number"
                 min={100}
@@ -772,38 +824,69 @@ function DepositModal() {
                 </button>
               ))}
             </div>
+
+            <div className="depositPromoInline" style={{ marginTop: 10 }}>
+              <input
+                type="text"
+                placeholder="Промокод (ARENA15 / START20)"
+                value={promoInput}
+                onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                maxLength={24}
+                onKeyDown={(e) => e.key === 'Enter' && void applyModalPromo()}
+              />
+              <button
+                type="button"
+                className="btn btnSm"
+                disabled={promoBusy || !promoInput.trim()}
+                onClick={() => void applyModalPromo()}
+              >
+                {promoBusy ? '…' : 'Применить'}
+              </button>
+            </div>
+
+            {publicPromos.length > 0 && (
+              <div className="promoQuickChips">
+                {publicPromos
+                  .filter((p) => !(user?.promos ?? []).includes(p.code))
+                  .map((p) => (
+                    <button
+                      key={p.code}
+                      type="button"
+                      className="promoQuickChip"
+                      disabled={promoBusy}
+                      onClick={() => void applyModalPromo(p.code)}
+                    >
+                      <b>{p.code}</b> +{p.percent}%{p.freeDrumSpin ? ' + Барабан' : ''}
+                    </button>
+                  ))}
+              </div>
+            )}
+
             <div className="convertLine">
               <span>{money(amount)} ₽</span>
               <span aria-hidden="true">→</span>
-              <Coins
-                value={
-                  user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now()
-                    ? amount + Math.min(1500, Math.round((amount * user.activeDepositCoupon.percent) / 100))
-                    : amount
-                }
-                size={13}
-              />
+              <Coins value={amount + bonusExtra} size={13} />
             </div>
-            {user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now() && (
+            {activeCoupon && (
               <p className="modalNote" style={{ color: 'var(--mint)', fontWeight: 700, marginBottom: 8 }}>
-                Активен буст барабана +{user.activeDepositCoupon.percent}% — бонусные капли начислятся автоматически!
+                Активен буст +{activeCoupon.percent}% (+{money(bonusExtra)} бонусом к пополнению)!
               </p>
             )}
             <button className="btn btnGreen btnBlock" onClick={() => void goToDeposit()} disabled={busy || amount < 100}>
               {busy
                 ? 'Зачисляем…'
                 : devLoginAvailable
-                  ? `Зачислить ${money(amount)} капель`
+                  ? `Пополнить на ${money(amount + bonusExtra)}`
                   : `Перейти к оплате ${money(amount)} ₽`}
             </button>
             <p className="modalNote">
-              Промокод и пополнение скинами из Steam доступны в{' '}
+              Пополнение скинами из Steam доступно в{' '}
               <Link
                 to="/deposit"
                 onClick={() => setDepositOpen(false)}
                 style={{ textDecoration: 'underline', textUnderlineOffset: '2px' }}
               >
-                полной кассе
+                разделе Кассы
               </Link>
               .
             </p>
@@ -811,9 +894,9 @@ function DepositModal() {
           <div className="methods">
             <span className="methodsTitle">Способы оплаты</span>
             {[
-              ['Карта РФ / СБП', 'ЮKassa'],
+              ['Карта РФ / СБП', '0% комиссии'],
               ['USDT TRC-20', 'Crypto Pay'],
-              ['Скины Steam', 'инвентарь'],
+              ['Скины CS2', 'из Steam'],
             ].map(([method, channel]) => (
               <span className="methodChip" key={method}>
                 {method}

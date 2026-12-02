@@ -815,6 +815,18 @@ export function Inventory() {
           <span className="invCount">
             <Coins value={totals.value} size={12} />
           </span>
+          {user.inventory.some((e) => e.item.price < 150) && (
+            <button
+              className="btn btnSm"
+              onClick={() => {
+                const cheap = user.inventory.filter((e) => e.item.price < 150).map((e) => e.uid);
+                setSelectMode(true);
+                setPicked(new Set(cheap));
+              }}
+            >
+              Мелкие &lt; 150 ({user.inventory.filter((e) => e.item.price < 150).length})
+            </button>
+          )}
           {totals.count > 1 && (
             <button
               className="btn btnSm"
@@ -974,213 +986,32 @@ export function Inventory() {
             ))}
           </ul>
         )}
-        <p className="historyHint" style={{ marginBlockStart: '0.4rem' }}>
-          Леджер неизменяем: каждая строка — одна операция с балансом и остатком после неё.
-        </p>
-      </section>
-
-      <details className="section rgPanel rgCollapsedDrawer">
-        <summary className="rgDrawerSummary">
-          <span>Лимиты, пауза аккаунта и выгрузка данных</span>
-          <span className="rgStatus">{excluded ? 'пауза активна' : 'открыть'}</span>
-        </summary>
-
-        {excluded && excludedUntil ? (
-          <p className="rgCallout">
-            Пауза активна до {excludedUntil.toLocaleDateString('ru-RU')}.
-          </p>
-        ) : null}
-
-        <div className="rgRow">
-          <span className="rgLabel">Дневной лимит</span>
-          <div className="rgChoices">
-            {[0, 1000, 5000, 10_000].map((value) => (
-              <button
-                key={value}
-                className={`chip${user.limits.dailySpend === value ? ' isOn' : ''}`}
-                disabled={limitsBusy || excluded}
-                onClick={() => void saveLimit('dailySpend', value)}
-              >
-                {value === 0 ? 'без лимита' : money(value)}
-              </button>
-            ))}
-          </div>
-          <span className="rgToday">сегодня {money(today.spent)}</span>
-        </div>
-
-        <div className="rgRow">
-          <span className="rgLabel">Стоп-лимит</span>
-          <div className="rgChoices">
-            {[0, 1000, 5000, 10_000].map((value) => (
-              <button
-                key={value}
-                className={`chip${user.limits.dailyLoss === value ? ' isOn' : ''}`}
-                disabled={limitsBusy || excluded}
-                onClick={() => void saveLimit('dailyLoss', value)}
-              >
-                {value === 0 ? 'без лимита' : money(value)}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="rgRow">
-          <span className="rgLabel">Тайм-аут</span>
-          <div className="rgChoices">
-            {pauseAsk ? (
-              <>
-                <button className="chip isOn" disabled={limitsBusy} onClick={() => void startPause(24)}>
-                  24 часа
-                </button>
-                <button className="chip" disabled={limitsBusy} onClick={() => void startPause(168)}>
-                  7 дней
-                </button>
-                <button className="chip" disabled={limitsBusy} onClick={() => void startPause(720)}>
-                  30 дней
-                </button>
-                <button className="chip" disabled={limitsBusy} onClick={() => void startPause(4320)}>
-                  6 месяцев
-                </button>
-                <button className="chip" onClick={() => setPauseAsk(false)}>
-                  отмена
-                </button>
-              </>
-            ) : (
-              <button className="chip" disabled={limitsBusy || excluded} onClick={() => setPauseAsk(true)}>
-                {excluded ? 'уже на паузе' : 'взять паузу'}
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="rgRow">
-          <span className="rgLabel">Мои данные</span>
-          <div className="rgChoices">
-            <a className="chip" href="/api/me/export.csv">
-              Скачать операции CSV
-            </a>
-            <button className={`chip${eraseAsk ? ' isOn' : ''}`} disabled={limitsBusy} onClick={() => setEraseAsk((value) => !value)}>
-              Удалить профиль
-            </button>
-          </div>
-        </div>
-        {eraseAsk && (
-          <div className="rgErase">
-            <p>Баланс должен быть нулевым, активных выводов быть не должно.</p>
-            <label className="field">
-              <span>Введите УДАЛИТЬ для подтверждения</span>
-              <input value={eraseConfirm} onChange={(event) => setEraseConfirm(event.target.value)} placeholder="УДАЛИТЬ" />
-            </label>
-            <button
-              className="btn btnSm btnDanger"
-              disabled={limitsBusy || eraseConfirm !== 'УДАЛИТЬ'}
-              onClick={() => void eraseAccount()}
-            >
-              Удалить безвозвратно
-            </button>
-          </div>
-        )}
-      </details>
-
-      <section className="section supportPanel">
-        <div className="historyHead">
-          <h2 className="sectionTitle">Поддержка</h2>
-          <div className="supportActions">
-            <span className="historyHint">
-              открытых: {tickets.filter((ticket) => ticket.status !== 'closed').length}
-            </span>
-            <button className="btn btnSm" onClick={() => setTicketForm((value) => !value)}>
-              {ticketForm ? 'Свернуть' : 'Новое обращение'}
-            </button>
-          </div>
-        </div>
-
-        {ticketForm && (
-          <div className="ticketForm">
-            <label className="field">
-              <span>Тема</span>
-              <input value={tSubject} maxLength={120} onChange={(event) => setTSubject(event.target.value)} placeholder="Например: не пришёл обмен" />
-            </label>
-            <label className="field">
-              <span>Что случилось</span>
-              <textarea
-                value={tText}
-                maxLength={2000}
-                rows={4}
-                onChange={(event) => setTText(event.target.value)}
-                placeholder="Опишите шаги, время и номер заявки"
-              />
-            </label>
-            <button className="btn btnGreen btnSm" disabled={ticketBusy || tSubject.trim().length < 3 || tText.trim().length < 10} onClick={() => void createTicket()}>
-              Отправить
-            </button>
-          </div>
-        )}
-
-        {tickets.length === 0 ? (
-          <p className="historyEmpty">Обращений нет. Пишите сюда — ответ появится в этом же окне и в уведомлениях.</p>
-        ) : (
-          <ul className="ticketList">
-            {tickets.map((ticket) => {
-              const open = activeTicket === ticket.id;
-              return (
-                <li className={`ticketRow status-${ticket.status}`} key={ticket.id}>
-                  <button className="ticketHead" onClick={() => setActiveTicket(open ? null : ticket.id)} aria-expanded={open}>
-                    <span className="ticketSubject">{ticket.subject}</span>
-                    <span className={`ticketStatus status-${ticket.status}`}>
-                      {ticket.status === 'open' ? 'ждёт ответа' : ticket.status === 'answered' ? 'ответ поддержки' : 'закрыто'}
-                    </span>
-                    <span className="ticketTime">{new Date(ticket.updatedAt).toLocaleDateString('ru-RU')}</span>
-                  </button>
-                  {open && (
-                    <div className="ticketThread">
-                      {ticket.messages.map((message) => (
-                        <div className={`ticketMessage from-${message.author}`} key={message.id}>
-                          <span>{message.author === 'support' ? 'Поддержка' : 'Вы'}</span>
-                          <p>{message.text}</p>
-                          <em>{new Date(message.at).toLocaleString('ru-RU')}</em>
-                        </div>
-                      ))}
-                      {ticket.status !== 'closed' ? (
-                        <div className="ticketReply">
-                          <textarea
-                            rows={3}
-                            value={replyText}
-                            maxLength={2000}
-                            onChange={(event) => setReplyText(event.target.value)}
-                            placeholder="Дополнить обращение"
-                          />
-                          <button className="btn btnSm" disabled={ticketBusy || replyText.trim().length < 2} onClick={() => void replyTicket(ticket.id)}>
-                            Ответить
-                          </button>
-                        </div>
-                      ) : (
-                        <p className="historyHint">Обращение закрыто. Если проблема осталась — создайте новое.</p>
-                      )}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
       </section>
 
       <section className="section">
         <div className="historyHead">
-          <h2 className="sectionTitle">История</h2>
-          <div className="histTabs" role="tablist" aria-label="История">
-            {TABS.map((entry) => (
-              <button
-                key={entry.id}
-                role="tab"
-                aria-selected={tab === entry.id}
-                className={`histTab${tab === entry.id ? ' active' : ''}`}
-                onClick={() => setTab(entry.id)}
-              >
+          <h2 className="sectionTitle">История действий</h2>
+          <div className="supportActions">
+            <Link className="btn btnSm" to="/support">
+              Поддержка ({tickets.filter((ticket) => ticket.status !== 'closed').length})
+            </Link>
+            <Link className="btn btnSm" to="/profile">
+              Настройки и профиль
+            </Link>
+          </div>
+        </div>
+        <div className="histTabs" role="tablist" aria-label="История" style={{ marginBottom: 12 }}>
+          {TABS.map((entry) => (
+            <button
+              key={entry.id}
+              role="tab"
+              aria-selected={tab === entry.id}
+              className={`histTab${tab === entry.id ? ' active' : ''}`}
+              onClick={() => setTab(entry.id)}
+            >
                 {entry.label}
               </button>
             ))}
-          </div>
         </div>
 
         {history.length === 0 ? (

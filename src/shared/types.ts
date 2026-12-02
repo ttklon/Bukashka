@@ -139,7 +139,15 @@ export interface Invoice {
 export interface PromoCode {
   id: string;
   code: string;
+  /** Тип промокода: 'deposit_percent' (% к следующему пополнению, стандарт GGDrop/MyCSGO) или 'balance' (прямые капли). */
+  kind?: 'balance' | 'deposit_percent';
   amount: number;
+  /** Для deposit_percent: процент буста к пополнению (5..50). */
+  percent?: number;
+  /** Минимальный депозит для срабатывания или прямого промокода. */
+  minDeposit?: number;
+  /** Сбросить ли 24ч-кулдаун Барабана Бонусов при активации (механика GGDrop HELLA13). */
+  freeDrumSpin?: boolean;
   maxUses: number;
   uses: number;
   createdAt: string;
@@ -342,6 +350,8 @@ export interface DepositCoupon {
   percent: number;
   createdAt: string;
   expiresAt: string;
+  label?: string;
+  code?: string;
 }
 
 /** Прогресс игрока по конкретному кейсу; сбрасывается только вместе с профилем. */

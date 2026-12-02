@@ -29,7 +29,9 @@ export type PromoCheck =
 
 export function checkPromo(input: {
   code: string;
+  kind?: 'balance' | 'deposit_percent';
   amount: number;
+  percent?: number;
   maxUses: number;
   uses: number;
   active: boolean;
@@ -44,7 +46,13 @@ export function checkPromo(input: {
     return { ok: false, reason: 'expired' };
   }
   if (input.uses >= input.maxUses) return { ok: false, reason: 'exhausted' };
-  if (!promoCodeValid(code) || input.amount < PROMO_MIN_AMOUNT || input.amount > PROMO_MAX_AMOUNT) {
+  if (!promoCodeValid(code)) return { ok: false, reason: 'unknown' };
+  if (input.kind === 'deposit_percent') {
+    const pct = Number(input.percent ?? input.amount);
+    if (!Number.isFinite(pct) || pct < 1 || pct > 100) return { ok: false, reason: 'unknown' };
+    return { ok: true };
+  }
+  if (input.amount < PROMO_MIN_AMOUNT || input.amount > PROMO_MAX_AMOUNT) {
     return { ok: false, reason: 'unknown' };
   }
   return { ok: true };

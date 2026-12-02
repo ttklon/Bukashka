@@ -389,7 +389,7 @@ export function Profile() {
           <div className="profileStreakFoot">
             <p>
               {facts.streakReward?.reason ??
-                'Семь дней — ориентир привычки, а не множитель ставки. Кейс дня выдаётся по тем же правилам.'}
+                'Соберите 7 дней подряд открытий кейса дня, чтобы забрать дополнительный бонус серии.'}
             </p>
             {facts.streakReward?.ready ? (
               <button className="btn btnSm btnGreen" onClick={() => void claimStreak()} disabled={streakBusy}>
@@ -440,33 +440,30 @@ export function Profile() {
         </div>
         <div>
           <span>Лучший дроп</span>
-          <b>{money(user.stats.best)}</b>
+          <b className="moneyPlus">{money(user.stats.best)}</b>
         </div>
         <div>
-          <span>Оборот</span>
-          <b>{money(user.stats.spent)}</b>
+          <span>Апгрейдов</span>
+          <b>{user.stats.upgrades}</b>
         </div>
         <div>
-          <span>Выпало</span>
+          <span>Выбито скинов</span>
           <b>{money(user.stats.won)}</b>
         </div>
-        <div className={realizedNet >= 0 ? 'moneyPlus' : 'moneyMinus'}>
-          <span>Итог по играм</span>
-          <b>
-            {realizedNet > 0 ? '+' : ''}
-            {money(realizedNet)}
-          </b>
+        <div>
+          <span>Раскладок</span>
+          <b>{user.stats.contracts}</b>
         </div>
         <div>
-          <span>Возврат ставок</span>
-          <b>{user.stats.spent > 0 ? `${Math.round((realized / user.stats.spent) * 100)}%` : '—'}</b>
+          <span>Уровень арены</span>
+          <b>{progress.level}</b>
         </div>
         <div>
           <span>Пополнено</span>
           <b>{money(user.depositedTotal)}</b>
         </div>
         <div>
-          <span>Инвентарь</span>
+          <span>Стоимость склада</span>
           <b>{money(facts?.inventoryValue ?? 0)}</b>
         </div>
       </div>
@@ -481,7 +478,7 @@ export function Profile() {
             <span className="profileAchCount">{caseRows.length}</span>
           </div>
           <p className="profileHint">
-            Звание растёт от числа открытий кейса и не меняет шансы. Это отметка прогресса, а не бонус.
+            Ранг мастерства растёт вместе с числом открытий каждой любимой коллекции CS2.
           </p>
           <div className="caseMasteryGrid">
             {caseRows.slice(0, 6).map((row) => (
@@ -517,7 +514,7 @@ export function Profile() {
           </span>
         </div>
         <p className="profileAchNote">
-          Это отметки прогресса, а не скрытые награды: достижения не начисляют капли и не меняют шансы.
+          Коллекционные трофеи вашего профиля за открытия кейсов, апгрейды, серии и рекорды арены.
         </p>
         <div className="achievementGrid">
           {(data?.achievements ?? []).map((view) => {

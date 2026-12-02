@@ -165,20 +165,12 @@ export function DailyCase() {
           </div>
         </div>
 
-        <div className="dailyCrate" aria-hidden="true">
-          <span className="dailyCrateStripe" />
-          <div className="dailyCrateLabel">
-            <span>DAILY / 01</span>
-            <b>0</b>
-            <small>капель</small>
-          </div>
-          <div className="dailyCrateBody">
-            <DropGlyph size={34} />
-            <span>BUBS DROP</span>
-          </div>
-          <span className="dailyCrateSeal">
-            <Sparkles size={14} /> каждый день
-          </span>
+        <div className="dailyCrate dailyVaultVisual" aria-hidden="true">
+          <img
+            src="/art/modes/daily-vault.jpg"
+            alt=""
+            style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '14px' }}
+          />
         </div>
       </section>
 
@@ -188,12 +180,12 @@ export function DailyCase() {
             <Wallet size={16} aria-hidden="true" />
           </span>
           <div>
-            <span>01 / депозит</span>
-            <b>{data?.depositReady ? 'подтверждён' : `нужно ${money(data?.depositLeft ?? rules.minDeposit)}`}</b>
+            <span>Пополнение</span>
+            <b>{data?.depositReady ? 'подтверждено' : `нужно ${money(data?.depositLeft ?? rules.minDeposit)}`}</b>
             <p>
               {data?.depositReady
-                ? `Пополнено ${money(data.deposited)} — условие закрыто.`
-                : 'Любое пополнение через кассу засчитывается сразу.'}
+                ? `Внесено ${money(data.deposited)} — доступ активирован.`
+                : 'Открывается после первого пополнения счёта.'}
             </p>
           </div>
           {!data?.depositReady && (
@@ -208,7 +200,7 @@ export function DailyCase() {
             <ArrowRight size={16} aria-hidden="true" />
           </span>
           <div>
-            <span>02 / оборот</span>
+            <span>Активность</span>
             <b>
               {data?.wagerReady
                 ? 'кейс разблокирован'
@@ -216,8 +208,8 @@ export function DailyCase() {
             </b>
             <p>
               {data?.wagerReady
-                ? 'Оборот с прошлой выдачи набран.'
-                : 'Кейсы, апгрейды, баттлы и мини-игры идут в оборот.'}
+                ? 'Необходимый игровой оборот набран.'
+                : 'Кейсы, баттлы, апгрейды и быстрые игры идут в зачёт.'}
             </p>
             <span className="dailyProgress" aria-hidden="true">
               <i style={{ width: `${Math.round((data?.wagerProgress ?? 0) * 100)}%` }} />
@@ -230,12 +222,12 @@ export function DailyCase() {
             <Timer size={16} aria-hidden="true" />
           </span>
           <div>
-            <span>03 / кулдаун</span>
-            <b>{data?.nextAt && !data.cooldownReady ? countdown(left) : 'готово'}</b>
+            <span>Таймер 24ч</span>
+            <b>{data?.nextAt && !data.cooldownReady ? countdown(left) : 'доступно сейчас'}</b>
             <p>
               {data?.nextAt && !data.cooldownReady
-                ? 'Отсчёт от последней выдачи, а не от полуночи: без часового пояса и без очереди в 00:00.'
-                : 'Можно открывать. Следующая выдача — через 24 часа после этой.'}
+                ? 'Персональный обратный отсчёт с момента предыдущего открытия.'
+                : 'Сейф готов к открытию прямо сейчас.'}
             </p>
           </div>
         </article>

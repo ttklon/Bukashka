@@ -229,19 +229,32 @@ export function Deposit() {
     }
   };
 
-  const applyPromo = async () => {
+  const applyPromo = async (overrideCode?: string) => {
     if (!user) {
       setAuthOpen(true);
       return;
     }
-    const clean = promoCode.trim();
+    const clean = (overrideCode ?? promoCode).trim().toUpperCase();
     if (!clean) return;
     setPromoBusy(true);
     try {
-      const res = await api.post<{ amount: number }>('/api/bonus/promo', { code: clean });
+      const res = await api.post<{
+        kind?: 'balance' | 'deposit_percent';
+        amount: number;
+        percent?: number;
+        freeDrumSpin?: boolean;
+        code: string;
+      }>('/api/bonus/promo', { code: clean });
       setPromoCode('');
       await refresh();
-      toast(`Промокод активирован: +${money(res.amount)} капель`, 'ok');
+      if (res.kind === 'deposit_percent') {
+        toast(
+          `Промокод ${res.code} активирован: +${res.percent}% к пополнению${res.freeDrumSpin ? ' + бесплатный спин Барабана!' : '!'}`,
+          'ok',
+        );
+      } else {
+        toast(`Промокод активирован: +${money(res.amount)} капель`, 'ok');
+      }
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Промокод не подошёл', 'error');
     } finally {
@@ -394,8 +407,25 @@ export function Deposit() {
               <div className="convertLine">
                 <span>{money(amount)} ₽</span>
                 <span aria-hidden="true">→</span>
-                <Coins value={amount} size={13} />
+                <Coins
+                  value={
+                    user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now()
+                      ? amount + Math.min(2500, Math.round((amount * user.activeDepositCoupon.percent) / 100))
+                      : amount
+                  }
+                  size={13}
+                />
               </div>
+
+              {user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now() && (
+                <div className="depositBonus">
+                  <b>Активен купон +{user.activeDepositCoupon.percent}% к пополнению</b>
+                  <span>
+                    При зачислении {money(amount)} ₽ на баланс автоматически добавится ещё +
+                    {money(Math.min(2500, Math.round((amount * user.activeDepositCoupon.percent) / 100)))} бонусом.
+                  </span>
+                </div>
+              )}
 
               {depositBonus && depositBonus.percent > 0 && (!user || user.depositedTotal === 0) && (
                 <div className={`depositBonus ftd-${ftdVariant}`}>
@@ -413,10 +443,11 @@ export function Deposit() {
               <div className="depositPromoInline">
                 <input
                   type="text"
-                  placeholder="Промокод (например, WELCOME)"
+                  placeholder="Промокод (ARENA15 / START20 / VIP25)"
                   value={promoCode}
                   onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
                   maxLength={24}
+                  onKeyDown={(e) => e.key === 'Enter' && void applyPromo()}
                 />
                 <button
                   type="button"
@@ -426,6 +457,25 @@ export function Deposit() {
                 >
                   {promoBusy ? 'Проверяем…' : 'Применить'}
                 </button>
+              </div>
+              <div className="promoQuickChips">
+                {[
+                  { code: 'ARENA15', label: '+15% + Барабан' },
+                  { code: 'START20', label: '+20% к пополнению' },
+                  { code: 'VIP25', label: '+25% от 2500 ₽' },
+                ]
+                  .filter((p) => !(user?.promos ?? []).includes(p.code))
+                  .map((p) => (
+                    <button
+                      key={p.code}
+                      type="button"
+                      className="promoQuickChip"
+                      disabled={promoBusy}
+                      onClick={() => void applyPromo(p.code)}
+                    >
+                      <b>{p.code}</b> {p.label}
+                    </button>
+                  ))}
               </div>
 
               {payConfigured && yookassaReady && cryptoReady && (

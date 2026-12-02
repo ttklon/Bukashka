@@ -175,6 +175,7 @@ import {
   PROMO_MAX_AMOUNT,
   PROMO_MIN_AMOUNT,
 } from '../shared/promos.ts';
+import { applyMultiModeAutoRtp, simulateMultiModeCohort } from '../shared/ticket-ranges.ts';
 import { hash256, hexToUnit, hmac256, newServerSeed, provableRoll } from '../shared/rng.ts';
 import {
   addAudit,
@@ -486,19 +487,41 @@ const economyInit = normalizeEconomyConfig(storedEconomy ?? { ...DEFAULT_ECONOMY
 let economyConfig: EconomyConfig = economyInit.config;
 for (const warning of economyInit.warnings) console.warn('[economy]', warning);
 
-/** Текущие настройки. Все денежные формулы читают их на каждый запрос. */
-function economy(): EconomyConfig {
-  return economyConfig;
+/**
+ * Автоматически создаём 3 коммерческих депозитных промокода (паттерн GGDrop / MyCSGO / Case-Battle:
+ * 0 ₽ прямой раздачи ботам — буст начисляется строго при пополнении счёта).
+ */
+for (const seedPromo of [
+  { code: 'ARENA15', percent: 15, minDeposit: 100, freeDrumSpin: true },
+  { code: 'START20', percent: 20, minDeposit: 500, freeDrumSpin: false },
+  { code: 'VIP25', percent: 25, minDeposit: 2500, freeDrumSpin: true },
+]) {
+  if (!promoByCode(seedPromo.code)) {
+    createPromo({
+      code: seedPromo.code,
+      kind: 'deposit_percent',
+      amount: seedPromo.percent,
+      percent: seedPromo.percent,
+      minDeposit: seedPromo.minDeposit,
+      freeDrumSpin: seedPromo.freeDrumSpin,
+      maxUses: 50_000,
+      expiresAt: null,
+      createdBy: 'system',
+    });
+  }
 }
 
-/** Резолвер цены для каталога: админка меняет цену — каталог отдаёт её сразу. */
-let autoRtpCache: { at: number; baseTarget: number; effectiveRtp: number } = { at: 0, baseTarget: 0, effectiveRtp: 0 };
+/** Резолвер живой экономики: синхронизирует Auto-RTP сразу по всем 10 игровым режимам. */
+let autoRtpCache: { at: number; baseTarget: number; effective: EconomyConfig } = {
+  at: 0,
+  baseTarget: 0,
+  effective: economyConfig,
+};
 
-function liveEffectiveEconomy() {
+function liveEffectiveEconomy(): EconomyConfig {
   const now = Date.now();
   if (
     now - autoRtpCache.at > 15_000 ||
-    autoRtpCache.effectiveRtp <= 0 ||
     autoRtpCache.baseTarget !== economyConfig.targetRtp
   ) {
     const realWin = moneyWindow(now - 7 * 86_400_000, now, { tests: false });
@@ -509,12 +532,18 @@ function liveEffectiveEconomy() {
       realCashPaidPrizes: realWin.payout,
       bonusSpend: realWin.bonuses,
     });
-    autoRtpCache = { at: now, baseTarget: economyConfig.targetRtp, effectiveRtp: snap.effectiveRtp };
+    autoRtpCache = {
+      at: now,
+      baseTarget: economyConfig.targetRtp,
+      effective: applyMultiModeAutoRtp(economyConfig, snap),
+    };
   }
-  if (Math.abs(autoRtpCache.effectiveRtp - economyConfig.targetRtp) < 0.0005) {
-    return economyConfig;
-  }
-  return { ...economyConfig, targetRtp: autoRtpCache.effectiveRtp };
+  return autoRtpCache.effective;
+}
+
+/** Текущие настройки. Все игровые формулы (кейсы, апгрейд, мины, плинко, краш, колесо, кости, обменник) читают живую стабилизированную экономику. */
+function economy(): EconomyConfig {
+  return liveEffectiveEconomy();
 }
 
 function priceResolver(id: string, basePrice: number, ev: number): number {
@@ -602,10 +631,12 @@ function trackMode(user: User, mode: PlayMode, stake = 0, payout = 0) {
   trackModeMoney(mode, stake, payout);
 }
 
-/** Приветственный бонус: один раз на профиль, только через леджер. */
+/** Приветственный бонус: один раз на профиль, под защитой ProfitValve и Щита Выплат. */
 function grantWelcomeBonus(user: User) {
-  const amount = economy().welcomeBonus;
-  if (user.welcomeBonusAt || amount <= 0) return;
+  const baseAmount = economy().welcomeBonus;
+  if (user.welcomeBonusAt || baseAmount <= 0) return;
+  const throttled = !isTestAccountName(user.name) && currentProfitValve().bonusThrottleActive;
+  const amount = throttled ? Math.max(10, Math.floor(baseAmount * 0.5)) : baseAmount;
   user.welcomeBonusAt = new Date().toISOString();
   counters.welcomeBonuses += 1;
   applyBalance(user, amount, 'bonus', 'приветственный бонус');
@@ -6978,6 +7009,19 @@ app.post('/api/bonus/daily', async (req, reply) => {
   return { balance: user.balance, amount, nextDailyAt: nextDailyAt(user), vip: vipFor(user) };
 });
 
+app.get('/api/bonus/public-promos', async () => {
+  const list = allPromos()
+    .filter((p) => p.active && p.kind === 'deposit_percent' && (!p.expiresAt || new Date(p.expiresAt).getTime() > Date.now()) && p.uses < p.maxUses)
+    .slice(0, 6)
+    .map((p) => ({
+      code: p.code,
+      percent: p.percent ?? p.amount,
+      minDeposit: p.minDeposit ?? 100,
+      freeDrumSpin: Boolean(p.freeDrumSpin),
+    }));
+  return { promos: list };
+});
+
 app.post('/api/bonus/promo', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
@@ -7004,15 +7048,68 @@ app.post('/api/bonus/promo', async (req, reply) => {
     const answer = map[check.reason];
     return reply.status(answer.status).send({ error: answer.error, code: answer.code });
   }
+
+  // Коммерческий депозитный промокод (% к следующему пополнению + опционально спин Барабана Бонусов)
+  if (promo.kind === 'deposit_percent') {
+    const pct = Math.max(5, Math.min(50, Math.round(promo.percent ?? promo.amount)));
+    promo.uses += 1;
+    savePromo(promo);
+    user.promos.push(clean);
+    user.activeDepositCoupon = {
+      percent: pct,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 4 * 3_600_000).toISOString(),
+      label: `Промокод ${clean}: +${pct}% к пополнению`,
+      code: clean,
+    };
+    if (promo.freeDrumSpin) {
+      user.lastDrumSpinAt = null;
+    }
+    addHistory(user, {
+      id: randomUUID(),
+      kind: 'bonus',
+      title: `Промокод ${clean}: буст +${pct}% к пополнению${promo.freeDrumSpin ? ' + спин Барабана' : ''}`,
+      value: 0,
+      at: new Date().toISOString(),
+    });
+    updateUser(user);
+    addAudit({
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      actor: user.name,
+      action: 'promo_redeemed',
+      target: clean,
+      detail: `купон +${pct}% к депозиту${promo.freeDrumSpin ? ' + спин барабана' : ''} · ${promo.uses}/${promo.maxUses}`,
+    });
+    return {
+      balance: user.balance,
+      kind: 'deposit_percent' as const,
+      amount: 0,
+      percent: pct,
+      freeDrumSpin: Boolean(promo.freeDrumSpin),
+      activeDepositCoupon: user.activeDepositCoupon,
+      code: clean,
+    };
+  }
+
+  if (promo.minDeposit && user.depositedTotal < promo.minDeposit) {
+    return reply.status(400).send({
+      error: `Для этого кода нужно пополнение от ${promo.minDeposit} ₽`,
+      code: 'promo_min_deposit',
+    });
+  }
+
+  const throttled = !isTestAccountName(user.name) && currentProfitValve().bonusThrottleActive;
+  const awardAmount = throttled ? Math.max(1, Math.floor(promo.amount * 0.5)) : promo.amount;
   promo.uses += 1;
   savePromo(promo);
   user.promos.push(clean);
-  applyBalance(user, promo.amount, 'bonus', `промокод ${clean}`);
+  applyBalance(user, awardAmount, 'bonus', `промокод ${clean}`);
   addHistory(user, {
     id: randomUUID(),
     kind: 'bonus',
     title: `Промокод ${clean}`,
-    value: promo.amount,
+    value: awardAmount,
     at: new Date().toISOString(),
   });
   updateUser(user);
@@ -7022,9 +7119,9 @@ app.post('/api/bonus/promo', async (req, reply) => {
     actor: user.name,
     action: 'promo_redeemed',
     target: clean,
-    detail: `+${promo.amount} капель · ${promo.uses}/${promo.maxUses}`,
+    detail: `+${awardAmount} капель · ${promo.uses}/${promo.maxUses}`,
   });
-  return { balance: user.balance, amount: promo.amount, code: clean };
+  return { balance: user.balance, kind: 'balance' as const, amount: awardAmount, code: clean };
 });
 
 /* ─────────────────────────── профиль ─────────────────────────── */
@@ -7050,24 +7147,29 @@ app.post('/api/me/trade-url', async (req, reply) => {
  * Персональных данных нет — только агрегаты.
  */
 app.get('/api/fair/stats', async (req, reply) => {
-  const everyone = allUsers();
-  const opens = everyone.reduce((sum, user) => sum + user.stats.opened, 0);
-  const wagered = everyone.reduce((sum, user) => sum + user.stats.spent, 0);
-  const won = everyone.reduce((sum, user) => {
-    const exchangeExtra =
-      (user.stats.upgradeWon ?? 0) + (user.stats.contractWon ?? 0) + (user.stats.changerWon ?? 0);
-    return sum + Math.max(0, user.stats.won - exchangeExtra);
-  }, 0);
-  const inventoryValue = everyone.reduce(
+  const realUsers = allUsers().filter((user) => !isTestAccountName(user.name));
+  const poolUsers = realUsers.length > 0 ? realUsers : allUsers();
+  const opens = poolUsers.reduce((sum, user) => sum + user.stats.opened, 0);
+  let caseWagered = 0;
+  let caseWon = 0;
+  for (const user of poolUsers) {
+    for (const stat of Object.values(user.caseStats ?? {})) {
+      if (!stat || stat.opens <= 0) continue;
+      caseWagered += stat.spent;
+      caseWon += stat.won;
+    }
+  }
+  const wagered = caseWagered > 0 ? caseWagered : poolUsers.reduce((sum, user) => sum + user.stats.spent, 0);
+  const won = caseWagered > 0 ? caseWon : poolUsers.reduce((sum, user) => sum + user.stats.won, 0);
+  const inventoryValue = poolUsers.reduce(
     (sum, user) => sum + user.inventory.reduce((inner, entry) => inner + entry.item.price, 0),
     0,
   );
-  const biggest = everyone.reduce((best, user) => Math.max(best, user.stats.best), 0);
+  const biggest = poolUsers.reduce((best, user) => Math.max(best, user.stats.best), 0);
   // Пожизненный и 30-дневный факт по каждому кейсу: публикуем от 10 открытий, чтобы не пугать шумом 1–2 роллов.
   const cutoff30d = Date.now() - 30 * 86_400_000;
   const byCase = new Map<string, { opens: number; spent: number; won: number }>();
-  for (const user of everyone) {
-    if (isTestAccountName(user.name)) continue;
+  for (const user of poolUsers) {
     for (const [caseId, stat] of Object.entries(user.caseStats ?? {})) {
       if (!stat || stat.opens <= 0) continue;
       const lastAt = Date.parse(stat.lastAt);
@@ -7107,8 +7209,8 @@ app.get('/api/fair/stats', async (req, reply) => {
     rtp: opens >= 100 && wagered > 0 ? Math.round((won / wagered) * 1000) / 10 : null,
     ticketSpace: TICKET_SPACE,
     caseRtp30d,
-    users: everyone.length,
-    players: everyone.filter((user) => user.stats.opened > 0).length,
+    users: poolUsers.length,
+    players: poolUsers.filter((user) => user.stats.opened > 0).length,
     inventoryValue,
     biggest,
     prices: priceSource,
@@ -8005,6 +8107,23 @@ app.post('/api/admin/treasury/monte-carlo', async (req, reply) => {
     }));
 
   return { ok: true, audit, sampleItems };
+});
+
+app.post('/api/admin/treasury/simulate-cohort', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const body = (req.body ?? {}) as {
+    players?: number;
+    avgDepositRub?: number;
+    promoDepositBonusPct?: number;
+  };
+  const cohort = simulateMultiModeCohort({
+    players: body.players ?? 100,
+    avgDepositRub: body.avgDepositRub,
+    promoDepositBonusPct: body.promoDepositBonusPct,
+    economy: economy(),
+    seed: Date.now() & 0x7fffffff,
+  });
+  return { ok: true, cohort };
 });
 
 /* ─────────────── P38: Сезонный Event Pass «Операция АРЕНА» и Цель-Мечта ─────────────── */
@@ -10392,7 +10511,17 @@ app.get('/api/admin/promos', async (req, reply) => {
 
 app.post('/api/admin/promos', async (req, reply) => {
   if (adminDenied(req, reply)) return;
-  const body = (req.body ?? {}) as { code?: string; amount?: number; maxUses?: number; expiresAt?: string | null };
+  const body = (req.body ?? {}) as {
+    code?: string;
+    kind?: 'balance' | 'flat' | 'deposit_percent';
+    amount?: number;
+    percent?: number;
+    bonusPct?: number;
+    minDeposit?: number;
+    freeDrumSpin?: boolean;
+    maxUses?: number;
+    expiresAt?: string | null;
+  };
   const code = normalizePromoCode(String(body.code ?? ''));
   if (!promoCodeValid(code)) {
     return reply.status(400).send({ error: 'Код — от 4 до 24 букв и цифр, без пробелов и дефисов', code: 'bad_promo' });
@@ -10400,8 +10529,13 @@ app.post('/api/admin/promos', async (req, reply) => {
   if (promoByCode(code)) {
     return reply.status(409).send({ error: 'Такой промокод уже есть', code: 'promo_exists' });
   }
-  const amount = Math.round(Number(body.amount));
-  if (!Number.isFinite(amount) || amount < PROMO_MIN_AMOUNT || amount > PROMO_MAX_AMOUNT) {
+  const kind = body.kind === 'deposit_percent' ? 'deposit_percent' : 'balance';
+  const amount = Math.round(Number(kind === 'deposit_percent' ? (body.percent ?? body.bonusPct ?? body.amount ?? 15) : body.amount));
+  if (kind === 'deposit_percent') {
+    if (!Number.isFinite(amount) || amount < 5 || amount > 50) {
+      return reply.status(400).send({ error: 'Процент буста — от 5% до 50%', code: 'bad_amount' });
+    }
+  } else if (!Number.isFinite(amount) || amount < PROMO_MIN_AMOUNT || amount > PROMO_MAX_AMOUNT) {
     return reply
       .status(400)
       .send({ error: `Сумма — от ${PROMO_MIN_AMOUNT} до ${PROMO_MAX_AMOUNT} капель`, code: 'bad_amount' });
@@ -10421,14 +10555,27 @@ app.post('/api/admin/promos', async (req, reply) => {
     }
     expiresAt = when.toISOString();
   }
-  const promo = createPromo({ code, amount, maxUses, expiresAt, createdBy: process.env.ADMIN_NAME ?? 'admin' });
+  const promo = createPromo({
+    code,
+    kind,
+    amount,
+    percent: kind === 'deposit_percent' ? amount : undefined,
+    minDeposit: body.minDeposit ? Math.round(Number(body.minDeposit)) : undefined,
+    freeDrumSpin: Boolean(body.freeDrumSpin),
+    maxUses,
+    expiresAt,
+    createdBy: process.env.ADMIN_NAME ?? 'admin',
+  });
   addAudit({
     id: randomUUID(),
     at: promo.createdAt,
     actor: process.env.ADMIN_NAME ?? 'admin',
     action: 'promo_created',
     target: promo.code,
-    detail: `${promo.amount} капель · ${promo.maxUses} погашений${expiresAt ? ` · до ${expiresAt.slice(0, 10)}` : ''}`,
+    detail:
+      kind === 'deposit_percent'
+        ? `+${amount}% к пополнению · ${promo.maxUses} погашений`
+        : `${promo.amount} капель · ${promo.maxUses} погашений${expiresAt ? ` · до ${expiresAt.slice(0, 10)}` : ''}`,
   });
   return { promo };
 });

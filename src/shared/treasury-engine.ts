@@ -20,7 +20,7 @@
 import type { EconomyConfig } from './economy-config.ts';
 import type { HoldReason } from './types.ts';
 
-export type YieldPresetId = 'streamer' | 'balanced' | 'high_yield';
+export type YieldPresetId = 'streamer' | 'balanced' | 'high_yield' | 'cis_pro';
 
 export interface YieldPreset {
   id: YieldPresetId;
@@ -81,6 +81,27 @@ export const YIELD_PRESETS: Record<YieldPresetId, YieldPreset> = {
       targetRtp: 0.88,
       sellbackRate: 0.88,
       upgradeEdge: 0.07,
+      changerEdge: 0.1,
+      minesEdge: 0.07,
+      plinkoEdge: 0.07,
+      diceEdge: 0.07,
+      crashEdge: 0.07,
+      wheelEdge: 0.07,
+      contractBandLow: 0.55,
+      contractBandHigh: 1.15,
+      bonusBudgetCapPct: 0.03,
+      flashSaleEnabled: true,
+    },
+  },
+  cis_pro: {
+    id: 'cis_pro',
+    title: 'Коммерческий Топ 85%',
+    subtitle: 'Формула Skin.Club / GGDrop / MyCSGO: 85% RTP + купоны к депозиту (~64% чистой маржи)',
+    patch: {
+      casePriceMode: 'target-rtp',
+      targetRtp: 0.85,
+      sellbackRate: 0.88,
+      upgradeEdge: 0.08,
       changerEdge: 0.1,
       minesEdge: 0.07,
       plinkoEdge: 0.07,

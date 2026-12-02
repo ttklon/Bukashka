@@ -1004,6 +1004,7 @@ export function Fair() {
   const [busy, setBusy] = useState(false);
   const [receiptCheck, setReceiptCheck] = useState<Record<string, 'ok' | 'fail'>>({});
   const [receiptBusy, setReceiptBusy] = useState<string | null>(null);
+  const [verifyTab, setVerifyTab] = useState<'cases' | 'battles' | 'exchange' | 'fast'>('cases');
 
   useEffect(() => {
     void api.get<FairStats>('/api/fair/stats').then(setStats).catch(() => undefined);
@@ -1292,114 +1293,83 @@ export function Fair() {
         </section>
       )}
 
-      <MinesVerifier />
+      <div className="segmented fairTabsBar" role="tablist" aria-label="Калькуляторы проверки режимов" style={{ marginBottom: 18 }}>
+        {[
+          ['cases', 'Кейсы и Билеты 1–100k'],
+          ['battles', 'Кейс-Баттлы'],
+          ['exchange', 'Апгрейд и Контракты'],
+          ['fast', 'Быстрые игры (Краш / Мины / Плинко)'],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={verifyTab === id}
+            className={verifyTab === id ? 'isActive' : ''}
+            onClick={() => setVerifyTab(id as typeof verifyTab)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
-      <PlinkoVerifier edge={economy.plinkoEdge} />
+      {verifyTab === 'cases' && <RollVerifier />}
 
-      <DiceVerifier edge={economy.diceEdge} />
+      {verifyTab === 'battles' && (
+        <>
+          <BattleVerifier />
+          <section className="section" aria-labelledby="battle-fair">
+            <div className="sectionHead">
+              <div>
+                <span className="eyebrow">Баттлы</span>
+                <h2 className="sectionTitle" id="battle-fair">
+                  Один сид на лобби, хеш до старта
+                </h2>
+              </div>
+              <p className="sectionNote">
+                Сид создаётся при открытии стола, а его хеш сразу виден в лобби. Каждое место (включая ботов арены)
+                получает свой независимый ролл из общего сида.
+              </p>
+            </div>
+            <div className="panel">
+              <pre className="codeBlock">{battleSnippet}</pre>
+            </div>
+          </section>
+        </>
+      )}
 
-      <WheelVerifier edge={economy.wheelEdge} />
+      {verifyTab === 'exchange' && (
+        <>
+          <ContractVerifier />
+          <section className="section" aria-labelledby="upgrade-fair">
+            <div className="sectionHead">
+              <div>
+                <span className="eyebrow">Апгрейд</span>
+                <h2 className="sectionTitle" id="upgrade-fair">
+                  Калиброванный сектор круга 0–100%
+                </h2>
+              </div>
+              <p className="sectionNote">
+                Шанс апгрейда фиксируется до прокрутки из соотношения суммы ставки и цены целевого скина. Исход
+                вычисляется по HMAC с контекстом <code>upgrade:targetId</code>.
+              </p>
+            </div>
+            <div className="panel">
+              <pre className="codeBlock">{upgradeSnippet(Math.round(economy.upgradeEdge * 100))}</pre>
+            </div>
+          </section>
+        </>
+      )}
 
-      <CrashVerifier edge={economy.crashEdge} />
-
-      <RollVerifier />
-
-      <BattleVerifier />
-
-      <ContractVerifier />
-
-      <section className="section" aria-labelledby="contract-fair">
-        <div className="sectionHead">
-          <div>
-            <span className="eyebrow">Раскладки</span>
-            <h2 className="sectionTitle" id="contract-fair">
-              Вилка вместо угадайки
-            </h2>
-          </div>
-          <p className="sectionNote">
-            Результат раскладки — предмет из каталога, цена которого ближе всего к доле от суммы набора. Доля
-            выбирается одним числом из HMAC, поэтому вилку нельзя «подкрутить» после сборки.
-          </p>
-        </div>
-        <div className="panel">
-          <pre className="codeBlock">{contractSnippet(Math.round(economy.contractBandLow * 100), Math.round(economy.contractBandHigh * 100))}</pre>
-          <ul className="noteList">
-            <li>
-              <Check size={15} aria-hidden="true" />
-              Средний возврат — {Math.round(economy.contractRtp * 100)}% суммы: остальное заложено в саму вилку, а не спрятано в цене предметов.
-            </li>
-            <li>
-              <Check size={15} aria-hidden="true" />
-              В истории профиля у раскладки видно процент, nonce и число предметов — этого достаточно для пересчёта.
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <section className="section" aria-labelledby="upgrade-fair">
-        <div className="sectionHead">
-          <div>
-            <span className="eyebrow">Апгрейд</span>
-            <h2 className="sectionTitle" id="upgrade-fair">
-              Тот же сид, другой контекст
-            </h2>
-          </div>
-          <p className="sectionNote">
-            Апгрейд не отдельная лотерея: честный шанс выводится из цен рынка, из него вычитается маржа {Math.round(economy.upgradeEdge * 100)}% — она и
-            есть заработок площадки. Исход считается тем же HMAC, контекст <code>upgrade:targetId</code> не даёт
-            переиспользовать ролл кейса.
-          </p>
-        </div>
-        <div className="panel">
-          <pre className="codeBlock">{upgradeSnippet(Math.round(economy.upgradeEdge * 100))}</pre>
-          <ul className="noteList">
-            <li>
-              <Check size={15} aria-hidden="true" />
-              Цена набора — сумма цен предметов в момент запуска, цена цели — снимок рынка на тот же момент.
-            </li>
-            <li>
-              <Check size={15} aria-hidden="true" />
-              nonce растёт на каждом апгрейде, как и на кейсах; повтор с тем же Idempotency-Key возвращает первый результат.
-            </li>
-            <li>
-              <Check size={15} aria-hidden="true" />
-              В профиле у результата видны chance, nonce и roll — их можно пересчитать после раскрытия сида.
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <section className="section" aria-labelledby="battle-fair">
-        <div className="sectionHead">
-          <div>
-            <span className="eyebrow">Баттлы</span>
-            <h2 className="sectionTitle" id="battle-fair">
-              Один сид на лобби, хеш до финала
-            </h2>
-          </div>
-          <p className="sectionNote">
-            Сид создаётся при открытии лобби, а его хеш сразу виден в списке баттлов. Каждое место получает свой ролл
-            из одного и того же сида — поэтому ни хост, ни последний вошедший не могут повлиять на результат.
-          </p>
-        </div>
-        <div className="panel">
-          <pre className="codeBlock">{battleSnippet}</pre>
-          <ul className="noteList">
-            <li>
-              <Check size={15} aria-hidden="true" />
-              Ставка списывается при входе в лобби и возвращается целиком, если баттл отменён.
-            </li>
-            <li>
-              <Check size={15} aria-hidden="true" />
-              Победитель забирает все скины в инвентарь; в истории профиля у каждого скина видно, чей он был.
-            </li>
-            <li>
-              <Check size={15} aria-hidden="true" />
-              Сид раскрывается в карточке завершённого баттла — роллы можно пересчитать по формуле выше.
-            </li>
-          </ul>
-        </div>
-      </section>
+      {verifyTab === 'fast' && (
+        <>
+          <CrashVerifier edge={economy.crashEdge} />
+          <MinesVerifier />
+          <PlinkoVerifier edge={economy.plinkoEdge} />
+          <WheelVerifier edge={economy.wheelEdge} />
+          <DiceVerifier edge={economy.diceEdge} />
+        </>
+      )}
     </div>
   );
 }

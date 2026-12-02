@@ -11,6 +11,7 @@ import { Coins, DropGlyph } from '../components/Coins.tsx';
 import { addRecent, readRecent, writeRecent, type RecentDrop } from '../lib/recent.ts';
 import { readLocal, writeLocal } from '../lib/storage.ts';
 import { buildDemoReel, drawCaseItem } from '../../shared/demo-draw.ts';
+import { buildCaseTicketTable } from '../../shared/ticket-ranges.ts';
 import { WearFloatBar } from '../components/WearFloatBar.tsx';
 
 const TIER_ORDER: Rarity[] = ['Extraordinary', 'Covert', 'Classified', 'Restricted', 'Mil-Spec Grade'];
@@ -932,20 +933,26 @@ export function CasePage({ id }: { id: string }) {
       </div>
 
       <div className="lootGrid">
-        {[...data.contents]
-          .sort((a, b) => b.price - a.price)
-          .map((entry) => (
+        {(() => {
+          const sortedContents = [...data.contents].sort((a, b) => b.price - a.price);
+          const ticketMap = new Map(
+            buildCaseTicketTable(sortedContents).map((row) => [row.skinId, row.rangeLabel]),
+          );
+          return sortedContents.map((entry) => (
             <article className="lootCard" key={entry.skin.id} style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}>
               <img src={entry.skin.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
               <span className="lootName">{shortName(entry.skin.name)}</span>
               <span className="lootChance">
-                {showTickets && entry.ticketFrom && entry.ticketTo
-                  ? `#${String(entry.ticketFrom).padStart(5, '0')}–${String(entry.ticketTo).padStart(5, '0')}`
+                {showTickets
+                  ? entry.ticketFrom && entry.ticketTo
+                    ? `#${String(entry.ticketFrom).padStart(5, '0')}–${String(entry.ticketTo).padStart(5, '0')}`
+                    : (ticketMap.get(entry.skin.id) ?? percent(entry.chance))
                   : percent(entry.chance)}
               </span>
               <Coins className="lootPrice" value={entry.price} size={10} />
             </article>
-          ))}
+          ));
+        })()}
       </div>
 
       <div className="tierRail" aria-label="Редкости в кейсе">
