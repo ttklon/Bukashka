@@ -108,7 +108,7 @@ export function AdminWithdrawFunnel({ token }: { token: string }) {
             <div>
               <span>застряло ниже минимума</span>
               <b>{money(data.stuckGross)}</b>
-              <em>продажа даст +{money(data.stuckSaleValue)} капель</em>
+              <em>продажа даст +{money(data.stuckSaleValue)} ₽</em>
             </div>
             <div>
               <span>игроки с дешёвыми дропами</span>

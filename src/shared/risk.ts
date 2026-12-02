@@ -63,7 +63,7 @@ export function riskScore(facts: RiskFacts): RiskView {
     reasons.push('ни одного подтверждённого пополнения');
     if (bonuses > 0 && spent > 0) {
       score += 6;
-      reasons.push('играет на бонусные капли');
+      reasons.push('играет на бонусный баланс');
     }
     if (balance + inventory > 0) {
       score += 4;
@@ -126,7 +126,7 @@ export function riskScore(facts: RiskFacts): RiskView {
   }
   if (facts.selfExclusion) {
     score += 6;
-    reasons.push('активное самоисключение');
+    reasons.push('профиль на паузе');
   }
 
   const clean = Math.max(0, Math.min(100, Math.round(score)));

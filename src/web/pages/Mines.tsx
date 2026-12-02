@@ -75,7 +75,7 @@ export function Mines() {
       return;
     }
     if (user && user.balance < numericStake) {
-      toast('Недостаточно капель на балансе', 'error');
+      toast('Недостаточно средств на балансе', 'error');
       return;
     }
     setBusy(true);
@@ -264,7 +264,7 @@ export function Mines() {
                 ? `Открыто ${game?.picks.length ?? 0} из ${safeTotal}. Раунд живёт ${config?.ttlMinutes ?? 30} минут — при закрытии вкладки ставка вернётся.`
                 : finished
                   ? game?.status === 'won'
-                    ? `Забрали ×${(game?.multiplier ?? 1).toFixed(2)} — ${money(game?.payout ?? 0)} капель.`
+                    ? `Забрали ×${(game?.multiplier ?? 1).toFixed(2)} — ${money(game?.payout ?? 0)} ₽.`
                     : game?.status === 'expired'
                       ? 'Раунд истёк, ставка вернулась на баланс.'
                       : 'Мина. В следующий раз можно забрать раньше.'
@@ -288,7 +288,7 @@ export function Mines() {
                   value={stake}
                   onChange={(event) => setStake(event.target.value)}
                   disabled={active || busy}
-                  aria-label="Ставка в каплях"
+                  aria-label="Ставка в ₽"
                 />
               </label>
               <div className="minesChips">

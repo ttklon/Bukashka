@@ -27,7 +27,7 @@ export const FTD_EXPERIMENT: ExperimentDefinition = {
   id: 'ftd_nudge_v1',
   name: 'Подсказка к первому пополнению',
   hypothesis: 'Точная сумма бонуса и «зачислим сразу» снижают страх первого платежа.',
-  metric: 'конверсия в первое подтверждённое пополнение ≥ 500 капель',
+  metric: 'конверсия в первое подтверждённое пополнение ≥ 500 ₽',
   guardrails: 'тикеты поддержки и доля заблокированных среди показанных',
   variants: [
     { key: 'control', name: 'Текущая карточка', share: 50 },
@@ -102,7 +102,7 @@ export interface ExperimentReport {
 }
 
 /**
- * Сводка по экспозициям. `bonus` — сколько бонусных капель ушло именно этим
+ * Сводка по экспозициям. `bonus` — сколько бонусных ₽ ушло именно этим
  * игрокам (по леджеру), поэтому стоимость варианта видна рядом с конверсией.
  */
 export function buildExperimentReport(
@@ -178,10 +178,10 @@ export function buildExperimentReport(
 export const FTD_COPY: Record<string, { title: string; note: (bonus: string) => string }> = {
   control: {
     title: 'к первому пополнению',
-    note: (bonus) => `до ${bonus} капель бонусом`,
+    note: (bonus) => `до ${bonus} ₽ бонусом`,
   },
   clear: {
     title: 'вернём на баланс',
-    note: (bonus) => `${bonus} капель зачислим сразу после оплаты — без условий`,
+    note: (bonus) => `${bonus} ₽ зачислим сразу после оплаты — без условий`,
   },
 };

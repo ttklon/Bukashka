@@ -23,7 +23,7 @@ export interface EventPassTier {
 export const EVENT_PASS_SEASON = {
   id: 'arena-s1',
   name: 'Операция АРЕНА · Сезон I',
-  subtitle: 'Открывай кейсы, играй в баттлах и апгрейде — забирай капли и VIP-бусты на каждом рубеже',
+  subtitle: 'Открывай кейсы, играй в баттлах и апгрейде — забирай бонусы в ₽ и VIP-бусты на каждом рубеже',
   pointsPerDrops: 10,
 };
 
@@ -45,7 +45,7 @@ export const EVENT_PASS_TIERS: EventPassTier[] = [
     wagerRequired: 500,
     rewardKind: 'drops',
     rewardValue: 15,
-    rewardLabel: '+15 капель на баланс',
+    rewardLabel: '+15 ₽ на баланс',
     requiresDeposit: true,
   },
   {
@@ -65,7 +65,7 @@ export const EVENT_PASS_TIERS: EventPassTier[] = [
     wagerRequired: 2_500,
     rewardKind: 'drops',
     rewardValue: 35,
-    rewardLabel: '+35 капель на баланс',
+    rewardLabel: '+35 ₽ на баланс',
     requiresDeposit: true,
   },
   {
@@ -85,7 +85,7 @@ export const EVENT_PASS_TIERS: EventPassTier[] = [
     wagerRequired: 9_000,
     rewardKind: 'drops',
     rewardValue: 65,
-    rewardLabel: '+65 капель на баланс',
+    rewardLabel: '+65 ₽ на баланс',
     requiresDeposit: true,
   },
   {
@@ -105,7 +105,7 @@ export const EVENT_PASS_TIERS: EventPassTier[] = [
     wagerRequired: 25_000,
     rewardKind: 'drops',
     rewardValue: 205,
-    rewardLabel: '+205 капель Гранд-приз',
+    rewardLabel: '+205 ₽ Гранд-приз',
     requiresDeposit: true,
   },
 ];

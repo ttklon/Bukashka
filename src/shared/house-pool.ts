@@ -262,3 +262,66 @@ export function evaluateGlobalSolvencyLock(input: GlobalSolvencyInput): GlobalSo
     formulaSummary,
   };
 }
+
+/**
+ * Единый ограничитель максимального единичного выигрыша (`Max Win Exposure Gate`, P42).
+ *
+ * Проверяется ДО совершения раунда в Апгрейде, Краше, Минах, Плинко, Колесе и Костях:
+ * Provably Fair остаётся 100% честным и воспроизводимым в `/fair`, но верхний потолок
+ * потенциальной выплаты одного клика привязан к накопленному Банку Выдачи площадки.
+ * За счёт этого ни один бонус-хантер без депозита и ни один шальной ×50/×100 раунд
+ * на старте кассы математически не могут пробить резерв владельца.
+ */
+export interface MaxWinExposureInput {
+  stakeRub: number;
+  grossPotentialPayoutRub: number;
+  playerRealDepositsRub: number;
+  availablePrizePoolRub: number;
+  isTestAccount?: boolean;
+}
+
+export interface MaxWinExposureVerdict {
+  allowed: boolean;
+  netPotentialWinRub: number;
+  maxAllowedNetWinRub: number;
+  reason?: string;
+}
+
+export function evaluateMaxWinExposure(input: MaxWinExposureInput): MaxWinExposureVerdict {
+  const stake = Math.max(0, Math.round(input.stakeRub));
+  const gross = Math.max(0, Math.round(input.grossPotentialPayoutRub));
+  const netPotentialWinRub = Math.max(0, gross - stake);
+  const pool = Math.max(0, Math.round(input.availablePrizePoolRub));
+
+  if (input.isTestAccount) {
+    return {
+      allowed: true,
+      netPotentialWinRub,
+      maxAllowedNetWinRub: Math.max(250_000, pool * 4),
+    };
+  }
+
+  // Для аккаунтов без реального депозита потолок одного куша жёстко ограничен,
+  // а для реальных депозиторов растёт вместе с Банком Выдачи площадки.
+  const hasRealDeposit = input.playerRealDepositsRub > 0;
+  const maxAllowedNetWinRub = hasRealDeposit
+    ? Math.max(35_000, Math.round(pool * 3.5) + Math.round(input.playerRealDepositsRub * 2))
+    : Math.max(3_500, Math.min(12_000, Math.round(pool * 1.2)));
+
+  if (netPotentialWinRub > maxAllowedNetWinRub) {
+    return {
+      allowed: false,
+      netPotentialWinRub,
+      maxAllowedNetWinRub,
+      reason: hasRealDeposit
+        ? `Потенциальный выигрыш (${netPotentialWinRub.toLocaleString('ru-RU')} ₽) выше текущего лимита раунда (${maxAllowedNetWinRub.toLocaleString('ru-RU')} ₽) — уменьшите множитель или сумму ставки`
+        : `Для ставок на крупные трофеи свыше ${maxAllowedNetWinRub.toLocaleString('ru-RU')} ₽ пополните баланс в Кассе`,
+    };
+  }
+
+  return {
+    allowed: true,
+    netPotentialWinRub,
+    maxAllowedNetWinRub,
+  };
+}

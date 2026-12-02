@@ -550,7 +550,7 @@ function DemoOverlay({
       className="overlay demoOverlay"
       role="dialog"
       aria-modal="true"
-      aria-label={`Демо-открытие кейса ${data.name}`}
+      aria-label={`Тестовая прокрутка кейса ${data.name}`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -558,9 +558,9 @@ function DemoOverlay({
       <div className="reelPanel demoPanel">
         <div className="reelPanelHead">
           <span>
-            <em className="demoBadge">демо</em> {phase === 'spin' ? 'Прокрутка без списаний' : 'Так выглядит дроп'}
+            <em className="demoBadge">тест</em> {phase === 'spin' ? 'Тестовая прокрутка ленты' : 'Пример выпадения из пула'}
           </span>
-          <button className="closeBtn" onClick={onClose} aria-label="Закрыть демо">
+          <button className="closeBtn" onClick={onClose} aria-label="Закрыть">
             <X size={16} />
           </button>
         </div>
@@ -578,24 +578,23 @@ function DemoOverlay({
               </span>
               <h2 className="resultName">{shortName(demo.entry.skin.name)}</h2>
               <div className="resultMeta">
-                <span>стоимость {money(demo.entry.price)} ₽</span>
-                <span>ничего не списано</span>
+                <span>рыночная оценка {money(demo.entry.price)} ₽</span>
+                <span>тестовый режим</span>
               </div>
               <p className="demoNotice">
-                Это демонстрация вероятностей, а не результат раунда. Настоящий дроп фиксируется на сервере и
-                проверяется по seed.
+                Ознакомительный прокрут по весам кейса. Боевое открытие начисляет скин на склад с билетом HMAC-SHA256.
               </p>
               <div className="resultActions">
                 <button className="btn btnSm" onClick={again}>
-                  <RotateCcw size={14} /> Ещё прокрутка
+                  <RotateCcw size={14} /> Ещё тест-крутка
                 </button>
                 {onReal && (
-                  <button className="btn btnPrimary btnSm" onClick={onReal}>
-                    Открыть настоящий{count > 1 ? ` ×${count}` : ''} · {money(data.price * count)}
+                  <button className="btn btnGreen btnSm" onClick={onReal}>
+                    Открыть за {money(data.price * count)} ₽{count > 1 ? ` (×${count})` : ''}
                   </button>
                 )}
                 <button className="btn btnSm" onClick={onClose}>
-                  Вернуться к составу
+                  К составу
                 </button>
               </div>
             </div>
@@ -603,7 +602,7 @@ function DemoOverlay({
         )}
 
         <div className="reelFoot">
-          <span className="proof">Демо не тратит капли и не влияет на статистику</span>
+          <span className="proof">Тест-крутка показывает работу ленты без списания со счёта</span>
           <button className="btn btnSm" onClick={onClose}>
             Закрыть
           </button>
@@ -637,7 +636,7 @@ function CaseTransparency({
           <p>Точные шансы по тирам CS2 и шестёрка самых ценных скинов внутри этого кейса.</p>
         </div>
         <button className="btn btnSm caseDemoBtn" onClick={onDemo}>
-          <Dices size={15} /> Демо-прокрут бесплатно
+          <Dices size={15} /> Тест-крутка
         </button>
       </div>
 
@@ -726,6 +725,31 @@ export function CasePage({ id }: { id: string }) {
       alive = false;
     };
   }, [id]);
+
+  useEffect(() => {
+    if (!data || opening || demoOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest('input, textarea, select, button, a, [contenteditable="true"]')) return;
+      if (event.key === '1' || event.key === '2' || event.key === '3' || event.key === '5') {
+        setCount(Number(event.key));
+      } else if (event.key === 'f' || event.key === 'F' || event.key === 'а' || event.key === 'А') {
+        setFast((v) => !v);
+      } else if (event.code === 'Space') {
+        event.preventDefault();
+        if (!requireUser()) return;
+        if (user && user.balance < data.price * count) {
+          toast('Недостаточно средств на балансе — пополните счёт', 'error');
+          setDepositOpen(true);
+          return;
+        }
+        setOpening(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [data, opening, demoOpen, count, user, requireUser, setDepositOpen, toast]);
 
   if (error) {
     return (
@@ -846,7 +870,7 @@ export function CasePage({ id }: { id: string }) {
             setDemoOpen(true);
           }}
         >
-          <Dices size={14} /> Демо
+          <Dices size={14} /> Тест-крутка
         </button>
         <span className="fastToggle">
           <button
@@ -858,10 +882,10 @@ export function CasePage({ id }: { id: string }) {
           >
             <span />
           </button>
-          Быстро
+          Быстро (F)
         </span>
         <span className="openBarHint">
-          {user ? `Баланс: ${money(user.balance)} ₽` : 'Вход в 1 клик'}
+          {user ? `Баланс: ${money(user.balance)} ₽ · Space — спин` : 'Вход в 1 клик'}
         </span>
       </div>
 

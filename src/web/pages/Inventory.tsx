@@ -815,6 +815,11 @@ export function Inventory() {
           <span className="invCount">
             <Coins value={totals.value} size={12} />
           </span>
+          {user.inventory.length >= 2 && (
+            <Link className="btn btnSm btnGreen" to="/changer">
+              В Обменник CS2 →
+            </Link>
+          )}
           {user.inventory.some((e) => e.item.price < 150) && (
             <button
               className="btn btnSm"
@@ -824,7 +829,7 @@ export function Inventory() {
                 setPicked(new Set(cheap));
               }}
             >
-              Мелкие &lt; 150 ({user.inventory.filter((e) => e.item.price < 150).length})
+              Мелкие &lt; 150 ₽ ({user.inventory.filter((e) => e.item.price < 150).length})
             </button>
           )}
           {totals.count > 1 && (
@@ -1138,22 +1143,27 @@ export function Inventory() {
             {withdrawTotal < rules.minValue ? (
               <div className="withdrawAlternative">
                 <p>
-                  До минимума вывода не хватает {money(Math.max(0, rules.minValue - withdrawTotal))} ₽.
-                  {withdrawBundle
-                    ? ' Добавьте к набору ещё предметы или продайте выбранные на баланс:'
-                    : ' Этот предмет нельзя вывести, но можно продать на баланс:'}
-                  {' '}
-                  <b>{money(withdrawSaleValue)}</b> ₽ останутся на балансе и помогут добрать минимум.
+                  Минимальный порог отправки трейда в Steam — {money(rules.minValue)} ₽ (до порога ещё{' '}
+                  {money(Math.max(0, rules.minValue - withdrawTotal))} ₽). Объедините предметы в Апгрейде / Обменнике
+                  или продайте на баланс за <b>{money(withdrawSaleValue)} ₽</b>.
                 </p>
-                <button
-                  className="btn btnBlock"
-                  onClick={() => void sellFromWithdraw()}
-                  disabled={sellFromWithdrawBusy}
-                >
-                  {sellFromWithdrawBusy
-                    ? 'Продаём…'
-                    : `Продать ${withdrawBundle ? 'выбранное' : 'предмет'} за ${money(withdrawSaleValue)} ₽`}
-                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                  <Link className="btn btnSm btnPrimary" to="/upgrade" onClick={closeWithdraw}>
+                    В Апгрейд →
+                  </Link>
+                  <Link className="btn btnSm" to="/changer" onClick={closeWithdraw}>
+                    В Обменник →
+                  </Link>
+                  <button
+                    className="btn btnSm"
+                    onClick={() => void sellFromWithdraw()}
+                    disabled={sellFromWithdrawBusy}
+                  >
+                    {sellFromWithdrawBusy
+                      ? 'Продаём…'
+                      : `Продать за ${money(withdrawSaleValue)} ₽`}
+                  </button>
+                </div>
               </div>
             ) : noTradeUrl ? (
               <div className="withdrawTradeForm">

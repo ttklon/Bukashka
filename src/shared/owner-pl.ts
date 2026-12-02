@@ -308,7 +308,7 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
   if (turnover < minimumTurnover) {
     level = 'warming';
     headline = 'Рано делать вывод';
-    notes.push(`Оборот ${Math.round(turnover)} из ${Math.round(minimumTurnover)} капель: выборка слишком мала.`);
+    notes.push(`Оборот ${Math.round(turnover)} из ${Math.round(minimumTurnover)} ₽: выборка слишком мала.`);
   } else if (netRevenue < 0) {
     level = 'risk';
     headline = 'Маржа отрицательная';
@@ -338,8 +338,8 @@ export function buildOwnerPnl(accounts: OwnerPnlAccount[], options: OwnerPnlOpti
   if (leading && leading.net > 0) {
     notes.push(`«${modeNames[leading.mode]}» приносит больше всех: ${Math.round(leading.net)} с ${Math.round(leading.stake)} оборота.`);
   }
-  if (level === 'ok') notes.push(`Цель ${pct(targetRtp)}: на 1 000 оборота ожидаем ${Math.round(1000 * (1 - targetRtp))} капель до бонусов.`);
-  if (sellbackProfit > 0) notes.push(`Sellback принёс ${Math.round(sellbackProfit)} капель: продажа по ${pct(sellbackRate)} дешевле стоимости скина.`);
+  if (level === 'ok') notes.push(`Цель ${pct(targetRtp)}: на 1 000 оборота ожидаем ${Math.round(1000 * (1 - targetRtp))} ₽ до бонусов.`);
+  if (sellbackProfit > 0) notes.push(`Sellback принёс ${Math.round(sellbackProfit)} ₽: продажа по ${pct(sellbackRate)} дешевле стоимости скина.`);
   if (equity < 0) notes.push('Обязательства выше кассы: проверьте бонусы и незавершённые выводы, это не обязательно убыток.');
   if (ledgerRows === 0) notes.push('Леджер пуст: дневной график появится после первых операций.');
 

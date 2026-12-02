@@ -173,7 +173,7 @@ export function Games() {
                 <b>{game.title}</b>
                 <p>{game.text}</p>
                 <span className="gameHubMeta">
-                  {game.limits && <em>{game.limits(stats)} капель</em>}
+                  {game.limits && <em>{game.limits(stats)} ₽</em>}
                   <i>Играть →</i>
                 </span>
               </div>

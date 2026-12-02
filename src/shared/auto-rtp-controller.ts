@@ -119,12 +119,12 @@ export interface BonusDrumSector {
 export const BONUS_DRUM_SECTORS: BonusDrumSector[] = [
   { index: 0, label: '+10% к пополнению', shortLabel: '+10% деп', kind: 'deposit_coupon', value: 10, fallbackCouponPct: 10, weight: 2400, accent: '#3ee98a' },
   { index: 1, label: '+15% к пополнению', shortLabel: '+15% деп', kind: 'deposit_coupon', value: 15, fallbackCouponPct: 15, weight: 2200, accent: '#f5b642' },
-  { index: 2, label: '15 капель на баланс', shortLabel: '+15 капель', kind: 'balance_drop', value: 15, fallbackCouponPct: 12, weight: 1600, accent: '#54b6ff' },
+  { index: 2, label: '15 ₽ на баланс', shortLabel: '+15 ₽', kind: 'balance_drop', value: 15, fallbackCouponPct: 12, weight: 1600, accent: '#54b6ff' },
   { index: 3, label: '+20% к пополнению', shortLabel: '+20% деп', kind: 'deposit_coupon', value: 20, fallbackCouponPct: 20, weight: 1500, accent: '#f5b642' },
   { index: 4, label: '+25% к пополнению', shortLabel: '+25% деп', kind: 'deposit_coupon', value: 25, fallbackCouponPct: 25, weight: 900, accent: '#ff7849' },
-  { index: 5, label: '25 капель на баланс', shortLabel: '+25 капель', kind: 'balance_drop', value: 25, fallbackCouponPct: 18, weight: 700, accent: '#3ee98a' },
+  { index: 5, label: '25 ₽ на баланс', shortLabel: '+25 ₽', kind: 'balance_drop', value: 25, fallbackCouponPct: 18, weight: 700, accent: '#3ee98a' },
   { index: 6, label: '+30% VIP к пополнению', shortLabel: '+30% VIP', kind: 'deposit_coupon', value: 30, fallbackCouponPct: 30, weight: 500, accent: '#e84d5b' },
-  { index: 7, label: '50 капель Джекпот', shortLabel: '+50 джекпот', kind: 'balance_drop', value: 50, fallbackCouponPct: 25, weight: 200, accent: '#f2c14e' },
+  { index: 7, label: '50 ₽ Джекпот', shortLabel: '+50 ₽', kind: 'balance_drop', value: 50, fallbackCouponPct: 25, weight: 200, accent: '#f2c14e' },
 ];
 
 export const BONUS_DRUM_WEIGHT_SUM = BONUS_DRUM_SECTORS.reduce((s, x) => s + x.weight, 0);

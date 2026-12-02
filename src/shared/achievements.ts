@@ -43,7 +43,7 @@ export interface AchievementDefinition {
   category: AchievementCategory;
   metric: AchievementMetric;
   target: number;
-  /** «10 открытий», «1 000 капель» — подпись прогресса. */
+  /** «10 открытий», «1 000 ₽» — подпись прогресса. */
   unit: string;
 }
 
@@ -78,11 +78,11 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
   {
     id: 'best-1000',
     title: 'Крупная находка',
-    description: 'Поймать предмет дороже 1 000 капель.',
+    description: 'Поймать предмет дороже 1 000 ₽.',
     category: 'game',
     metric: 'best',
     target: 1_000,
-    unit: 'капель',
+    unit: '₽',
   },
   {
     id: 'first-upgrade',
@@ -136,7 +136,7 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
     category: 'progress',
     metric: 'depositedTotal',
     target: 1,
-    unit: 'капель',
+    unit: '₽',
   },
   {
     id: 'invite-1',

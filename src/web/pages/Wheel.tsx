@@ -124,11 +124,11 @@ export function Wheel() {
   const spin = async () => {
     if (!requireUser() || !config || busy) return;
     if (!validStake) {
-      toast(`Ставка от ${money(minStake)} до ${money(maxStake)} капель`, 'error');
+      toast(`Ставка от ${money(minStake)} до ${money(maxStake)} ₽`, 'error');
       return;
     }
     if (user && user.balance < stakeNumber) {
-      toast('Недостаточно капель на балансе', 'error');
+      toast('Недостаточно средств на балансе', 'error');
       return;
     }
     setBusy(true);
@@ -296,7 +296,7 @@ export function Wheel() {
                 value={stake}
                 onChange={(event) => setStake(event.target.value)}
                 disabled={busy}
-                aria-label="Ставка в каплях"
+                aria-label="Ставка в ₽"
               />
             </label>
             <div className="minesChips">

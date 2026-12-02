@@ -75,10 +75,10 @@ export function depositRiskScore(facts: DepositRiskFacts): DepositRisk {
 
   if (value >= 20_000) {
     score += 15;
-    reasons.push('крупная заявка от 20 000 капель');
+    reasons.push('крупная заявка от 20 000 ₽');
   } else if (value >= 5_000) {
     score += 8;
-    reasons.push('заявка от 5 000 капель');
+    reasons.push('заявка от 5 000 ₽');
   }
 
   if (facts.kycStatus === 'none') {
@@ -99,7 +99,7 @@ export function depositRiskScore(facts: DepositRiskFacts): DepositRisk {
 
   if (facts.selfExcluded) {
     score += 10;
-    reasons.push('активное самоисключение');
+    reasons.push('профиль на паузе');
   }
 
   const clean = Math.max(0, Math.min(100, Math.round(score)));

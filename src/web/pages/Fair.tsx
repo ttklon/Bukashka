@@ -725,7 +725,7 @@ function ContractVerifier() {
     const stake = Math.round(Number(stakeValue));
     if (!seed || !client) return setError('Нужны оба сида: раскрытый серверный и клиентский');
     if (!Number.isInteger(index) || index < 0) return setError('Nonce — целое число от 0');
-    if (!Number.isFinite(stake) || stake <= 0) return setError('Сумма набора — положительное число капель');
+    if (!Number.isFinite(stake) || stake <= 0) return setError('Сумма набора должна быть больше 0 ₽');
     setBusy(true);
     try {
       // contract: provableRoll(secret, clientSeed, nonce, `contract:${stakeValue}`)

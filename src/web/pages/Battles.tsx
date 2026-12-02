@@ -474,6 +474,78 @@ export function Battles() {
         </div>
       </section>
 
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }} aria-label="Быстрый старт баттла">
+        <button
+          type="button"
+          className="btn btnSm btnGreen"
+          disabled={busy !== null || cases.length === 0}
+          onClick={async () => {
+            if (!user) return setAuthOpen(true);
+            const knifeCase =
+              [...cases].find((c) => /нож|karambit|butterfly|bayonet|knife/i.test(`${c.name} ${c.topItem?.name ?? ''}`)) ??
+              [...cases].sort((a, b) => b.price - a.price)[Math.min(3, cases.length - 1)] ??
+              cases[0];
+            if (!knifeCase) return;
+            const created = await act('quick-knife', '/api/battles', {
+              caseId: knifeCase.id,
+              caseIds: [knifeCase.id],
+              seats: 2,
+              teamMode: false,
+              rule: 'high',
+              withBots: true,
+              visibility: 'public',
+            });
+            if (created) toast(`★ Ножевая дуэль 1v1 запущена (${knifeCase.name})!`, 'ok');
+          }}
+        >
+          ★ Дуэль на ножах 1v1 ({money(([...cases].find((c) => /нож|karambit|butterfly|bayonet|knife/i.test(`${c.name} ${c.topItem?.name ?? ''}`)) ?? cases[0])?.price ?? 0)} ₽)
+        </button>
+        <button
+          type="button"
+          className="btn btnSm"
+          disabled={busy !== null || cases.length === 0}
+          onClick={async () => {
+            if (!user) return setAuthOpen(true);
+            const fastCase = [...cases].sort((a, b) => a.price - b.price)[Math.min(2, cases.length - 1)] ?? cases[0];
+            if (!fastCase) return;
+            const created = await act('quick-crazy', '/api/battles', {
+              caseId: fastCase.id,
+              caseIds: [fastCase.id],
+              seats: 2,
+              teamMode: false,
+              rule: 'crazy',
+              withBots: true,
+              visibility: 'public',
+            });
+            if (created) toast(`Крейзи-дуэль 1v1 запущена (${fastCase.name})!`, 'ok');
+          }}
+        >
+          Крейзи 1v1 с ботом (меньше берёт банк)
+        </button>
+        <button
+          type="button"
+          className="btn btnSm"
+          disabled={busy !== null || cases.length === 0}
+          onClick={async () => {
+            if (!user) return setAuthOpen(true);
+            const midCase = [...cases].sort((a, b) => a.price - b.price)[Math.min(5, cases.length - 1)] ?? cases[0];
+            if (!midCase) return;
+            const created = await act('quick-team', '/api/battles', {
+              caseId: midCase.id,
+              caseIds: [midCase.id],
+              seats: 4,
+              teamMode: true,
+              rule: 'high',
+              withBots: true,
+              visibility: 'public',
+            });
+            if (created) toast(`Командный баттл 2×2 с ботами запущен!`, 'ok');
+          }}
+        >
+          Команда 2×2 с ботами
+        </button>
+      </div>
+
       <section className="battleCreate" aria-label="Создать баттл">
         <div className="battleField battleSeriesField">
           <span>Кейсы в серии ({activeSeries.length}/5)</span>

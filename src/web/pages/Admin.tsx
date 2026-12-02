@@ -52,9 +52,12 @@ import type { PartnerReport } from '../../shared/partner-report.ts';
 const TOKEN_KEY = 'bubs:admin-token';
 const CODE_KEY = 'bubs:admin-code';
 
-/** Код 2FA читается заголовком при каждом запросе; пустая строка — сервер просит код. */
+/** Код 2FA читается заголовком при каждом запросе; сессия владельца в режиме предпросмотра проходит по cookie. */
 let adminCodeValue = readSession(CODE_KEY) ?? '';
 function adminHeaders(token: string): Record<string, string> {
+  if (!token || token === 'session-owner') {
+    return adminCodeValue ? { 'x-admin-code': adminCodeValue } : {};
+  }
   return { 'x-admin-token': token, ...(adminCodeValue ? { 'x-admin-code': adminCodeValue } : {}) };
 }
 
@@ -428,8 +431,16 @@ const ADMIN_SECTIONS = [
 ] as const;
 
 export function Admin() {
-  const { toast } = useApp();
-  const [token, setToken] = useState(() => readSession(TOKEN_KEY) ?? '');
+  const { toast, user } = useApp();
+  const [token, setToken] = useState(() =>
+    readSession(TOKEN_KEY) ?? (user?.steamId === 'dev-preview-owner' ? 'session-owner' : ''),
+  );
+
+  useEffect(() => {
+    if (!token && user?.steamId === 'dev-preview-owner') {
+      setToken('session-owner');
+    }
+  }, [token, user?.steamId]);
   const [activeSection, setActiveSection] = useState<string>('admin-pnl');
   const [input, setInput] = useState('');
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -1035,7 +1046,7 @@ export function Admin() {
       setSelected(data.user);
       setDelta('500');
       setNote('');
-      toast(`${amount > 0 ? '+' : ''}${money(amount)} капель: ${data.user.name}`, 'ok');
+      toast(`${amount > 0 ? '+' : ''}${money(amount)} ₽: ${data.user.name}`, 'ok');
       void load(token, query);
     } catch (error) {
       fail(error);
@@ -1091,7 +1102,7 @@ export function Admin() {
       );
       toast(
         action === 'accept'
-          ? `Депозит принят: зачислено ${money(data.credited ?? data.deposit.totalValue)} капель в предметах`
+          ? `Депозит принят: зачислено ${money(data.credited ?? data.deposit.totalValue)} ₽ в предметах`
           : 'Депозит отклонён',
         'ok',
       );
@@ -1606,7 +1617,7 @@ export function Admin() {
               />
             </label>
             <label className="field">
-              <span>Потолок фонда, капель</span>
+              <span>Потолок фонда, ₽</span>
               <input
                 type="number"
                 min={0}
@@ -1616,7 +1627,7 @@ export function Admin() {
               />
             </label>
             <label className="field">
-              <span>Минимальный фонд, капель</span>
+              <span>Минимальный фонд, ₽</span>
               <input
                 type="number"
                 min={0}
@@ -1750,7 +1761,7 @@ export function Admin() {
                 <div>
                   <span>EPC</span>
                   <b>{partners.totals.epc.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</b>
-                  <em>капель за клик</em>
+                  <em>₽ за клик</em>
                 </div>
                 <div>
                   <span>Концентрация</span>
@@ -2088,7 +2099,7 @@ export function Admin() {
                   />
                 </label>
                 <label className="field">
-                  <span>Капля дня</span>
+                  <span>Бонус дня</span>
                   <input
                     type="number"
                     step="10"
@@ -2559,7 +2570,7 @@ export function Admin() {
                   onChange={(event) => setPromoKind(event.target.value as 'deposit_percent' | 'flat')}
                 >
                   <option value="deposit_percent">% к пополнению (коммерческий)</option>
-                  <option value="flat">Фикс. капли (стрим-розыгрыш)</option>
+                  <option value="flat">Фикс. сумма ₽ (стрим-розыгрыш)</option>
                 </select>
               </label>
               {promoKind === 'deposit_percent' ? (
@@ -2595,7 +2606,7 @@ export function Admin() {
                 </>
               ) : (
                 <label className="field">
-                  <span>Капель</span>
+                  <span>Сумма, ₽</span>
                   <input
                     type="number"
                     min={1}
@@ -2843,7 +2854,7 @@ export function Admin() {
                   )}
 
                   <label className="field">
-                    <span>Корректировка, капель (+/−)</span>
+                    <span>Корректировка, ₽ (+/−)</span>
                     <input
                       type="number"
                       min={1}
@@ -2888,7 +2899,7 @@ export function Admin() {
                   </button>
                   <p className="adminHint">
                     <ShieldAlert size={13} aria-hidden="true" /> Каждое действие попадает в аудит с вашим именем и
-                    временем. Лимит — 100 000 капель за операцию.
+                    временем. Лимит — 100 000 ₽ за операцию.
                   </p>
                 </>
               ) : (

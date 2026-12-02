@@ -1502,11 +1502,12 @@ async function main() {
 
   await p35Actor.client.post(`/api/cases/${cheapest.id}/open-batch`, { count: 2 });
   const afterOpenUser = await me(p35Actor.client);
-  const swapSource = afterOpenUser.inventory[0];
+  const swapSource = [...afterOpenUser.inventory].sort((a, b) => a.item.price - b.item.price)[0];
+  const minTarget = Math.max(40, (swapSource?.item.price ?? 40) + 15);
   const targetSearch = await p35Actor.client.get<{ items?: { id: string; name: string; price: number }[] }>(
-    '/api/items?min=40&max=600&limit=5',
+    `/api/items?min=${minTarget}&max=${minTarget + 500}&limit=5`,
   );
-  const swapTarget = targetSearch.data.items?.[0];
+  const swapTarget = targetSearch.data.items?.find((it) => it.id !== swapSource?.item.id) ?? targetSearch.data.items?.[0];
   if (swapSource && swapTarget) {
     const swapRes = await p35Actor.client.post<{ item?: InventoryItem; balance?: number }>('/api/inventory/exchange', {
       uids: [swapSource.uid],
@@ -1873,6 +1874,66 @@ async function main() {
           Array.isArray(topRes.data.top) &&
           topRes.data.top.every((row) => !/^smoke_|^bot_/i.test(row.userName)),
         `в топе ${topRes.data.top?.length ?? 0} дропов · всего ${topRes.data.drops ?? 0}`,
+      );
+
+      const contractPrev = await new Client().post<{
+        distribution?: {
+          stakeValue: number;
+          realizedRtp: number;
+          ownerMarginRub: number;
+          slots: { tickets: number; chancePct: number }[];
+        };
+      }>('/api/contract/preview', { stakeValue: 1200 });
+      const cDist = contractPrev.data.distribution;
+      const cTicketSum = (cDist?.slots ?? []).reduce((s, x) => s + x.tickets, 0);
+      check(
+        'P42 · Дискретный солвер /api/contract/preview фиксирует 100 000 билетов и маржу владельца при вилке до ×4',
+        contractPrev.status === 200 &&
+          cTicketSum === 100_000 &&
+          (cDist?.realizedRtp ?? 1) <= 0.86 &&
+          (cDist?.ownerMarginRub ?? 0) > 100,
+        `RTP ${((cDist?.realizedRtp ?? 0) * 100).toFixed(1)}% · маржа +${cDist?.ownerMarginRub ?? 0} ₽ · слотов ${cDist?.slots.length ?? 0}`,
+      );
+
+      const orderbookRes = await new Client().get<{
+        providersCount?: number;
+        avgSavedPct?: number;
+        entries?: { bestVenueLabel: string; tradeLockStatus: string; ownerNetSavedRub: number }[];
+      }>('/api/admin/orderbook-scanner', { 'x-admin-token': ADMIN_TOKEN });
+      check(
+        'P42 · Сканер 22 P2P-маркетов CS2 /api/admin/orderbook-scanner отдаёт Instant P2P котировки',
+        orderbookRes.status === 200 &&
+          orderbookRes.data.providersCount === 22 &&
+          (orderbookRes.data.avgSavedPct ?? 0) >= 18 &&
+          (orderbookRes.data.entries?.length ?? 0) >= 8,
+        `маркетов ${orderbookRes.data.providersCount ?? 0} · ср. экономия ${orderbookRes.data.avgSavedPct ?? 0}%`,
+      );
+
+      const infRes = await new Client().post<{
+        roi?: { netOwnerProfitRub: number; roiPct: number; breakevenDepositors: number; verdict: string };
+      }>(
+        '/api/admin/influencer-roi',
+        { expectedDepositors: 90, avgFirstDepositRub: 1600, cpaFixedFeeRub: 25000, promoBonusPct: 15, revSharePct: 10 },
+        { 'x-admin-token': ADMIN_TOKEN },
+      );
+      check(
+        'P42 · Калькулятор ROI блогера /api/admin/influencer-roi считает чистую рублёвую прибыль интеграции',
+        infRes.status === 200 &&
+          (infRes.data.roi?.netOwnerProfitRub ?? 0) > 50_000 &&
+          infRes.data.roi?.verdict === 'profitable',
+        `чистая прибыль +${infRes.data.roi?.netOwnerProfitRub ?? 0} ₽ · ROI ${infRes.data.roi?.roiPct ?? 0}%`,
+      );
+
+      const wdCsv = await new Client().get<{ raw?: string }>('/api/admin/export-withdrawals.csv', {
+        'x-admin-token': ADMIN_TOKEN,
+      });
+      const wdCsvHeader = wdCsv.data.raw ?? '';
+      check(
+        'P42 · CSV выводов содержит P2P-маршрут закупа и арбитраж владельца в ₽',
+        wdCsv.status === 200 &&
+          wdCsvHeader.includes('площадка закупа P2P') &&
+          wdCsvHeader.includes('арбитраж владельца, ₽'),
+        `CSV заголовок проверен (${wdCsvHeader.split('\n')[0]?.slice(0, 68) ?? ''}…)`,
       );
     }
   }

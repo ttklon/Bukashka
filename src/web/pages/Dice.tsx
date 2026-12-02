@@ -103,7 +103,7 @@ export function Dice() {
       return;
     }
     if (user && user.balance < stakeNumber) {
-      toast('Недостаточно капель на балансе', 'error');
+      toast('Недостаточно средств на балансе', 'error');
       return;
     }
     setBusy(true);
@@ -265,7 +265,7 @@ export function Dice() {
                 value={stake}
                 onChange={(event) => setStake(event.target.value)}
                 disabled={busy}
-                aria-label="Ставка в каплях"
+                aria-label="Ставка в ₽"
               />
             </label>
             <div className="minesChips">

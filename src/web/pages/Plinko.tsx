@@ -117,7 +117,7 @@ export function Plinko() {
       return;
     }
     if (user && user.balance < amount) {
-      toast('Недостаточно капель на балансе', 'error');
+      toast('Недостаточно средств на балансе', 'error');
       return;
     }
     setBusy(true);
@@ -236,7 +236,7 @@ export function Plinko() {
                 value={stake}
                 onChange={(event) => setStake(event.target.value)}
                 disabled={busy || animating}
-                aria-label="Ставка в каплях"
+                aria-label="Ставка в ₽"
               />
             </label>
             <div className="minesChips">

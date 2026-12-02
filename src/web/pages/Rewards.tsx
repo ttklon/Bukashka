@@ -121,7 +121,7 @@ export function Rewards() {
         { id: quest.id },
       );
       setData((current) => (current ? { ...current, quests: result.quests, balance: result.balance } : current));
-      toast(`Квест «${quest.title}»: +${money(result.reward)} капель`, 'ok');
+      toast(`Квест «${quest.title}»: +${money(result.reward)} ₽`, 'ok');
       void refresh();
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не получилось забрать награду', 'error');
@@ -138,7 +138,7 @@ export function Rewards() {
         '/api/me/rakeback/claim',
       );
       setData((current) => (current ? { ...current, rakeback: result.rakeback, balance: result.balance } : current));
-      toast(`Рейкбек за неделю: +${money(result.amount)} капель`, 'ok');
+      toast(`Рейкбек за неделю: +${money(result.amount)} ₽`, 'ok');
       void refresh();
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не получилось забрать рейкбек', 'error');
@@ -165,7 +165,7 @@ export function Rewards() {
         <h1 className="pageTitle">Уровни и награды</h1>
         <p className="pageLead">
           Оборот даёт опыт и уровень, каждую неделю возвращается процент рейкбеком, а три квеста дня приносят
-          дополнительные капли. Всё считается сервером и видно в леджере.
+          дополнительные бонусы в ₽. Всё считается сервером и видно в леджере.
         </p>
         <div className="empty">
           <Trophy size={30} aria-hidden="true" color="var(--gold)" />
@@ -218,7 +218,7 @@ export function Rewards() {
             </b>
             <span>
               Рейкбек уже {data.config.rakebackEffectivePercent ?? data.config.rakebackPercent}% — статус даёт прибавку
-              к недельному клейму и капле дня.
+              к недельному рейкбеку и ежедневному бонусу.
             </span>
           </div>
           <span className="raceTeaserCta">
@@ -252,7 +252,7 @@ export function Rewards() {
               </p>
               <div className="levelFoot">
                 <span>
-                  <Sparkles size={13} aria-hidden="true" /> +{money(data.config.levelReward)} капель за уровень
+                  <Sparkles size={13} aria-hidden="true" /> +{money(data.config.levelReward)} ₽ за уровень
                 </span>
                 <span>всего {money(data.level.xp)} XP</span>
               </div>
@@ -268,7 +268,7 @@ export function Rewards() {
               </div>
               <p>
                 Возвращаем {data.config.rakebackEffectivePercent ?? data.config.rakebackPercent}% от оборота за
-                ISO-неделю {data.rakeback.week}. Оборот этой недели: {money(data.rakeback.wagered)} капель.
+                ISO-неделю {data.rakeback.week}. Оборот этой недели: {money(data.rakeback.wagered)} ₽.
               </p>
               <div className="rakebackAmount">
                 <Coins value={data.rakeback.amount} size={18} />

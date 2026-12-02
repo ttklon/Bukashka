@@ -46,7 +46,7 @@ export function streakRewardStatus(
   const claimed = Boolean(streakStart !== null && claimedAt !== null && claimedAt >= streakStart);
   const daysToReward = Math.max(0, STREAK_REWARD_DAYS - streak);
   let reason: string | null = null;
-  if (input.selfExcluded) reason = 'Награда на паузе: сначала завершите период ответственной игры.';
+  if (input.selfExcluded) reason = 'Награда на паузе: профиль временно приостановлен.';
   else if (claimed) reason = 'Награда за эту серию уже получена. Следующая — после семи новых дней.';
   else if (streak < STREAK_REWARD_DAYS) reason = `Ещё ${daysToReward} ${daysToReward === 1 ? 'день' : daysToReward < 5 ? 'дня' : 'дней'} до награды.`;
   return {

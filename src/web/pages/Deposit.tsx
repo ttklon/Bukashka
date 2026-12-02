@@ -163,7 +163,7 @@ export function Deposit() {
         if (cancelled) return;
         setActiveInvoice(data.invoice);
         if (data.invoice.status === 'paid') {
-          toast(`Баланс пополнен на ${money(data.invoice.amount)} капель`, 'ok');
+          toast(`Баланс пополнен на ${money(data.invoice.amount)} ₽`, 'ok');
           void refresh();
           void loadInvoices();
           if (polling.current) window.clearInterval(polling.current);

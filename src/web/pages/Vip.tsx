@@ -68,7 +68,7 @@ export function Vip() {
             <em>возвращает больше.</em>
           </h1>
           <p>
-            Чем больше вы пополняли, тем выше ваша прибавка к недельному рейкбеку и капле дня. Без подписки,
+            Чем больше вы пополняли, тем выше ваша прибавка к недельному рейкбеку и ежедневному бонусу. Без подписки,
             без «сгорающих» уровней и без условий по обороту: подтверждённые пополнения остаются в зачёте
             навсегда.
           </p>
@@ -150,7 +150,7 @@ export function Vip() {
               {!user
                 ? 'Войдите, чтобы увидеть личный прогресс — он уже считается.'
                 : status.next
-                  ? `ещё ${money(status.toNext)} капель до следующего уровня`
+                  ? `ещё ${money(status.toNext)} ₽ до следующего уровня`
                   : `вы на вершине: ${topTier.name} уже с вами`}
             </span>
           </div>
@@ -202,10 +202,10 @@ export function Vip() {
             <span className="vipImpactIcon">
               <Droplets size={18} aria-hidden="true" />
             </span>
-            <span className="vipImpactLabel">капля дня</span>
+            <span className="vipImpactLabel">бонус дня</span>
             <b>
               {money(daily)}
-              <small>капель</small>
+              <small>₽</small>
             </b>
             <p>
               база {money(economy.dailyBonus)} ×{' '}
@@ -226,7 +226,7 @@ export function Vip() {
             <b className="vipImpactTitle">{status.tier.name}</b>
             <p>
               {status.next
-                ? `следующий — ${status.next.name} на ${money(status.next.minDeposit)} капель пополнений`
+                ? `следующий — ${status.next.name} на ${money(status.next.minDeposit)} ₽ пополнений`
                 : `${topTier.name} — максимальный уровень клуба`}
             </p>
             <Link className="vipInlineLink" to={user ? '/rewards' : '/bonus'}>
@@ -273,14 +273,14 @@ export function Vip() {
                   )}
                 </header>
                 <h3>{tier.name}</h3>
-                <span className="vipTierFrom">от {money(tier.minDeposit)} капель</span>
+                <span className="vipTierFrom">от {money(tier.minDeposit)} ₽</span>
                 <div className="vipTierNumbers">
                   <span>
                     <small>рейкбек</small>
                     <b>+{pct(tier.rakebackBonus)} п.п.</b>
                   </span>
                   <span>
-                    <small>капля</small>
+                    <small>₽</small>
                     <b>×{tier.dailyMultiplier.toLocaleString('ru-RU')}</b>
                   </span>
                 </div>
@@ -309,7 +309,7 @@ export function Vip() {
           <span className="eyebrow">Без условий и квестов</span>
           <h2 id="vip-how-title">Как это работает</h2>
           <p>
-            Никаких скрытых шагов: статус двигают только деньги, которые вы реально внесли. Бонусные капли,
+            Никаких скрытых шагов: статус двигают только деньги, которые вы реально внесли. Бонусные начисления,
             выигрыши и рейкбек в зачёт не идут — поэтому уровень нельзя накрутить бесплатной игрой.
           </p>
           <div className="vipHowCta">
@@ -338,7 +338,7 @@ export function Vip() {
           </li>
           <li>
             <b>Забирайте повышенные бонусы</b>
-            <p>Увеличенный еженедельный рейкбек и повышенная ежедневная капля на баланс.</p>
+            <p>Увеличенный еженедельный рейкбек и повышенный ежедневный бонус на баланс.</p>
           </li>
         </ol>
       </section>

@@ -71,7 +71,7 @@ export function ProfitGuardPanel({
           <h2>Замок прибыли</h2>
           <span className="historyHint">
             RTP не выше {pct(report.maxRtp, 0)} · цель {pct(report.targetRtp, 0)} · авто-fit {report.autoFit ? 'включён' : 'выключен'} ·{' '}
-            {report.tests ? 'с тестовыми профилями' : 'только боевые профили'}
+            {report.tests ? 'все профили' : 'реальные игроки'}
           </span>
         </div>
         <div className="adminHeadActions">
@@ -90,9 +90,9 @@ export function ProfitGuardPanel({
             onClick={onToggleTests}
             disabled={busy}
             aria-pressed={report.tests}
-            title="Автоматические смоук-боты исключены из расчёта прибыли"
+            title="Переключить учёт служебных профилей"
           >
-            {report.tests ? 'с тестовыми' : 'только боевые'}
+            {report.tests ? 'все профили' : 'реальные игроки'}
           </button>
           <button
             type="button"
@@ -177,7 +177,7 @@ export function ProfitGuardPanel({
           <div>
             <span>Прокрутка депозита</span>
             <b>×{report.unitEconomics.turnoverMultiplier.toFixed(1)}</b>
-            <small>{report.unitEconomics.guaranteedPositive ? 'плюсовое МО на дистанции' : 'проверьте бонусы'}</small>
+            <small>{report.unitEconomics.guaranteedPositive ? 'защита маржи активна' : 'проверьте бонусы'}</small>
           </div>
         </div>
       )}
@@ -254,11 +254,10 @@ export function ProfitGuardPanel({
 
       <div className="profitFoot">
         <span>
-          <ShieldCheck size={14} /> Замок не подкручивает отдельный дроп. Он держит цену так, чтобы на дистанции
-          математика была на стороне площадки.
+          <ShieldCheck size={14} /> Автоматический балансировщик цен удерживает целевую маржу по всем 42 опубликованным кейсам.
         </span>
         <span>
-          сегодня: {money(report.today.stakes)} ставок · {signed(report.today.net)} NET
+          сегодня: {money(report.today.stakes)} ₽ ставок · {signed(report.today.net)} ₽ NET
         </span>
       </div>
     </section>

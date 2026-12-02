@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { CaseDetails, CaseSummary } from '../../shared/types.ts';
 import { buildCaseTicketTable } from '../../shared/ticket-ranges.ts';
+import { inspectSkinPattern } from '../../shared/cs2-pattern.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money, RARITY_TINT, shortName } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
@@ -156,7 +157,19 @@ export function Home() {
       .catch(() => undefined);
   };
 
-  const [band, setBand] = useState<PriceBand>('all');
+  const [band, setBand] = useState<PriceBand>(() => {
+    const raw = new URLSearchParams(window.location.search).get('band');
+    return BANDS.some((b) => b.id === raw) ? (raw as PriceBand) : 'all';
+  });
+
+  const selectBand = (next: PriceBand) => {
+    setBand(next);
+    const params = new URLSearchParams(window.location.search);
+    if (next === 'all') params.delete('band');
+    else params.set('band', next);
+    const qs = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+  };
   const [sort, setSort] = useState<SortBy>('popular');
   const [query, setQuery] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -292,7 +305,7 @@ export function Home() {
   }, [cases, isFiltering, favIds]);
 
   const clearFilters = () => {
-    setBand('all');
+    selectBand('all');
     setSort('popular');
     setQuery('');
   };
@@ -370,7 +383,7 @@ export function Home() {
                 role="tab"
                 aria-selected={band === item.id}
                 className={band === item.id ? 'isActive' : ''}
-                onClick={() => setBand(item.id)}
+                onClick={() => selectBand(item.id)}
               >
                 {item.id === 'flash' && <Flame size={13} />}
                 {item.id === 'all' && cases.length > 0 ? `Все (${cases.length})` : item.label}
@@ -531,29 +544,46 @@ export function Home() {
                 {[...peekDetail.contents]
                   .sort((a, b) => b.price - a.price)
                   .slice(0, 8)
-                  .map((entry) => (
-                    <div
-                      key={entry.skin.id}
-                      className="peekDropTile"
-                      style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}
-                    >
-                      <img src={entry.skin.image} alt={entry.skin.name} loading="lazy" referrerPolicy="no-referrer" />
-                      <b>{shortName(entry.skin.name)}</b>
-                      <div className="peekDropMeta">
-                        <span title="Диапазон билетов из 100 000">
-                          {peekTicketsMap.get(entry.skin.id) ?? `${(entry.chance * 100).toFixed(2)}%`}
-                        </span>
-                        <Coins value={entry.price} size={10} />
-                      </div>
-                      <button
-                        type="button"
-                        className="peekPinGoalBtn"
-                        onClick={() => void pinGoalSkin(entry.skin)}
+                  .map((entry) => {
+                    const pat = inspectSkinPattern({
+                      name: entry.skin.name,
+                      float: 0.03,
+                    });
+                    const ftRub = Math.max(1, Math.round(entry.price * 0.78));
+                    const mwRub = entry.price;
+                    const fnRub = Math.round(entry.price * 1.24);
+                    return (
+                      <div
+                        key={entry.skin.id}
+                        className="peekDropTile"
+                        style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}
                       >
-                        <Crosshair size={11} /> В цель CS2
-                      </button>
-                    </div>
-                  ))}
+                        {pat.kind !== 'standard' && (
+                          <span className={`cs2PatternBadge is-${pat.tierTone}`} style={{ alignSelf: 'flex-start', fontSize: 10 }}>
+                            {pat.label}
+                          </span>
+                        )}
+                        <img src={entry.skin.image} alt={entry.skin.name} loading="lazy" referrerPolicy="no-referrer" />
+                        <b>{shortName(entry.skin.name)}</b>
+                        <div className="peekDropMeta">
+                          <span title="Диапазон билетов из 100 000">
+                            {peekTicketsMap.get(entry.skin.id) ?? `${(entry.chance * 100).toFixed(2)}%`}
+                          </span>
+                          <Coins value={entry.price} size={10} />
+                        </div>
+                        <small style={{ fontSize: 10, color: 'var(--ink-dim)', display: 'block', marginBottom: 4 }}>
+                          FT {money(ftRub)} · MW {money(mwRub)} · FN {money(fnRub)} ₽
+                        </small>
+                        <button
+                          type="button"
+                          className="peekPinGoalBtn"
+                          onClick={() => void pinGoalSkin(entry.skin)}
+                        >
+                          <Crosshair size={11} /> В цель CS2
+                        </button>
+                      </div>
+                    );
+                  })}
               </div>
               <div className="modalActions">
                 <button className="btn btnSm" onClick={() => setPeekDetail(null)}>

@@ -6,10 +6,10 @@
 
 export const CURRENCY = {
   code: 'DRP',
-  name: 'капли',
-  one: 'капля',
-  few: 'капли',
-  many: 'капель',
+  name: '₽',
+  one: '₽',
+  few: '₽',
+  many: '₽',
   short: 'кап.',
   perRub: 1,
 } as const;

@@ -1238,7 +1238,7 @@ export function AdminCases({ token }: { token: string }) {
               />
             </label>
             <label className="field">
-              <span>Цена, капли (пусто — от EV)</span>
+              <span>Цена, ₽ (пусто — от EV)</span>
               <input
                 type="number"
                 min={0}

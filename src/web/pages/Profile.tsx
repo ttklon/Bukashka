@@ -244,7 +244,7 @@ export function Profile() {
     setStreakBusy(true);
     try {
       const result = await api.post<{ reward: number }>('/api/me/streak/claim');
-      toast(`Награда +${result.reward} капель уже на балансе`, 'ok');
+      toast(`Награда +${result.reward} ₽ уже на балансе`, 'ok');
       const refreshed = await api.get<AchievementPayload>('/api/me/achievements');
       setData(refreshed);
       await refresh();

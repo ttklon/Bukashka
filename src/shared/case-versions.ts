@@ -81,5 +81,5 @@ export function revisionLabel(revision: CaseRevision): string {
   const stamp = Number.isFinite(date.getTime())
     ? date.toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
     : revision.at;
-  return `${stamp} · ${revision.itemIds.length} предметов · ${revision.price} капель${revision.published ? ' · был на витрине' : ''}`;
+  return `${stamp} · ${revision.itemIds.length} предметов · ${revision.price} ₽${revision.published ? ' · был на витрине' : ''}`;
 }

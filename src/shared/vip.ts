@@ -39,7 +39,7 @@ export const VIP_TIERS: VipTier[] = [
     rakebackBonus: 0.1,
     dailyMultiplier: 1.05,
     color: '#c98b5a',
-    perks: ['+0,1 п.п. к рейкбеку', 'Капля дня ×1,05', 'Бейдж в профиле'],
+    perks: ['+0,1 п.п. к рейкбеку', 'Ежедневный бонус ×1,05', 'Бейдж в профиле'],
   },
   {
     id: 'silver',
@@ -48,7 +48,7 @@ export const VIP_TIERS: VipTier[] = [
     rakebackBonus: 0.25,
     dailyMultiplier: 1.1,
     color: '#b9c6d6',
-    perks: ['+0,25 п.п. к рейкбеку', 'Капля дня ×1,1', 'Приоритет в очереди вывода'],
+    perks: ['+0,25 п.п. к рейкбеку', 'Ежедневный бонус ×1,1', 'Приоритет в очереди вывода'],
   },
   {
     id: 'gold',
@@ -57,7 +57,7 @@ export const VIP_TIERS: VipTier[] = [
     rakebackBonus: 0.5,
     dailyMultiplier: 1.25,
     color: '#f2c14e',
-    perks: ['+0,5 п.п. к рейкбеку', 'Капля дня ×1,25', 'Повышенный приоритет вывода'],
+    perks: ['+0,5 п.п. к рейкбеку', 'Ежедневный бонус ×1,25', 'Повышенный приоритет вывода'],
   },
   {
     id: 'platinum',
@@ -66,7 +66,7 @@ export const VIP_TIERS: VipTier[] = [
     rakebackBonus: 1,
     dailyMultiplier: 1.5,
     color: '#ff3d6e',
-    perks: ['+1 п.п. к рейкбеку', 'Капля дня ×1,5', 'Первый приоритет вывода'],
+    perks: ['+1 п.п. к рейкбеку', 'Ежедневный бонус ×1,5', 'Первый приоритет вывода'],
   },
 ];
 

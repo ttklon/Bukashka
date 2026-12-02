@@ -45,14 +45,14 @@ export interface QuestDefinition {
 export const QUEST_POOL: QuestDefinition[] = [
   { id: 'open-3', title: 'Открыть 3 кейса', metric: 'opens', target: 3, reward: 10, unit: 'открытий' },
   { id: 'open-10', title: 'Открыть 10 кейсов', metric: 'opens', target: 10, reward: 25, unit: 'открытий' },
-  { id: 'wager-500', title: 'Поставить 500 капель', metric: 'wagered', target: 500, reward: 25, unit: 'капель' },
-  { id: 'wager-2500', title: 'Поставить 2 500 капель', metric: 'wagered', target: 2500, reward: 100, unit: 'капель' },
+  { id: 'wager-500', title: 'Поставить 500 ₽', metric: 'wagered', target: 500, reward: 25, unit: '₽' },
+  { id: 'wager-2500', title: 'Поставить 2 500 ₽', metric: 'wagered', target: 2500, reward: 100, unit: '₽' },
   { id: 'upgrade-1', title: 'Провести апгрейд', metric: 'upgrades', target: 1, reward: 10, unit: 'апгрейд' },
   { id: 'upgrade-3', title: 'Провести 3 апгрейда', metric: 'upgrades', target: 3, reward: 25, unit: 'апгрейда' },
   { id: 'contract-1', title: 'Собрать раскладку', metric: 'contracts', target: 1, reward: 10, unit: 'раскладка' },
   { id: 'battle-1', title: 'Сыграть баттл', metric: 'battles', target: 1, reward: 10, unit: 'баттл' },
   { id: 'sell-3', title: 'Продать 3 предмета', metric: 'sales', target: 3, reward: 10, unit: 'предмета' },
-  { id: 'drop-300', title: 'Поймать дроп от 300 капель', metric: 'bestDrop', target: 300, reward: 15, unit: 'капель' },
+  { id: 'drop-300', title: 'Поймать дроп от 300 ₽', metric: 'bestDrop', target: 300, reward: 15, unit: '₽' },
   { id: 'multi-3', title: 'Открыть кейс мультиоткрытием', metric: 'multiOpens', target: 1, reward: 10, unit: 'мультиоткрытие' },
 ];
 

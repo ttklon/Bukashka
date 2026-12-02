@@ -238,7 +238,7 @@ export function Streamers() {
           </div>
 
           <div className="streamField">
-            <span>Минимальная цена, капель</span>
+            <span>Минимальная цена, ₽</span>
             <div className="streamChips" role="group" aria-label="Минимальная цена дропа">
               {[0, 100, 500, 1000].map((value) => (
                 <button
@@ -322,7 +322,7 @@ export function Streamers() {
               <button className="btn btnGreen" type="button" onClick={() => setAuthOpen(true)}>
                 Войти и получить ссылку <ArrowRight size={14} />
               </button>
-              <small>Код выдаётся после входа через Steam. Начисление — только за подтверждённый депозит от 500 капель.</small>
+              <small>Код выдаётся после входа через Steam. Начисление — только за подтверждённый депозит от 500 ₽.</small>
             </div>
           )}
 

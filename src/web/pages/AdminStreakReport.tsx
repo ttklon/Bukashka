@@ -68,7 +68,7 @@ export function AdminStreakReport({ token }: { token: string }) {
             <Flame size={15} /> Экономика серии
           </h2>
           <span className="historyHint">
-            {data?.days ?? 7} дней · {data?.reward ?? 50} капель за окно · только агрегаты, без имён
+            {data?.days ?? 7} дней · {data?.reward ?? 50} ₽ за окно · только агрегаты, без имён
           </span>
         </div>
         <div className="adminHeadActions">
@@ -99,7 +99,7 @@ export function AdminStreakReport({ token }: { token: string }) {
             <div>
               <span>наград за 30 дней</span>
               <b>{data.last30Claims}</b>
-              <em>{money(data.last30Cost)} капель</em>
+              <em>{money(data.last30Cost)} ₽</em>
             </div>
             <div>
               <span>доля GGR 30 дней</span>

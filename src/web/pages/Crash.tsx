@@ -224,7 +224,7 @@ export function Crash() {
       return;
     }
     if (user && user.balance < stakeNumber) {
-      toast('Недостаточно капель на балансе', 'error');
+      toast('Недостаточно средств на балансе', 'error');
       return;
     }
     if (autoOn) {
@@ -458,7 +458,7 @@ export function Crash() {
                   resetOutcome();
                 }}
                 disabled={running}
-                aria-label="Ставка в каплях"
+                aria-label="Ставка в ₽"
               />
             </label>
             <div className="minesChips">

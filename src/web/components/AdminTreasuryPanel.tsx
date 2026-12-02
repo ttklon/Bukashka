@@ -7,7 +7,8 @@ import { simulateOwnerCashflow, type YieldPresetId } from '../../shared/treasury
 import type { MonteCarloAuditResult, WholesaleSkinQuote } from '../../shared/wholesale-pricer.ts';
 import type { CohortSimulationResult } from '../../shared/ticket-ranges.ts';
 import type { GlobalSolvencyReport } from '../../shared/house-pool.ts';
-import type { SkinProcurementRoute } from '../../shared/cs2-venue-router.ts';
+import type { MarketOrderbookEntry, SkinProcurementRoute } from '../../shared/cs2-venue-router.ts';
+import type { InfluencerRoiResult } from '../../shared/contract-solver.ts';
 
 interface TreasuryPayload {
   pool: {
@@ -78,6 +79,58 @@ export function AdminTreasuryPanel({
     cohort: CohortSimulationResult;
   } | null>(null);
   const [purgeBusy, setPurgeBusy] = useState(false);
+  const [orderbook, setOrderbook] = useState<{
+    providersCount: number;
+    avgSavedPct: number;
+    entries: MarketOrderbookEntry[];
+  } | null>(null);
+  const [orderbookOpen, setOrderbookOpen] = useState(false);
+  const [infDepositors, setInfDepositors] = useState(80);
+  const [infAvgDep, setInfAvgDep] = useState(1500);
+  const [infCpaFee, setInfCpaFee] = useState(25000);
+  const [infPromoPct, setInfPromoPct] = useState(15);
+  const [infRevSharePct, setInfRevSharePct] = useState(10);
+  const [infReport, setInfReport] = useState<InfluencerRoiResult | null>(null);
+  const [infBusy, setInfBusy] = useState(false);
+
+  const toggleOrderbook = async () => {
+    if (orderbookOpen) {
+      setOrderbookOpen(false);
+      return;
+    }
+    setOrderbookOpen(true);
+    if (!orderbook) {
+      try {
+        const res = await api.get<{ providersCount: number; avgSavedPct: number; entries: MarketOrderbookEntry[] }>(
+          '/api/admin/orderbook-scanner',
+          headers,
+        );
+        setOrderbook(res);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
+  const runInfluencerSim = async () => {
+    setInfBusy(true);
+    try {
+      const res = await api.post<{ roi: InfluencerRoiResult }>(
+        '/api/admin/influencer-roi',
+        {
+          expectedDepositors: infDepositors,
+          avgFirstDepositRub: infAvgDep,
+          cpaFixedFeeRub: infCpaFee,
+          promoBonusPct: infPromoPct,
+          revSharePct: infRevSharePct,
+        },
+        headers,
+      );
+      setInfReport(res.roi);
+    } finally {
+      setInfBusy(false);
+    }
+  };
 
   const purgeSmoke = async () => {
     setPurgeBusy(true);
@@ -172,12 +225,38 @@ export function AdminTreasuryPanel({
         <div className="treasuryShieldPill">
           <ShieldCheck size={16} aria-hidden="true" />
           <div>
-            <b>Щит выплат + Авто-RTP активны</b>
+            <b>Автопилот маржи + Замок 80% активны</b>
             <span>
-              Касса: {money(data.pool.netCashPoolRub)} ₽ · На паузе: {data.pool.shieldHeldCount}
+              В кассе: +{money(data.pool.netCashPoolRub)} ₽ · На паузе: {data.pool.shieldHeldCount}
               {data.autoRtp ? ` · Эфф. RTP ${(data.autoRtp.effectiveRtp * 100).toFixed(1)}%` : ''}
             </span>
           </div>
+        </div>
+      </div>
+
+      <div className="ownerVaultGrid" style={{ marginBottom: 14 }} aria-label="Прямая рублёвая касса сайта">
+        <div className="ownerVaultCard">
+          <span>Пришло живых депозитов (Cash IN)</span>
+          <strong>{money(data.pool.realDepositsRub)} ₽</strong>
+          <small>Все подтверждённые пополнения реальных игроков</small>
+        </div>
+        <div className="ownerVaultCard">
+          <span>Оптовый закуп выданных скинов (Cash OUT)</span>
+          <strong>−{money(data.pool.estimatedWholesaleCostRub)} ₽</strong>
+          <small>
+            витрина {money(data.pool.completedWithdrawCatalogRub)} ₽ · экономия P2P +
+            {money(Math.max(0, data.pool.completedWithdrawCatalogRub - data.pool.estimatedWholesaleCostRub))} ₽
+          </small>
+        </div>
+        <div className="ownerVaultCard isVault">
+          <span>Неприкосновенный резерв владельца (20%)</span>
+          <strong>+{money(data.solvency?.ownerProtectedReserveRub ?? Math.round(data.pool.realDepositsRub * 0.2))} ₽</strong>
+          <small>Заблокировано замком кассы и никогда не уходит в выводы</small>
+        </div>
+        <div className="ownerVaultCard isNet">
+          <span>Чистая рублёвая касса владельца сейчас</span>
+          <strong className="moneyPlus">+{money(data.pool.netCashPoolRub)} ₽</strong>
+          <small>Живой остаток реальных рублей за вычетом всех выданных скинов</small>
         </div>
       </div>
 
@@ -449,7 +528,7 @@ export function AdminTreasuryPanel({
               <div className="treasuryMetric">
                 <span>Внесено живыми деньгами ({cohortReport.cohort.players} игр.)</span>
                 <b>{money(cohortReport.cohort.grossDepositsRub)} ₽</b>
-                <small>промо-бонус на счёте: +{money(cohortReport.cohort.promoBonusIssuedRub)} капель</small>
+                <small>промо-бонус на счёте: +{money(cohortReport.cohort.promoBonusIssuedRub)} ₽</small>
               </div>
               <div className="treasuryMetric">
                 <span>Маржа всех игровых режимов</span>
@@ -480,6 +559,120 @@ export function AdminTreasuryPanel({
                   <em>+{money(m.ownerGainRub)}</em>
                 </span>
               ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="treasuryMonteCarlo" style={{ marginTop: 14 }}>
+        <div className="treasuryMcBar">
+          <div>
+            <b>Сканер стакана 22 P2P-маркетов CS2 (Buff163 · LIS-Skins · CSFloat · Market.CSGO · White.Market)</b>
+            <span>
+              Показывает, где трейд-бот закупает скины для выдачи дешевле витрины на 24–28% без 7-дневного трейд-блока
+            </span>
+          </div>
+          <button type="button" className="btn btnSm" onClick={() => void toggleOrderbook()}>
+            {orderbookOpen ? 'Скрыть стакан P2P' : 'Открыть стакан 22 площадок'}
+          </button>
+        </div>
+        {orderbookOpen && orderbook && (
+          <div className="treasuryMcBody">
+            <div className="treasuryWholesaleStrip">
+              {orderbook.entries.slice(0, 8).map((row) => (
+                <span key={row.skinId} className="wholesaleSampleChip">
+                  <b>{row.marketHashName}</b>: витрина {money(row.catalogPriceRub)} ₽ → закуп{' '}
+                  <em>{money(row.cheapestOfferRub)} ₽</em> ({row.bestVenueLabel}, {row.tradeLockStatus}, ликв.{' '}
+                  {row.liquidityScore}%) · <b>+{money(row.ownerNetSavedRub)} ₽</b> (+{row.ownerNetSavedPct}%)
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="treasuryMonteCarlo" style={{ marginTop: 14 }}>
+        <div className="treasuryMcBar">
+          <div>
+            <b>Калькулятор окупаемости рекламы у блогеров и стримеров (CPA + RevShare + Промокод)</b>
+            <span>
+              Проверяет до оплаты интеграции, сколько чистых рублей принесёт выпуск промокода при текущем RTP{' '}
+              {Math.round(data.economy.targetRtp * 100)}%
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              Депозиторов:
+              <input
+                type="number"
+                min={5}
+                max={10000}
+                value={infDepositors}
+                onChange={(e) => setInfDepositors(Math.max(5, Number(e.target.value) || 80))}
+                style={{ width: 68, padding: '4px 6px', borderRadius: 8 }}
+              />
+            </label>
+            <label style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              Чек ₽:
+              <input
+                type="number"
+                min={200}
+                max={50000}
+                step={100}
+                value={infAvgDep}
+                onChange={(e) => setInfAvgDep(Math.max(200, Number(e.target.value) || 1500))}
+                style={{ width: 76, padding: '4px 6px', borderRadius: 8 }}
+              />
+            </label>
+            <label style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              Фикс CPA ₽:
+              <input
+                type="number"
+                min={0}
+                max={1000000}
+                step={5000}
+                value={infCpaFee}
+                onChange={(e) => setInfCpaFee(Math.max(0, Number(e.target.value) || 0))}
+                style={{ width: 84, padding: '4px 6px', borderRadius: 8 }}
+              />
+            </label>
+            <button type="button" className="btn btnSm btnGreen" onClick={() => void runInfluencerSim()} disabled={infBusy}>
+              {infBusy ? 'Считаем…' : 'Рассчитать ROI блогера'}
+            </button>
+          </div>
+        </div>
+        {infReport && (
+          <div className="treasuryMcBody">
+            <div className="treasurySimMetrics">
+              <div className="treasuryMetric">
+                <span>Касса с трафика блогера</span>
+                <b>{money(infReport.grossDepositsRub)} ₽</b>
+                <small>точка безубыточности: от {infReport.breakevenDepositors} деп.</small>
+              </div>
+              <div className="treasuryMetric">
+                <span>Закуп скинов (опт −24%)</span>
+                <b>−{money(infReport.expectedSkinsWithdrawnWholesaleRub)} ₽</b>
+                <small>промо-буст на счёте: +{money(infReport.promoBonusVirtualRub)} ₽</small>
+              </div>
+              <div className="treasuryMetric">
+                <span>Гонорар CPA + RevShare {infRevSharePct}%</span>
+                <b>−{money(infReport.cpaFixedFeeRub + infReport.revSharePayoutRub)} ₽</b>
+                <small>эквайринг −{money(infReport.acquiringFeeRub)} ₽</small>
+              </div>
+              <div className="treasuryMetric isProfit">
+                <span>Чистая прибыль владельца с интеграции</span>
+                <b className={infReport.netOwnerProfitRub >= 0 ? 'moneyPlus' : 'moneyMinus'}>
+                  {infReport.netOwnerProfitRub >= 0 ? '+' : ''}
+                  {money(infReport.netOwnerProfitRub)} ₽ (ROI {infReport.roiPct}%)
+                </b>
+                <small>
+                  {infReport.verdict === 'profitable'
+                    ? 'Выгодная интеграция — смело запускать'
+                    : infReport.verdict === 'marginal'
+                      ? 'На грани — снизьте фикс CPA'
+                      : 'Убыточный фикс — переведите на RevShare'}
+                </small>
+              </div>
             </div>
           </div>
         )}
