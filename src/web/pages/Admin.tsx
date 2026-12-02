@@ -1310,6 +1310,28 @@ export function Admin() {
           <button
             className="btn btnSm"
             onClick={() => {
+              void api
+                .post<{ removedUsers: number; removedFeedDrops?: number }>(
+                  '/api/admin/cleanup-smoke',
+                  {},
+                  adminHeaders(token),
+                )
+                .then((res) => {
+                  toast(
+                    `Касса очищена: удалено ботов ${res.removedUsers}, дропов ленты ${res.removedFeedDrops ?? 0}`,
+                    'ok',
+                  );
+                  void load(token, query);
+                  void loadProfit(profitTests);
+                })
+                .catch(fail);
+            }}
+          >
+            <RefreshCw size={14} /> Очистить тест-ботов
+          </button>
+          <button
+            className="btn btnSm"
+            onClick={() => {
               removeSession(TOKEN_KEY);
               setToken('');
               setOverview(null);

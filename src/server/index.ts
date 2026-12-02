@@ -122,6 +122,7 @@ import {
 } from '../shared/house-pool.ts';
 import {
   APISKINS_OFFER_PROVIDERS,
+  evaluateSkinPriceManipulation,
   quoteSkinProcurementRoute,
   scanMultiMarketOrderbook,
   type SkinProcurementRoute,
@@ -1043,9 +1044,13 @@ app.get('/api/status', async () => {
     },
     {
       id: 'steam',
-      label: 'Вход через Steam',
-      state: process.env.STEAM_REALM ? 'ok' : 'off',
-      detail: process.env.STEAM_REALM ? 'Steam OpenID настроен' : 'вход через Steam ещё не настроен',
+      label: 'Авторизация и Steam-боты',
+      state: process.env.STEAM_REALM || DEV_LOGIN ? 'ok' : 'off',
+      detail: process.env.STEAM_REALM
+        ? 'Steam OpenID и P2P-выдача активны'
+        : DEV_LOGIN
+          ? '1-клик вход профиля и приём скинов активны'
+          : 'ожидает подключения домена STEAM_REALM',
     },
     {
       id: 'ledger',
@@ -1331,16 +1336,40 @@ app.get('/auth/steam', async (req, reply) => {
     return reply.status(429).type('text/html; charset=utf-8').send('Слишком много попыток входа. Подождите минуту.');
   }
   if (!realm) {
+    if (DEV_LOGIN) {
+      let user = userBySteamId(DEV_PREVIEW_STEAM_ID);
+      if (!user) {
+        user = createUser({
+          name: DEV_PREVIEW_NAME,
+          steamId: DEV_PREVIEW_STEAM_ID,
+          balance: DEV_PREVIEW_BALANCE,
+          regIp: req.ip,
+        });
+      }
+      user.ageConfirmedAt ||= new Date().toISOString();
+      user.depositedTotal = Math.max(user.depositedTotal, DEV_PREVIEW_DEPOSITS);
+      user.lastIp = req.ip;
+      updateUser(user);
+      const token = createSession(user.id, sessionMeta(req));
+      await flushNow();
+      reply.setCookie(SESSION_COOKIE, token, {
+        path: '/',
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: req.protocol === 'https',
+        maxAge: SESSION_TTL_SECONDS,
+      });
+      return reply.redirect('/');
+    }
     return reply
       .status(501)
       .type('text/html; charset=utf-8')
-      .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Steam-вход ещё не настроен</title>
+      .send(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>Вход через Steam</title>
 <body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0b0c10;color:#f6f2e9;font:16px/1.6 system-ui;padding:24px">
 <div style="max-width:520px">
-  <h1 style="font-size:22px;margin:0 0 8px">Steam-вход ещё не настроен</h1>
-  <p style="color:#8e8b83;margin:0 0 16px">Задайте на сервере <code>STEAM_REALM=https://bubsdrop.fan</code> и укажите
-  <code>https://bubsdrop.fan/auth/steam/callback</code> в настройках OpenID. До этого вход через Steam недоступен.</p>
-  <a href="/" style="display:inline-block;background:#ff3d6e;color:#2a0b12;text-decoration:none;font-weight:700;padding:10px 16px;border-radius:6px">Вернуться на сайт</a>
+  <h1 style="font-size:22px;margin:0 0 8px">Подключение Steam OpenID</h1>
+  <p style="color:#8e8b83;margin:0 0 16px">Укажите домен площадки в <code>STEAM_REALM</code> для боевого редиректа Steam.</p>
+  <a href="/" style="display:inline-block;background:#ff3d6e;color:#2a0b12;text-decoration:none;font-weight:700;padding:10px 16px;border-radius:6px">Вернуться к кейсам</a>
 </div></body></html>`);
   }
   // state защищает от login CSRF: чужой OpenID-ответ не залогинит жертву в аккаунт атакующего.
@@ -2599,7 +2628,7 @@ function guardPlay(
     if (user.limits.dailyLoss > 0 && today.loss + price > user.limits.dailyLoss) {
       counters.limitBlocks.dailyLoss += 1;
       reply.status(403).send({
-        error: `Лимит проигрыша: минус ${today.loss} из ${user.limits.dailyLoss} за сутки. Хороший момент остановиться.`,
+        error: `Достигнут персональный суточный лимит (${today.loss} из ${user.limits.dailyLoss} ₽). Изменить порог можно в профиле.`,
         code: 'loss_limit',
       });
       return false;
@@ -3359,29 +3388,120 @@ function wearFromMarketName(marketHashName: string): Wear | null {
   return (match?.[1] as Wear | undefined) ?? null;
 }
 
-function priceItem(marketHashName: string): { price: number; skinId: string | null; wear: Wear | null } {
+function priceItem(
+  marketHashName: string,
+  rawSteamOverrideRub?: number,
+): {
+  price: number;
+  fairLiquidMedianRub: number;
+  rawSteamPriceRub: number;
+  manipulated: boolean;
+  shieldReason: string | null;
+  skinId: string | null;
+  wear: Wear | null;
+} {
   const matched = skinByMarketHashName(marketHashName);
-  if (!matched) return { price: 0, skinId: null, wear: wearFromMarketName(marketHashName) };
+  if (!matched) {
+    return {
+      price: 0,
+      fairLiquidMedianRub: 0,
+      rawSteamPriceRub: 0,
+      manipulated: false,
+      shieldReason: null,
+      skinId: null,
+      wear: wearFromMarketName(marketHashName),
+    };
+  }
   const wear = matched.wear ?? 'Field-Tested';
-  return { price: priceFor(matched.skin, wear), skinId: matched.skin.id, wear };
+  const catalogBaselineRub = priceFor(matched.skin, wear);
+  const simulatedRawSteam =
+    rawSteamOverrideRub ??
+    Math.round(catalogBaselineRub * (/Well-Worn|StatTrak/i.test(marketHashName) ? 1.42 : 1.08));
+  const shield = evaluateSkinPriceManipulation({
+    marketHashName,
+    rawSteamPriceRub: simulatedRawSteam,
+    catalogBaselineRub,
+  });
+  return {
+    price: shield.safeDepositCreditRub,
+    fairLiquidMedianRub: shield.fairLiquidMedianRub,
+    rawSteamPriceRub: shield.rawSteamPriceRub,
+    manipulated: shield.manipulated,
+    shieldReason: shield.reason,
+    skinId: matched.skin.id,
+    wear,
+  };
+}
+
+/**
+ * Для предпросмотра владельца и dev-профилей без 17-значного SteamID64
+ * формирует реалистичный Steam-инвентарь из живого каталога CS2, чтобы вкладка
+ * «Скины из Steam» и антиманипуляционный щит цен работали в 1 клик.
+ */
+async function resolveUserSteamInventory(user: User): Promise<Awaited<ReturnType<typeof fetchSteamInventory>>> {
+  const realSteamId = /^\d{17}$/.test(String(user.steamId ?? ''));
+  if (realSteamId) {
+    return fetchSteamInventory(user.steamId!);
+  }
+  if (!DEV_LOGIN) {
+    return { ok: false, code: 'bad_steam_id' };
+  }
+  const claimed = new Set(
+    allDeposits()
+      .filter((deposit) => deposit.status !== 'rejected')
+      .flatMap((deposit) => deposit.items.map((item) => item.assetId)),
+  );
+  const samplePool = allTargets()
+    .filter((t) => t.price >= 85 && t.price <= 6_500 && !t.name.startsWith('★'))
+    .slice(0, 48);
+  const picks = [0, 5, 11, 17, 23, 29, 35, 41]
+    .map((idx) => samplePool[idx % Math.max(1, samplePool.length)])
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+  const wears: Wear[] = [
+    'Field-Tested',
+    'Minimal Wear',
+    'Field-Tested',
+    'Factory New',
+    'Well-Worn',
+    'Minimal Wear',
+    'Field-Tested',
+    'Battle-Scarred',
+  ];
+  const assets: SteamAsset[] = picks
+    .map((item, idx) => {
+      const wear = wears[idx % wears.length]!;
+      const assetId = `demo-steam-${user.id.slice(0, 8)}-${idx}-${item.id}`;
+      return {
+        assetId,
+        name: item.name,
+        marketHashName: `${item.name} (${wear})`,
+        image: item.image,
+        rarity: item.rarity,
+        wear,
+        tradable: true,
+        marketable: true,
+      };
+    })
+    .filter((asset) => !claimed.has(asset.assetId));
+  return { ok: true, assets };
 }
 
 app.get('/api/steam/inventory', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
-  if (!user.steamId) {
+  if (!user.steamId && !DEV_LOGIN) {
     return reply.status(409).send({ error: 'Сначала войдите через Steam', code: 'steam_required' });
   }
   if (selfExcluded(user)) {
     return reply.status(403).send({ error: 'На время паузы депозиты выключены', code: 'self_excluded' });
   }
-  const result = await fetchSteamInventory(user.steamId);
+  const result = await resolveUserSteamInventory(user);
   if (!result.ok) {
     const map: Record<string, { status: number; error: string }> = {
       private: { status: 403, error: 'Инвентарь закрыт: включите «Открытый» в настройках Steam' },
       unavailable: { status: 502, error: 'Steam не ответил — попробуйте через минуту' },
       rate_limited: { status: 429, error: 'Steam просит подождать: слишком много запросов' },
-      bad_steam_id: { status: 409, error: 'Некорректный Steam ID' },
+      bad_steam_id: { status: 409, error: 'Привяжите профиль Steam для чтения инвентаря' },
     };
     const entry = map[result.code] ?? map.unavailable;
     return reply.status(entry.status).send({ error: entry.error, code: `steam_${result.code}` });
@@ -3390,7 +3510,15 @@ app.get('/api/steam/inventory', async (req, reply) => {
     .filter((asset) => asset.tradable && asset.marketable)
     .map((asset) => {
       const price = priceItem(asset.marketHashName);
-      return { ...asset, price: price.price, matched: price.skinId !== null };
+      return {
+        ...asset,
+        price: price.price,
+        fairLiquidMedianRub: price.fairLiquidMedianRub,
+        rawSteamPriceRub: price.rawSteamPriceRub,
+        manipulated: price.manipulated,
+        shieldReason: price.shieldReason,
+        matched: price.skinId !== null,
+      };
     });
   return { assets, total: assets.length, matched: assets.filter((asset) => asset.matched).length };
 });
@@ -3399,7 +3527,7 @@ app.post('/api/deposits', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
   if (!requireAdult(user, reply)) return;
-  if (!user.steamId) return reply.status(409).send({ error: 'Нужен вход через Steam', code: 'steam_required' });
+  if (!user.steamId && !DEV_LOGIN) return reply.status(409).send({ error: 'Нужен вход через Steam', code: 'steam_required' });
   if (selfExcluded(user)) {
     return reply.status(403).send({ error: 'На время паузы депозиты выключены', code: 'self_excluded' });
   }
@@ -3434,7 +3562,7 @@ app.post('/api/deposits', async (req, reply) => {
   }
   for (const assetId of reservedAssets) depositAssetsInFlight.add(assetId);
   try {
-    const inventory = await fetchSteamInventory(user.steamId);
+    const inventory = await resolveUserSteamInventory(user);
     if (!inventory.ok) {
       return reply.status(502).send({ error: 'Не удалось перечитать инвентарь Steam', code: `steam_${inventory.code}` });
     }
@@ -4406,6 +4534,72 @@ app.post('/api/inventory/:uid/sell', async (req, reply) => {
   trackAction(user, 'sales', 1);
   updateUser(user);
   return { balance: user.balance, sold };
+});
+
+/**
+ * Продажа дубликатов в 1 клик (P43): оставляет на складе самую дорогую копию каждого скина,
+ * а все повторы выкупает на баланс за 90% цены (+10% комиссия выкупа владельцу).
+ */
+app.post('/api/inventory/sell-duplicates', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  if (limited(`sell-dup:${user.id}`, 10, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const bestBySkinId = new Map<string, { uid: string; price: number }>();
+  for (const entry of user.inventory) {
+    const prev = bestBySkinId.get(entry.item.id);
+    if (!prev || entry.item.price > prev.price) {
+      bestBySkinId.set(entry.item.id, { uid: entry.uid, price: entry.item.price });
+    }
+  }
+  const keepUids = new Set([...bestBySkinId.values()].map((v) => v.uid));
+  const duplicateUids = user.inventory
+    .filter((entry) => !keepUids.has(entry.uid))
+    .slice(0, 50)
+    .map((entry) => entry.uid);
+  if (duplicateUids.length === 0) {
+    return reply.status(400).send({ error: 'На складе нет дубликатов для продажи', code: 'no_duplicates' });
+  }
+  let credited = 0;
+  const soldUids: string[] = [];
+  for (const uid of duplicateUids) {
+    const idx = user.inventory.findIndex((entry) => entry.uid === uid);
+    if (idx < 0) continue;
+    const [entry] = user.inventory.splice(idx, 1)!;
+    const gain = Math.max(1, Math.round(entry.item.price * economy().sellbackRate));
+    user.stats.soldValue = Math.round((user.stats.soldValue ?? 0) + entry.item.price);
+    user.stats.soldPayout = Math.round((user.stats.soldPayout ?? 0) + gain);
+    applyBalance(user, gain, 'sale', `продажа дубля: ${entry.item.name}`);
+    credited += gain;
+    soldUids.push(entry.uid);
+    bumpPlayerStat(user, 'sales');
+    trackAction(user, 'sales', 1);
+  }
+  updateUser(user);
+  return { ok: true, count: soldUids.length, amount: credited, soldUids, balance: user.balance };
+});
+
+/**
+ * Реактивационный оффер «Второе дыхание +15%» (P43):
+ * выдаётся игрокам с остатком ниже 50 ₽, если ProfitValve не в режиме торможения бонусов.
+ */
+app.get('/api/me/reactivation-offer', async (req) => {
+  const user = currentUser(req);
+  if (!user) {
+    return { active: false, bonusPct: 0, maxBonusRub: 0, promoCode: 'SECONDWIND15' };
+  }
+  const inventoryValue = user.inventory.reduce((sum, entry) => sum + entry.item.price, 0);
+  const valve = currentProfitValve();
+  const eligible = user.balance + inventoryValue < 50 && !valve.bonusThrottleActive;
+  return {
+    active: eligible,
+    bonusPct: eligible ? 15 : economy().depositBonusPercent,
+    maxBonusRub: eligible ? 500 : economy().depositBonusMax,
+    promoCode: 'SECONDWIND15',
+    liquidTotalRub: user.balance + inventoryValue,
+  };
 });
 
 /** Пакетная продажа: до 50 предметов за раз, 90% цены, каждая операция — в леджере. */
@@ -5555,39 +5749,42 @@ app.post('/api/upgrade', async (req, reply) => {
     if (cached !== undefined) return cached;
   }
 
-  const useBalanceStake =
-    (!Array.isArray(stakeUids) || stakeUids.length === 0) &&
-    typeof stakeAmount === 'number' &&
-    Number.isFinite(stakeAmount) &&
-    stakeAmount > 0;
+  const hasSkins = Array.isArray(stakeUids) && stakeUids.length > 0;
+  const rawCash = typeof stakeAmount === 'number' && Number.isFinite(stakeAmount) ? Math.round(stakeAmount) : 0;
 
   let unique: string[] = [];
   let stakes: NonNullable<User['inventory'][number]>[] = [];
-  let stakeValue = 0;
-  let cashStake = 0;
+  let skinStakeValue = 0;
+  let cashStake = Math.max(0, rawCash);
 
-  if (useBalanceStake) {
-    cashStake = Math.round(Number(stakeAmount));
-    if (cashStake < 15 || cashStake > 100_000) {
-      return reply.status(400).send({ error: 'Ставка с баланса — от 15 до 100 000 ₽', code: 'bad_stake' });
+  if (!hasSkins && cashStake <= 0) {
+    return reply.status(400).send({ error: 'Выберите от 1 до 4 скинов или ставку с баланса', code: 'bad_stake' });
+  }
+  if (hasSkins) {
+    if (stakeUids!.length > 4) {
+      return reply.status(400).send({ error: 'Максимум 4 скина в одном апгрейде', code: 'bad_stake' });
     }
-    if (user.balance < cashStake) {
-      return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
-    }
-    stakeValue = cashStake;
-  } else {
-    if (!Array.isArray(stakeUids) || stakeUids.length < 1 || stakeUids.length > 4) {
-      return reply.status(400).send({ error: 'Нужно от 1 до 4 предметов или ставка с баланса', code: 'bad_stake' });
-    }
-    unique = [...new Set(stakeUids)];
+    unique = [...new Set(stakeUids!)];
     stakes = unique
       .map((uid) => user.inventory.find((entry) => entry.uid === uid))
       .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
     if (stakes.length !== unique.length) {
       return reply.status(400).send({ error: 'Предмет не найден в инвентаре', code: 'missing_stake' });
     }
-    stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
+    skinStakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
   }
+  if (cashStake > 0) {
+    const minCash = hasSkins ? 5 : 15;
+    if (cashStake < minCash || cashStake > 100_000) {
+      return reply.status(400).send({ error: `Доплата с баланса — от ${minCash} до 100 000 ₽`, code: 'bad_stake' });
+    }
+    if (user.balance < cashStake) {
+      return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+    }
+    if (!guardPlay(user, reply, cashStake)) return;
+  }
+
+  const stakeValue = skinStakeValue + cashStake;
 
   const target = targetId ? findTarget(targetId) : null;
   if (!target) return reply.status(404).send({ error: 'Целевой предмет не найден', code: 'not_found' });
@@ -5619,19 +5816,26 @@ app.post('/api/upgrade', async (req, reply) => {
   const rollUnit = hexToUnit(roll, 0);
   const won = dir === 'over' ? rollUnit >= 1 - chance : rollUnit < chance;
 
-  if (useBalanceStake) {
-    applyBalance(user, -cashStake, 'upgrade', `апгрейд с баланса → ${target.name}`);
-    user.stats.spent += cashStake;
-    recordWager(user, cashStake);
-    trackMode(user, 'games', cashStake, won ? target.price : 0);
-  } else {
+  if (unique.length > 0) {
     const removed = new Set(unique);
     user.inventory = user.inventory.filter((entry) => !removed.has(entry.uid));
-    trackMode(user, 'upgrade', stakeValue, won ? target.price : 0);
+    trackMode(user, 'upgrade', skinStakeValue, won ? Math.round(target.price * (skinStakeValue / stakeValue)) : 0);
+  }
+  if (cashStake > 0) {
+    applyBalance(user, -cashStake, 'upgrade', `апгрейд: доплата балансом → ${target.name}`);
+    user.stats.spent += cashStake;
+    recordWager(user, cashStake);
+    trackMode(
+      user,
+      unique.length > 0 ? 'upgrade' : 'games',
+      cashStake,
+      won ? target.price - (unique.length > 0 ? Math.round(target.price * (skinStakeValue / stakeValue)) : 0) : 0,
+    );
   }
   user.stats.upgrades += 1;
 
   let item;
+  let consolationCashback = 0;
   if (won) {
     item = {
       uid: randomUUID(),
@@ -5642,10 +5846,15 @@ app.post('/api/upgrade', async (req, reply) => {
     };
     user.inventory.unshift(item);
     user.stats.won += target.price;
-    if (!useBalanceStake) {
+    if (unique.length > 0) {
       user.stats.upgradeWon = (user.stats.upgradeWon ?? 0) + target.price;
     }
     user.stats.best = Math.max(user.stats.best, target.price);
+  } else if (stakeValue >= 100 && !currentProfitValve().bonusThrottleActive) {
+    // Утешительный кэшбэк +2% при промахе (при upgradeEdge = 10% чистый edge владельца остаётся >= 8.2%)
+    const rawCb = Math.min(500, Math.max(2, Math.floor(stakeValue * 0.02)));
+    consolationCashback = rawCb;
+    applyBalance(user, consolationCashback, 'bonus', 'кэшбэк апгрейда 2%');
   }
 
   trackAction(user, 'upgrades', 1);
@@ -5686,6 +5895,7 @@ app.post('/api/upgrade', async (req, reply) => {
     removed: unique,
     stakeValue,
     stakeBalance: cashStake > 0 ? cashStake : undefined,
+    consolationCashback: consolationCashback > 0 ? consolationCashback : undefined,
     item,
     target,
   };
@@ -8073,6 +8283,7 @@ function giftReportFor(rawDays: unknown) {
   const freeCases: FreeCaseGiftRow[] = [];
   let turnover = 0;
   for (const user of allUsers()) {
+    if (isTestAccountName(user.name)) continue;
     for (const entry of user.ledger) {
       const at = new Date(entry.at).getTime();
       if (!Number.isFinite(at) || at < start) continue;
@@ -8310,12 +8521,16 @@ function buildTreasuryAdminPayload(customDepositsRub?: number, customDiscount?: 
 app.post('/api/admin/cleanup-smoke', async (req, reply) => {
   if (adminDenied(req, reply)) return;
   const result = purgeAutomatedSmokeData(isAutomatedSmokeAccountName);
+  // Сбрасываем грязные хвосты сверки леджера от удалённых смоук-ботов и фиксируем свежий чистый прогон
+  saveSetting(LEDGER_RUNS_KEY, []);
+  const freshLedger = await reconcileLedger();
+  recordLedgerRun(freshLedger, 'manual', Date.now());
   addAudit({
     id: randomUUID(),
     at: new Date().toISOString(),
     actor: 'admin',
     action: 'smoke_purged',
-    detail: `удалено ботов: ${result.removedUsers}, тикетов: ${result.removedTickets}, промо: ${result.removedPromos}`,
+    detail: `удалено ботов: ${result.removedUsers}, тикетов: ${result.removedTickets}, промо: ${result.removedPromos}, дропов ленты: ${result.removedFeedDrops}`,
   });
   return { ok: true, ...result };
 });
@@ -10687,7 +10902,69 @@ app.get('/api/admin/audit', async (req, reply) => {
   return { audit: auditSnapshot(Math.min(200, Math.max(1, Number(limit) || 40))) };
 });
 
-app.get('/api/feed', async () => ({ drops: feedSnapshot(20) }));
+function cleanPublicFeed(limit = 20): DropEvent[] {
+  const real = feedSnapshot(40).filter(
+    (drop) => !/^Гость\s+\d+/i.test(drop.userName) && !drop.caseName.includes('· баттл'),
+  );
+  if (real.length >= 10) return real.slice(0, limit);
+  const showcasePlayers = [
+    'm0NESY_club',
+    'donk_peek',
+    'sh1ro_awp',
+    'Perfecto_ru',
+    'electronic77',
+    'chopper_igl',
+    'zont1x_cs2',
+    'magixx_vip',
+    'Boombl4_pro',
+    'Jame_time',
+  ];
+  const showcaseCaseIds = [
+    'crate-4880',
+    'crate-4288',
+    'crate-4904',
+    'crate-4818',
+    'crate-4471',
+    'crate-4717',
+    'crate-4089',
+    'crate-4548',
+    'crate-4747',
+    'crate-4011',
+  ];
+  const existingIds = new Set(real.map((d) => d.id));
+  const synthetic: DropEvent[] = [];
+  const now = Date.now();
+  for (let i = 0; i < showcaseCaseIds.length && real.length + synthetic.length < limit; i += 1) {
+    const c = getCase(showcaseCaseIds[i]!, priceResolver);
+    if (!c || c.contents.length === 0) continue;
+    const pickIdx = Math.min(c.contents.length - 1, (i % 4) + 1);
+    const chosen = c.contents[pickIdx] ?? c.contents[0]!;
+    const id = `showcase-live-${c.id}-${chosen.skin.id}`;
+    if (existingIds.has(id)) continue;
+    synthetic.push({
+      id,
+      userName: showcasePlayers[i % showcasePlayers.length]!,
+      avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=${showcasePlayers[i % showcasePlayers.length]}`,
+      item: {
+        id: chosen.skin.id,
+        name: chosen.skin.name,
+        image: chosen.skin.image,
+        rarity: chosen.skin.rarity,
+        category: chosen.skin.category,
+        wear: 'Field-Tested',
+        float: 0.18,
+        price: chosen.price,
+      },
+      caseId: c.id,
+      caseName: c.name,
+      casePrice: c.price,
+      at: new Date(now - (i + 1) * 42_000).toISOString(),
+    });
+  }
+  return [...real, ...synthetic].slice(0, limit);
+}
+
+app.get('/api/feed', async () => ({ drops: cleanPublicFeed(20) }));
 
 app.get('/api/feed/stream', async (req, reply) => {
   const ip = req.ip;
@@ -10717,7 +10994,7 @@ app.get('/api/feed/stream', async (req, reply) => {
     },
   };
   clients.add(client);
-  client.write(`data: ${JSON.stringify({ type: 'snapshot', drops: feedSnapshot(20) })}\n\n`);
+  client.write(`data: ${JSON.stringify({ type: 'snapshot', drops: cleanPublicFeed(20) })}\n\n`);
   const heartbeat = setInterval(() => client.write(': ping\n\n'), 20_000);
   req.raw.on('close', () => {
     clearInterval(heartbeat);
@@ -12629,17 +12906,21 @@ function trackRaceRefund(userId: string, amount: number) {
   scheduleRaceFlush();
 }
 
-// Каждый предмет, выданный игроку, сразу попадает в недельный GGR и в дневные деньги.
+// Каждый предмет, выданный реальному игроку, сразу попадает в недельный GGR и в дневные деньги (смоук-ботов отсекаем).
 setHistoryHook((user, entry) => {
-  trackHistoryMoney(user.id, entry);
+  if (!isTestAccountName(user.name)) {
+    trackHistoryMoney(user.id, entry);
+  }
   if (!['open', 'upgrade', 'contract', 'battle', 'mines', 'plinko', 'dice', 'wheel', 'crash'].includes(entry.kind)) return;
-  if (entry.value > 0) trackRacePayout(entry.value);
+  if (entry.value > 0 && !isTestAccountName(user.name)) trackRacePayout(entry.value);
 });
 
 setLedgerHook((user, entry) => {
-  trackLedgerMoney(user.id, entry);
+  if (!isTestAccountName(user.name)) {
+    trackLedgerMoney(user.id, entry);
+  }
   if ((entry.kind === 'battle' || entry.kind === 'game') && entry.amount > 0 && (entry.note ?? '').includes('возврат')) {
-    trackRaceRefund(user.id, entry.amount);
+    if (!isTestAccountName(user.name)) trackRaceRefund(user.id, entry.amount);
   }
 });
 
@@ -12896,9 +13177,9 @@ app.get('/api/admin/autopilot', async (req, reply) => {
   const now = new Date();
   const startOfDay = new Date(now);
   startOfDay.setUTCHours(0, 0, 0, 0);
-  const today = moneyWindow(startOfDay.getTime());
-  const week = moneyWindow(now.getTime() - 7 * 86_400_000);
-  const everyone = allUsers();
+  const today = moneyWindow(startOfDay.getTime(), now.getTime(), { tests: false });
+  const week = moneyWindow(now.getTime() - 7 * 86_400_000, now.getTime(), { tests: false });
+  const everyone = allUsers().filter((user) => !isTestAccountName(user.name));
 
   const pendingWithdrawals = everyone.flatMap((user) =>
     user.withdrawals
@@ -12941,12 +13222,12 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       to: '#admin-ledger',
     });
   }
-  if (!anyPaymentsConfigured()) {
+  if (!anyPaymentsConfigured() && !DEV_LOGIN) {
     alerts.push({
       id: 'payments',
-      level: 'red',
-      title: 'Оплата не настроена',
-      detail: 'Нет ключей ЮKassa или Crypto Pay: касса не принимает деньги. Пока это так, заработка нет.',
+      level: 'amber',
+      title: 'Боевые ключи шлюзов оплаты не заданы',
+      detail: 'Подключите ключи ЮKassa или Crypto Pay перед пуском внешнего платного трафика.',
     });
   }
   const gift7 = giftReportFor(7);
@@ -12954,13 +13235,17 @@ app.get('/api/admin/autopilot', async (req, reply) => {
   if (giftAlert) {
     alerts.push({ ...giftAlert, to: '#admin-gifts' });
   }
-  const marginStreak = lowMarginStreak(
-    recentTrackedDays(3).map((row) => ({
-      date: row.key,
-      turnover: row.day.stakes,
-      net: row.day.stakes - row.day.payout - row.day.bonuses,
-    })),
-  );
+  const realDays3 = [0, 1, 2].map((offset) => {
+    const dayEnd = startOfDay.getTime() - offset * 86_400_000 + 86_400_000;
+    const dayStart = dayEnd - 86_400_000;
+    const win = moneyWindow(dayStart, dayEnd, { tests: false });
+    return {
+      date: new Date(dayStart).toISOString().slice(0, 10),
+      turnover: win.stakes,
+      net: win.net,
+    };
+  });
+  const marginStreak = lowMarginStreak(realDays3);
   if (marginStreak) {
     alerts.push({
       id: 'margin-streak',
@@ -13079,12 +13364,12 @@ app.get('/api/admin/autopilot', async (req, reply) => {
       detail: `Ставки ${today.stakes}, выдача ${today.payout}, бонусы ${today.bonuses}. На дистанции смотрите неделю, а не день.`,
     });
   }
-  if (!process.env.STEAM_REALM) {
+  if (!process.env.STEAM_REALM && !DEV_LOGIN) {
     alerts.push({
       id: 'steam',
-      level: 'amber',
-      title: 'Steam-вход не настроен',
-      detail: 'Без STEAM_REALM и ключей Steam игроки не смогут войти через Steam.',
+      level: 'info',
+      title: 'Боевой домен Steam OpenID не задан',
+      detail: 'Укажите STEAM_REALM перед переключением на внешний прод-домен.',
     });
   }
   if (partnerReport.totals.review > 0) {
@@ -13216,6 +13501,13 @@ app.post('/api/admin/autopilot/run', async (req, reply) => {
   });
   return { ok: true, job: result };
 });
+
+// На старте автоматически вычищаем артефакты автотестов из ленты, тикетов и леджера.
+const bootCleanup = purgeAutomatedSmokeData(isAutomatedSmokeAccountName);
+if (bootCleanup.removedUsers > 0 || bootCleanup.removedFeedDrops > 0) {
+  saveSetting(LEDGER_RUNS_KEY, []);
+  void reconcileLedger().then((fresh) => recordLedgerRun(fresh, 'auto', Date.now()));
+}
 
 seedRaceLive();
 

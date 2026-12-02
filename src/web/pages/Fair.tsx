@@ -21,11 +21,11 @@ u      = int(roll[0..8], 16) / 2^32
 u < chance -> желаемый предмет падает в инвентарь
 иначе      -> предметы из набора списываются`;
 
-const contractSnippet = (lowPercent: number, highPercent: number) => `roll   = HMAC_SHA256(serverSeed, clientSeed + ":" + nonce + ":contract:" + stakeValue)
+const contractSnippet = (_lowPercent: number, _highPercent: number) => `roll   = HMAC_SHA256(serverSeed, clientSeed + ":" + nonce + ":contract:" + stakeValue)
 u      = int(roll[0..8], 16) / 2^32
-factor = ${(lowPercent / 100).toFixed(2)} + ${((highPercent - lowPercent) / 100).toFixed(2)} * u   // ${lowPercent}–${highPercent}% от суммы набора, в среднем ${Math.round((lowPercent + highPercent) / 2)}%
-price  = round(stakeValue * factor)
-item   = ближайший предмет каталога к price`;
+ticket = clamp(floor(u * 100000) + 1, 1, 100000)   // шкала 1..100 000 билетов
+pool   = solveContractDistribution(stakeValue, 0.25x .. 4.0x, targetRtp)
+item   = слот пула крафта, чей диапазон [ticketFrom .. ticketTo] накрывает ticket`;
 
 const battleSnippet = `seed   = 32 случайных байта на баттл
 seedHash = SHA256(seed)            // публикуется при создании лобби

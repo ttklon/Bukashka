@@ -175,7 +175,63 @@ for (const [id, name, image, rarity, , , category] of raw.skins) {
   skinsById.set(id, { id, name, image, rarity: rarity as Rarity, category });
 }
 
-const accents = ['#ff3d9a', '#5ff2e0', '#ffb347', '#a06bff', '#4b69ff', '#eb4b4b'];
+const accents = ['#ff3d6e', '#5ff2e0', '#f2c14e', '#c8ff2e', '#4b69ff', '#ff8a3d'];
+
+/**
+ * Коммерческая стратификация 42 коллекций CS2 (P43):
+ * вместо 42 одинаковых сундуков по 90–150 ₽ выстраивается полноценная лестница чеков
+ * от бюджетных фарм-коллекций (49–160 ₽) и про-сборок среднего чека (280–790 ₽, без ширпотреба)
+ * до элитных ножевых/перчаточных VIP-синдикатов (1 200–3 600 ₽, шанс ★ до 6,7%).
+ * Математика `pickTier` в `provable.ts` автоматически нормирует веса присутствующих редкостей,
+ * поэтому Provably Fair на `/fair` и целевой RTP 85% совпадают бит-в-бит.
+ */
+const SIGNATURE_CASE_PROFILES: Record<string, { title: string; minTier?: 'Restricted' | 'Classified' }> = {
+  // Элитные VIP & Ножевые / Перчаточные Синдикаты (1 200 – 3 600 ₽)
+  'crate-4288': { title: '★ Перчаточный Синдикат VIP', minTier: 'Classified' },
+  'crate-4018': { title: '★ Охота на Бабочку VIP', minTier: 'Classified' },
+  'crate-4352': { title: '★ Гидра Хайролл · Изумруд', minTier: 'Classified' },
+  'crate-4003': { title: '★ Операция Браво · Огненный Змей', minTier: 'Classified' },
+  'crate-4880': { title: '★ Революция VIP · Порок & Амфибия', minTier: 'Classified' },
+  // Про-сборки среднего чека без армейского филлера (270 – 850 ₽)
+  'crate-4904': { title: 'Киловатт Про · Кукри & Поток', minTier: 'Restricted' },
+  'crate-4818': { title: 'Грёзы и Кошмары · Изумруд ★', minTier: 'Restricted' },
+  'crate-7007': { title: 'Лихорадка Про · AWP & AK-47', minTier: 'Restricted' },
+  'crate-7003': { title: 'Галерея Неон · Градиент ★', minTier: 'Restricted' },
+  'crate-4471': { title: 'Клатч Про · Перчатки Короля ★', minTier: 'Restricted' },
+  'crate-4717': { title: 'Сломанный Клык · Киберспорт', minTier: 'Restricted' },
+  'crate-4236': { title: 'Гамма Про · Керамбит Изумруд ★', minTier: 'Restricted' },
+  'crate-4403': { title: 'Спектр 2 Про · Бабочка Волны ★', minTier: 'Restricted' },
+  'crate-4598': { title: 'Призма Неон · Коготь ★', minTier: 'Restricted' },
+  // Узнаваемые русскоязычные коллекции CS2 (49 – 190 ₽)
+  'crate-4747': { title: 'Змеиный Укус · Перчатки ★' },
+  'crate-4846': { title: 'Отдача CS2 · Поток Информации' },
+  'crate-4089': { title: 'Хрома 2 · Керамбит Допплер' },
+  'crate-4011': { title: 'Феникс · AWP Азимов' },
+  'crate-4548': { title: 'Опасная Зона · AK-47 Азимов' },
+  'crate-4482': { title: 'Горизонт · Коготь & Стилет' },
+  'crate-4017': { title: 'Охотничий Арсенал · Вулкан' },
+  'crate-4698': { title: 'Разлом · Пустынный Повстанец' },
+  'crate-4620': { title: 'Расколотая Сеть · Скелетный Нож' },
+  'crate-4790': { title: 'Хищные Воды · Океанский Драйв' },
+  'crate-4669': { title: 'Юбилейный CS20 · Классический Нож' },
+  'crate-4695': { title: 'Призма 2 · Императрица & Маг-7' },
+  'crate-4281': { title: 'Гамма 2 · Автотроника' },
+  'crate-4351': { title: 'Спектр · Кровавый Спорт' },
+  'crate-4138': { title: 'Теневой Кейс · Тычковые Ножи' },
+  'crate-4091': { title: 'Фальшион · Аквамариновая Месть' },
+  'crate-4233': { title: 'Хрома 3 · Судный День' },
+  'crate-4061': { title: 'Хрома · Мраморный Градиент' },
+  'crate-4187': { title: 'Дикое Пламя · Топливный Инжектор' },
+  'crate-4186': { title: 'Револьверный Арсенал · Градиент' },
+  'crate-4001': { title: 'Оружейный Кейс CS · Поверхностная Закалка' },
+  'crate-4004': { title: 'Оружейный Кейс #2 · Кровавая Паутина' },
+  'crate-4010': { title: 'Оружейный Кейс #3 · USP-S Нержавейка' },
+  'crate-4029': { title: 'Авангард · Пустынный Повстанец' },
+  'crate-4009': { title: 'Зимнее Наступление · M4A4 Азимов' },
+  'crate-4002': { title: 'Киберспорт 2013 · M9 Ночь' },
+  'crate-4005': { title: 'Киберспорт Зима · Синий Ламинат' },
+  'crate-4019': { title: 'Киберспорт Лето · Ягуар' },
+};
 
 interface CaseRecord {
   id: string;
@@ -275,11 +331,26 @@ function assembleCase(
 }
 
 function buildCase([id, name, image, itemIds, , , released]: RawCase, index: number): CaseRecord {
-  const skins = itemIds.map((sid) => skinsById.get(sid)).filter((s): s is Skin => Boolean(s));
+  const allSkins = itemIds.map((sid) => skinsById.get(sid)).filter((s): s is Skin => Boolean(s));
+  const profile = SIGNATURE_CASE_PROFILES[id];
+  let skins = allSkins;
+  if (profile?.minTier === 'Classified') {
+    const elite = allSkins.filter((s) => {
+      const t = economyTier(s);
+      return t === 'Classified' || t === 'Covert' || t === 'Extraordinary' || t === 'Contraband';
+    });
+    if (elite.length >= 4) skins = elite;
+  } else if (profile?.minTier === 'Restricted') {
+    const pro = allSkins.filter((s) => {
+      const t = economyTier(s);
+      return t === 'Restricted' || t === 'Classified' || t === 'Covert' || t === 'Extraordinary' || t === 'Contraband';
+    });
+    if (pro.length >= 5) skins = pro;
+  }
   return assembleCase(
     {
       id,
-      name,
+      name: profile?.title ?? name,
       image,
       released,
       accent: accents[index % accents.length],

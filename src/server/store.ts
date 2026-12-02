@@ -984,6 +984,7 @@ export function purgeAutomatedSmokeData(isBotName: (name: string) => boolean): {
   removedUsers: number;
   removedTickets: number;
   removedPromos: number;
+  removedFeedDrops: number;
 } {
   const botIds = new Set<string>();
   for (const [id, u] of users.entries()) {
@@ -1011,13 +1012,22 @@ export function purgeAutomatedSmokeData(isBotName: (name: string) => boolean): {
       removedPromos += 1;
     }
   }
-  if (botIds.size > 0 || removedTickets > 0 || removedPromos > 0) {
+  let removedFeedDrops = 0;
+  for (let i = feed.length - 1; i >= 0; i -= 1) {
+    const drop = feed[i]!;
+    if (isBotName(drop.userName) || /^Гость\s+\d+/i.test(drop.userName) || drop.caseName.includes('· баттл')) {
+      feed.splice(i, 1);
+      removedFeedDrops += 1;
+    }
+  }
+  if (botIds.size > 0 || removedTickets > 0 || removedPromos > 0 || removedFeedDrops > 0) {
     flush();
   }
   return {
     removedUsers: botIds.size,
     removedTickets,
     removedPromos,
+    removedFeedDrops,
   };
 }
 

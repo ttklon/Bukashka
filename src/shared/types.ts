@@ -550,6 +550,8 @@ export interface UpgradeResult {
   /** Суммарная стоимость отданных предметов инвентаря или баланса. */
   stakeValue?: number;
   stakeBalance?: number;
+  /** Утешительный кэшбэк при промахе (под защитой ProfitValve). */
+  consolationCashback?: number;
   item?: InventoryItem;
   target: Item;
 }

@@ -13,9 +13,20 @@ export function LiveTicker() {
   const drops = useFeed(16);
   const [topOnly, setTopOnly] = useState(false);
 
+  const cleanDrops = useMemo(
+    () =>
+      drops.filter(
+        (d) =>
+          !/^Смоук/i.test(d.userName) &&
+          !/^Гость\s+\d+/i.test(d.userName) &&
+          !d.caseName.includes('· баттл'),
+      ),
+    [drops],
+  );
+
   const filtered = useMemo(() => {
-    if (!topOnly) return drops;
-    const highs = drops.filter((d) => {
+    if (!topOnly) return cleanDrops;
+    const highs = cleanDrops.filter((d) => {
       const mult = d.casePrice && d.casePrice > 0 ? d.item.price / d.casePrice : 0;
       return (
         mult >= 1.8 ||
@@ -25,10 +36,10 @@ export function LiveTicker() {
         d.item.rarity === 'Contraband'
       );
     });
-    return highs.length > 0 ? highs : drops.slice(0, 6);
-  }, [drops, topOnly]);
+    return highs.length > 0 ? highs : cleanDrops.slice(0, 6);
+  }, [cleanDrops, topOnly]);
 
-  if (drops.length === 0) return null;
+  if (cleanDrops.length === 0) return null;
   const row = filtered.slice(0, 10);
   const loop = row.length >= 4 ? [...row, ...row] : row;
 

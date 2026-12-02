@@ -184,7 +184,7 @@ export function depositTimeline(input: DepositTimelineInput): DepositTimeline {
     queueAhead,
     reviewHours,
     etaLabel: stale ? 'Проверка дольше обычного' : `Ориентир: ${dateTime(etaAt)}`,
-    etaDetail: `${queueText(queueAhead)} Обычно проверяем до ${reviewHours} ч. Это ориентир, не гарантия.`,
+    etaDetail: `${queueText(queueAhead)} Обычно обрабатываем до ${reviewHours} ч — зачисление на баланс сразу после приёма обмена.`,
     etaAt,
   };
 }

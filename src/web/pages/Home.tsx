@@ -288,20 +288,20 @@ export function Home() {
     const favorites = cases.filter((c) => favIds.has(c.id));
     const flash = take((c) => Boolean(c.flash));
     const custom = take((c) => c.custom === true);
+    const vipSyndicates = take((c) => c.price >= 250, 8);
     const knives = take(
       (c) =>
         (c.topItem?.price ?? 0) >= 1800 ||
-        c.price >= 240 ||
         /нож|перчат|karambit|doppler|butterfly|bayonet|shadow|dragon|gold|luxury/i.test(
           `${c.name} ${c.topItem?.name ?? ''}`,
         ),
       8,
     );
     const fast = take((c) => c.price <= 100, 8);
-    const arenaHits = take((c) => c.price > 100 && c.price < 260, 12);
+    const arenaHits = take((c) => c.price > 100 && c.price < 250, 12);
     const classic = take(() => true);
 
-    return { favorites, flash, custom, knives, fast, arenaHits, classic };
+    return { favorites, flash, custom, vipSyndicates, knives, fast, arenaHits, classic };
   }, [cases, isFiltering, favIds]);
 
   const clearFilters = () => {
@@ -480,6 +480,17 @@ export function Home() {
                 title="Авторские сборки BUBS"
                 accent="gold"
                 items={shelves.custom}
+              />
+            )}
+
+            {shelves.vipSyndicates.length > 0 && (
+              <CaseShelf
+                id="shelf-vip"
+                tag="Хайролл 250+ ₽ · без ширпотреба"
+                title="★ VIP Синдикаты и Про-сборки"
+                accent="gold"
+                items={shelves.vipSyndicates}
+                priority
               />
             )}
 

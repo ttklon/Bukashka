@@ -820,6 +820,45 @@ export function Inventory() {
               В Обменник CS2 →
             </Link>
           )}
+          {(() => {
+            const seen = new Set<string>();
+            let dupCount = 0;
+            let dupSale = 0;
+            const sorted = [...user.inventory].sort((a, b) => b.item.price - a.item.price);
+            for (const entry of sorted) {
+              if (seen.has(entry.item.id)) {
+                dupCount += 1;
+                dupSale += Math.max(1, Math.round(entry.item.price * economy.sellbackRate));
+              } else {
+                seen.add(entry.item.id);
+              }
+            }
+            if (dupCount === 0) return null;
+            return (
+              <button
+                type="button"
+                className="btn btnSm"
+                onClick={() => {
+                  void api
+                    .post<{ count: number; amount: number; soldUids: string[]; balance: number }>(
+                      '/api/inventory/sell-duplicates',
+                    )
+                    .then((res) => {
+                      setUser({
+                        ...user,
+                        balance: res.balance,
+                        inventory: user.inventory.filter((e) => !res.soldUids.includes(e.uid)),
+                      });
+                      toast(`Продано дублей: ${res.count} шт · +${money(res.amount)} ₽`, 'ok');
+                      void refresh();
+                    })
+                    .catch((err) => toast(err instanceof ApiError ? err.message : 'Не удалось продать дубли', 'error'));
+                }}
+              >
+                Продать дубли ({dupCount} · +{money(dupSale)} ₽)
+              </button>
+            );
+          })()}
           {user.inventory.some((e) => e.item.price < 150) && (
             <button
               className="btn btnSm"

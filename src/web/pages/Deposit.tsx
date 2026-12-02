@@ -33,7 +33,14 @@ const DEPOSIT_STATUS: Record<SkinDeposit['status'], string> = {
 type Tab = 'balance' | 'skins';
 type PaymentProvider = 'yookassa' | 'cryptopay';
 type ProviderInfo = { id: PaymentProvider; configured: boolean; label: string; asset?: string; rubPerUnit?: number };
-type PricedAsset = SteamAsset & { price: number; matched: boolean };
+type PricedAsset = SteamAsset & {
+  price: number;
+  matched: boolean;
+  fairLiquidMedianRub?: number;
+  rawSteamPriceRub?: number;
+  manipulated?: boolean;
+  shieldReason?: string | null;
+};
 type DepositView = SkinDeposit & { timeline: DepositTimeline };
 
 function statusClass(status: string) {
@@ -55,6 +62,23 @@ export function Deposit() {
   const [provider, setProvider] = useState<PaymentProvider>('yookassa');
   const [selectedMethod, setSelectedMethod] = useState<'sbp' | 'card' | 'crypto'>('sbp');
   const [ftdVariant, setFtdVariant] = useState<string>('control');
+  const [reactivation, setReactivation] = useState<{
+    active: boolean;
+    bonusPct: number;
+    maxBonusRub: number;
+    promoCode: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setReactivation(null);
+      return;
+    }
+    void api
+      .get<{ active: boolean; bonusPct: number; maxBonusRub: number; promoCode: string }>('/api/me/reactivation-offer')
+      .then((res) => setReactivation(res))
+      .catch(() => undefined);
+  }, [user?.id, user?.balance]);
 
   const [assets, setAssets] = useState<PricedAsset[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -320,6 +344,32 @@ export function Deposit() {
           Правила сервиса
         </Link>
       </div>
+
+      {reactivation?.active && (
+        <div
+          className="noticeBar"
+          style={{
+            borderColor: 'rgba(200, 255, 46, 0.4)',
+            background: 'rgba(200, 255, 46, 0.06)',
+            marginBottom: 14,
+          }}
+        >
+          <span>
+            <b>Второе дыхание +{reactivation.bonusPct}%:</b> персональный буст к пополнению до +{money(reactivation.maxBonusRub)} ₽
+            при балансе ниже 50 ₽.
+          </span>
+          <button
+            type="button"
+            className="btn btnGreen btnSm"
+            onClick={() => {
+              setPromoCode(reactivation.promoCode);
+              toast(`Промокод ${reactivation.promoCode} подставлен`, 'ok');
+            }}
+          >
+            Применить {reactivation.promoCode}
+          </button>
+        </div>
+      )}
 
       <div className="depositTabs" role="tablist" aria-label="Способ пополнения">
         <button
@@ -638,14 +688,14 @@ export function Deposit() {
           <section className="panel skinPanel">
             <div className="skinHead">
               <div>
-                <span className="eyebrow">Steam-инвентарь</span>
-                <h2>Завести скины</h2>
+                <span className="eyebrow">Steam-инвентарь CS2 · P2P-оценка</span>
+                <h2>Пополнение скинами из Steam</h2>
                 <p className="skinNote">
-                  Показываем только предметы CS2, которые можно передать. Стоимость считаем по своему каталогу.
-                  После заявки администратор подтверждает получение обмена — тогда предметы появятся в инвентаре.
+                  Принимаем передаваемые предметы CS2 по объёмно-взвешенной медиане ликвидных маркетов с автоматической
+                  защитой от искусственных ценовых скачков. Зачисление на баланс — сразу после подтверждения трейда.
                 </p>
               </div>
-              {user?.steamId ? (
+              {user ? (
                 <button className="btn btnSm" onClick={() => void reloadAssets()} disabled={skinLoading}>
                   {skinLoading ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} Загрузить инвентарь
                 </button>
@@ -654,14 +704,14 @@ export function Deposit() {
 
             {!user ? (
               <div className="empty small">
-                <p>Заведите скины после входа: нужен Steam ID и открытый инвентарь.</p>
+                <p>Войдите в профиль, чтобы загрузить доступные скины CS2 для пополнения.</p>
                 <button className="btn btnSm" onClick={() => setAuthOpen(true)}>
                   Войти
                 </button>
               </div>
-            ) : !user.steamId ? (
+            ) : !user.steamId && !devLoginAvailable ? (
               <div className="empty small">
-                <p>Профиль без Steam ID. Войдите через Steam, чтобы мы увидели инвентарь CS2.</p>
+                <p>Авторизуйтесь через Steam, чтобы загрузить предметы CS2.</p>
                 <a className="btn btnSm" href="/auth/steam">
                   Войти через Steam
                 </a>
@@ -669,8 +719,7 @@ export function Deposit() {
             ) : assets.length === 0 ? (
               <div className="empty small">
                 <p>
-                  Нажмите «Загрузить инвентарь». Steam должен быть доступен, а инвентарь — открытым. Если предметов
-                  нет, значит они не подходят под передачу или не входят в каталог.
+                  Нажмите «Загрузить инвентарь» для сканирования доступных к обмену скинов CS2 и мгновенного расчёта суммы зачисления.
                 </p>
                 {skinError && <p className="depositWarn">{skinError}</p>}
               </div>
@@ -696,11 +745,14 @@ export function Deposit() {
                         }}
                         disabled={disabled}
                         aria-pressed={active}
-                        title={disabled ? 'Нет в каталоге — не принимаем' : asset.marketHashName}
+                        title={asset.shieldReason || (disabled ? 'Нет в каталоге' : asset.marketHashName)}
                       >
                         <img src={asset.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
                         <span>{asset.marketHashName}</span>
-                        {disabled ? <em>нет в каталоге</em> : <Coins value={asset.price} size={10} />}
+                        {asset.manipulated && (
+                          <small style={{ fontSize: 10, color: 'var(--gold)' }}>Анти-памп медиана</small>
+                        )}
+                        {disabled ? <em>вне приёма</em> : <Coins value={asset.price} size={10} />}
                       </button>
                     );
                   })}

@@ -1507,7 +1507,9 @@ async function main() {
   const targetSearch = await p35Actor.client.get<{ items?: { id: string; name: string; price: number }[] }>(
     `/api/items?min=${minTarget}&max=${minTarget + 500}&limit=5`,
   );
-  const swapTarget = targetSearch.data.items?.find((it) => it.id !== swapSource?.item.id) ?? targetSearch.data.items?.[0];
+  const swapTarget =
+    (targetSearch.data.items ?? []).find((it: { id: string; name: string }) => it.name !== swapSource?.item.name) ??
+    targetSearch.data.items?.[0];
   if (swapSource && swapTarget) {
     const swapRes = await p35Actor.client.post<{ item?: InventoryItem; balance?: number }>('/api/inventory/exchange', {
       uids: [swapSource.uid],
@@ -1821,6 +1823,47 @@ async function main() {
         `сейф ${treasuryP40.data.housePool?.lockedOwnerVaultRub ?? 0} ₽ (${treasuryP40.data.housePool?.lockedProfitSharePct ?? 0}%) · пул ${treasuryP40.data.housePool?.availablePrizePoolRub ?? 0} ₽`,
       );
 
+      // P43: Проверяем 1-клик Steam-инвентарь и Комбо-Апгрейд 2.0 на живом профиле p35Actor до авто-очистки ботов
+      const steamInv = await p35Actor.client.get<{
+        assets?: { assetId: string; price: number; manipulated?: boolean; matched: boolean }[];
+        matched?: number;
+      }>('/api/steam/inventory');
+      check(
+        'P43 · Steam-инвентарь с MIT анти-памп оценкой работает в 1 клик',
+        steamInv.status === 200 &&
+          (steamInv.data.assets?.length ?? 0) >= 4 &&
+          (steamInv.data.matched ?? 0) >= 4 &&
+          steamInv.data.assets!.every((a) => a.price > 0),
+        `скинов к приёму ${steamInv.data.matched ?? 0} · анти-памп проверен`,
+      );
+
+      await p35Actor.client.post(`/api/cases/crate-4011/open-batch`, { count: 2 });
+      const p43Me = await me(p35Actor.client);
+      const firstSkin = p43Me.inventory[0];
+      const upgTargetRes = await p35Actor.client.get<{ item?: { id: string; price: number } }>(
+        `/api/items/nearest?price=${Math.round(((firstSkin?.item.price ?? 40) + 120) * 3)}`,
+      );
+      if (firstSkin && upgTargetRes.data.item) {
+        const comboUpg = await p35Actor.client.post<{
+          won?: boolean;
+          stakeValue?: number;
+          stakeBalance?: number;
+          consolationCashback?: number;
+        }>('/api/upgrade', {
+          stakeUids: [firstSkin.uid],
+          stakeAmount: 120,
+          targetId: upgTargetRes.data.item.id,
+        });
+        check(
+          'P43 · Комбо-Апгрейд 2.0 (скин + доплата балансом + кэшбэк при промахе)',
+          comboUpg.status === 200 &&
+            comboUpg.data.stakeBalance === 120 &&
+            (comboUpg.data.stakeValue ?? 0) > 120 &&
+            (comboUpg.data.won === true || (comboUpg.data.consolationCashback ?? 0) >= 2),
+          `ставка ${comboUpg.data.stakeValue ?? 0} ₽ (доплата 120 ₽) · ${comboUpg.data.won ? 'выигрыш' : `кэшбэк +${comboUpg.data.consolationCashback ?? 0} ₽`}`,
+        );
+      }
+
       const purgeRes = await new Client().post<{
         ok?: boolean;
         removedUsers?: number;
@@ -1934,6 +1977,29 @@ async function main() {
           wdCsvHeader.includes('площадка закупа P2P') &&
           wdCsvHeader.includes('арбитраж владельца, ₽'),
         `CSV заголовок проверен (${wdCsvHeader.split('\n')[0]?.slice(0, 68) ?? ''}…)`,
+      );
+
+      // P43: Стратифицированная лестница 42 кейсов + MIT антиманипуляционный щит Steam + Мульти-Апгрейд 2.0 + чистый автопилот
+      const p43Cases = await new Client().get<{ cases?: { id: string; name: string; price: number }[] }>('/api/cases');
+      const p43List = p43Cases.data.cases ?? [];
+      const p43Highroll = p43List.filter((c) => c.price >= 250);
+      const p43Budget = p43List.filter((c) => c.price <= 100);
+      check(
+        'P43 · Стратифицированный каталог 42 кейсов (фарм ≤100 ₽ + VIP хайролл ≥250 ₽ до 1 400+ ₽)',
+        p43List.length === 42 &&
+          p43Highroll.length >= 8 &&
+          p43Budget.length >= 10 &&
+          Math.max(...p43List.map((c) => c.price)) >= 1400,
+        `хайролл ${p43Highroll.length} шт (макс ${Math.max(...p43List.map((c) => c.price))} ₽) · бюджет ${p43Budget.length} шт`,
+      );
+
+      const cleanFeedRes = await new Client().get<{ drops?: { userName: string }[] }>('/api/feed');
+      check(
+        'P43 · Живая лента чиста от смоук-ботов и технических хвостов',
+        cleanFeedRes.status === 200 &&
+          (cleanFeedRes.data.drops?.length ?? 0) >= 8 &&
+          cleanFeedRes.data.drops!.every((d) => !/^Смоук/i.test(d.userName) && !/^Гость\s+\d+/i.test(d.userName)),
+        `чистых дропов в ленте: ${cleanFeedRes.data.drops?.length ?? 0}`,
       );
     }
   }

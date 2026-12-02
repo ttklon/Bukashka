@@ -5,12 +5,12 @@
  */
 
 export const CURRENCY = {
-  code: 'DRP',
+  code: 'RUB',
   name: '₽',
   one: '₽',
   few: '₽',
   many: '₽',
-  short: 'кап.',
+  short: '₽',
   perRub: 1,
 } as const;
 

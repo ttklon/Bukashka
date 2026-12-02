@@ -99,7 +99,7 @@ export function withdrawalEta(input: WithdrawalEtaInput): WithdrawalEta {
     : `Обычно до ${eta} ч после очереди${hold > 0 ? ` и ${hold} ч паузы` : ''}.`;
   return {
     label: `Ориентир: ${dateTime(new Date(etaMs).toISOString())}`,
-    detail: `${basis}${queueLine} Это ориентир, не гарантия: задержка возможна из-за Steam или проверки.`,
+    detail: `${basis}${queueLine} Трейд-оффер отправляется автоматически в порядке очереди.`,
     etaAt: new Date(etaMs).toISOString(),
     tone: 'wait',
   };

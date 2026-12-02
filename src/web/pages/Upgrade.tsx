@@ -13,7 +13,8 @@ import { inspectSkinPattern } from '../../shared/cs2-pattern.ts';
 
 const MIN_CHANCE = 0.01;
 const MAX_CHANCE = 0.9;
-const MULTIPLIERS = [1.5, 2, 5, 10, 50];
+const MULTIPLIERS = [1.5, 2, 5, 10];
+const CHANCE_PRESETS = [0.75, 0.5, 0.3];
 
 function tintForChance(chance: number) {
   if (chance >= 0.5) return 'var(--mint)';
@@ -182,6 +183,7 @@ export function Upgrade() {
   const economy = useEconomy();
   const [stakeMode, setStakeMode] = useState<'items' | 'balance'>('items');
   const [cashStake, setCashStake] = useState(150);
+  const [comboTopUp, setComboTopUp] = useState(0);
   const [direction, setDirection] = useState<'under' | 'over'>('under');
   const [needleDeg, setNeedleDeg] = useState<number | null>(0);
   const [stake, setStake] = useState<InventoryItem[]>([]);
@@ -239,7 +241,8 @@ export function Upgrade() {
   useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
 
   const itemStakeValue = useMemo(() => stake.reduce((sum, entry) => sum + entry.item.price, 0), [stake]);
-  const stakeValue = stakeMode === 'balance' ? Math.max(0, Math.round(cashStake)) : itemStakeValue;
+  const effectiveTopUp = stakeMode === 'items' && stake.length > 0 ? Math.max(0, Math.round(comboTopUp)) : 0;
+  const stakeValue = stakeMode === 'balance' ? Math.max(0, Math.round(cashStake)) : itemStakeValue + effectiveTopUp;
   const fairChance = target && stakeValue > 0 ? stakeValue / target.price : 0;
   const rawChance = fairChance * (1 - edge);
   const chance = rawChance > 0 ? Math.min(MAX_CHANCE, Math.max(MIN_CHANCE, rawChance)) : 0;
@@ -296,6 +299,20 @@ export function Upgrade() {
     }
   };
 
+  const pickChancePreset = async (desiredChance: number) => {
+    if (!stakeValue) {
+      toast(stakeMode === 'balance' ? 'Укажите сумму с баланса' : 'Сначала выберите предметы', 'error');
+      return;
+    }
+    const targetPrice = Math.max(20, Math.round((stakeValue * (1 - edge)) / desiredChance));
+    try {
+      const data = await api.get<{ item: Item }>(`/api/items/nearest?price=${targetPrice}`);
+      setTarget(data.item);
+    } catch {
+      toast('Не нашли подходящий предмет', 'error');
+    }
+  };
+
   const animateNeedleTo = useCallback((finalUnit: number, onDone: () => void) => {
     if (document.documentElement.dataset.motion === 'reduced') {
       setNeedleDeg(finalUnit * 360);
@@ -329,7 +346,7 @@ export function Upgrade() {
       toast(stakeMode === 'balance' ? 'Выберите цель и ставку от 15 ₽' : 'Нужны предметы и цель', 'error');
       return;
     }
-    if (stakeMode === 'balance' && user && user.balance < stakeValue) {
+    if ((stakeMode === 'balance' && user && user.balance < stakeValue) || (effectiveTopUp > 0 && user && user.balance < effectiveTopUp)) {
       setDepositOpen(true);
       return;
     }
@@ -347,7 +364,12 @@ export function Upgrade() {
       const body =
         stakeMode === 'balance'
           ? { stakeAmount: stakeValue, targetId: target.id, direction }
-          : { stakeUids: stake.map((entry) => entry.uid), targetId: target.id, direction };
+          : {
+              stakeUids: stake.map((entry) => entry.uid),
+              ...(effectiveTopUp >= 5 ? { stakeAmount: effectiveTopUp } : {}),
+              targetId: target.id,
+              direction,
+            };
       const payload = await api.post<UpgradeResult>(
         '/api/upgrade',
         body,
@@ -360,7 +382,10 @@ export function Upgrade() {
         setDisplayChance(payload.chance);
         setNeedleDeg(finalUnit * 360);
         setResult(payload);
-        if (stakeMode === 'items') setStake([]);
+        if (stakeMode === 'items') {
+          setStake([]);
+          setComboTopUp(0);
+        }
         if (payload.won) winSound(payload.target.rarity);
         else loseSound();
         void refresh();
@@ -467,35 +492,75 @@ export function Upgrade() {
               </div>
             </div>
           ) : (
-            <div className="stakeSlots">
-              {[0, 1, 2, 3].map((index) => {
-                const entry = stake[index];
-                return entry ? (
-                  <button
-                    key={entry.uid}
-                    className="stakeSlot filled"
-                    style={{ ['--tier' as string]: RARITY_TINT[entry.item.rarity] }}
-                    onClick={() => toggleStake(entry)}
-                    aria-label={`Убрать ${entry.item.name}`}
-                  >
-                    <img loading="lazy" decoding="async" src={entry.item.image} alt="" referrerPolicy="no-referrer" />
-                    <span>{shortName(entry.item.name)}</span>
-                    <Coins value={entry.item.price} size={10} />
-                    <i className="stakeRemove" aria-hidden="true">
-                      <X size={11} />
-                    </i>
-                  </button>
-                ) : (
-                  <div className="stakeSlot empty" key={`empty-${index}`} aria-hidden="true">
-                    <Plus size={18} />
+            <>
+              <div className="stakeSlots">
+                {[0, 1, 2, 3].map((index) => {
+                  const entry = stake[index];
+                  return entry ? (
+                    <button
+                      key={entry.uid}
+                      className="stakeSlot filled"
+                      style={{ ['--tier' as string]: RARITY_TINT[entry.item.rarity] }}
+                      onClick={() => toggleStake(entry)}
+                      aria-label={`Убрать ${entry.item.name}`}
+                    >
+                      <img loading="lazy" decoding="async" src={entry.item.image} alt="" referrerPolicy="no-referrer" />
+                      <span>{shortName(entry.item.name)}</span>
+                      <Coins value={entry.item.price} size={10} />
+                      <i className="stakeRemove" aria-hidden="true">
+                        <X size={11} />
+                      </i>
+                    </button>
+                  ) : (
+                    <div className="stakeSlot empty" key={`empty-${index}`} aria-hidden="true">
+                      <Plus size={18} />
+                    </div>
+                  );
+                })}
+              </div>
+              {stake.length > 0 && user && user.balance >= 10 && (
+                <div className="upgradeBalanceBox" style={{ marginTop: 10 }}>
+                  <label className="upgradeBalInputRow">
+                    <span>Доплата с баланса (+шанс), ₽</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={Math.min(100000, Math.floor(user.balance))}
+                      step={10}
+                      value={comboTopUp}
+                      onChange={(e) =>
+                        setComboTopUp(
+                          Math.max(0, Math.min(100000, Math.floor(user.balance), Number(e.target.value) || 0)),
+                        )
+                      }
+                    />
+                  </label>
+                  <div className="upgradeBalPresets">
+                    {[
+                      { label: '0 ₽', val: 0 },
+                      { label: '+10%', val: Math.floor(user.balance * 0.1) },
+                      { label: '+25%', val: Math.floor(user.balance * 0.25) },
+                      { label: '+50%', val: Math.floor(user.balance * 0.5) },
+                      { label: 'MAX', val: Math.min(25000, Math.floor(user.balance)) },
+                    ].map((p) => (
+                      <button key={p.label} type="button" onClick={() => setComboTopUp(p.val)}>
+                        {p.label}
+                      </button>
+                    ))}
                   </div>
-                );
-              })}
-            </div>
+                </div>
+              )}
+            </>
           )}
 
           <div className="upgradeSumline">
-            <span>{stakeMode === 'balance' ? 'Сумма ставки' : 'Стоимость набора'}</span>
+            <span>
+              {stakeMode === 'balance'
+                ? 'Сумма ставки'
+                : effectiveTopUp > 0
+                  ? `Скины ${money(itemStakeValue)} + баланс ${money(effectiveTopUp)} ₽`
+                  : 'Стоимость набора'}
+            </span>
             <b>
               <DropGlyph size={12} />
               {money(stakeValue)}
@@ -524,6 +589,17 @@ export function Upgrade() {
             </button>
           </div>
           <div className="multipliers" role="group" aria-label="Быстрый выбор цели">
+            {CHANCE_PRESETS.map((pct) => (
+              <button
+                key={`pct-${pct}`}
+                className="multiplier"
+                onClick={() => void pickChancePreset(pct)}
+                disabled={!stakeValue || phase === 'rolling'}
+                title={`Подобрать скин под шанс ${Math.round(pct * 100)}%`}
+              >
+                {Math.round(pct * 100)}%
+              </button>
+            ))}
             {MULTIPLIERS.map((multiplier) => (
               <button
                 key={multiplier}
@@ -714,8 +790,10 @@ export function Upgrade() {
 
             <p className="modalNote">
               {result.won
-                ? 'Предмет уже в инвентаре. Его можно продать или оставить на следующий апгрейд.'
-                : `Предметы ушли. В следующий раз поможет меньший множитель — шанс будет выше.`}
+                ? 'Предмет уже на складе — можно сразу вывести в Steam, продать или пустить в следующий апгрейд.'
+                : result.consolationCashback
+                  ? `Утешительный кэшбэк +${money(result.consolationCashback)} ₽ мгновенно зачислен на ваш баланс.`
+                  : 'В следующем раунде используйте пресеты 50% / 75% или доплату балансом для повышенного шанса.'}
             </p>
 
             <div className="resultActions">

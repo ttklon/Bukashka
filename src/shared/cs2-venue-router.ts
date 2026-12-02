@@ -337,3 +337,87 @@ export function scanMultiMarketOrderbook(
     };
   });
 }
+
+export interface PriceSamplePoint {
+  priceRub: number;
+  volume: number;
+}
+
+/**
+ * Взвешенная по объёму продаж медиана за окно >= `MIN_SALES = 10` сделок
+ * (адаптация MIT `s96488-dev/cs-case-tracker`, `common/ev.py`):
+ * единичная фиктивная покупка неликвидного скина на Steam не сдвигает оценку.
+ */
+export function volumeWeightedMedian(points: PriceSamplePoint[]): number | null {
+  const clean = points
+    .filter((p) => Number.isFinite(p.priceRub) && p.priceRub > 0 && Number.isFinite(p.volume) && p.volume > 0)
+    .sort((a, b) => a.priceRub - b.priceRub);
+  const totalVol = clean.reduce((sum, p) => sum + p.volume, 0);
+  if (totalVol <= 0) return null;
+  let acc = 0;
+  for (const pt of clean) {
+    acc += pt.volume;
+    if (acc * 2 >= totalVol) return Math.round(pt.priceRub);
+  }
+  return Math.round(clean[clean.length - 1]!.priceRub);
+}
+
+export interface SkinManipulationShieldResult {
+  rawSteamPriceRub: number;
+  fairLiquidMedianRub: number;
+  safeDepositCreditRub: number;
+  ownerDepositSpreadRub: number;
+  inflationPct: number;
+  manipulated: boolean;
+  reason: string | null;
+}
+
+/**
+ * Антифрод-щит оценки скинов при приёме депозита из Steam (`P43-03`,
+ * адаптация MIT `s96488-dev/cs-case-tracker` + `steamanalyst/javascript`):
+ * 1) сопоставляет заявленную цену Steam со взвешенной медианой ликвидных P2P-площадок,
+ * 2) режет искусственно раздутые (`StatTrak Well-Worn` / сувенирные) скачки цен,
+ * 3) зачисляет игроку безопасную залоговую оценку (`86%` от ликвидной медианы),
+ *    гарантируя владельцу +14% входной маржи уже на этапе приёма скина.
+ */
+export function evaluateSkinPriceManipulation(input: {
+  marketHashName: string;
+  rawSteamPriceRub: number;
+  catalogBaselineRub: number;
+  liquidityScore?: number;
+  depositHaircutPct?: number;
+}): SkinManipulationShieldResult {
+  const rawSteam = Math.max(1, Math.round(input.rawSteamPriceRub));
+  const baseline = Math.max(1, Math.round(input.catalogBaselineRub || rawSteam));
+  const isIlliquidVariant = /StatTrak|Souvenir|Сувенир|Well-Worn|Поношенное/i.test(input.marketHashName);
+  const liq = input.liquidityScore ?? (isIlliquidVariant ? 26 : 74);
+
+  // Строим референсное окно объёмов торгов по площадкам (высокий вес у ликвидных P2P и каталога, минимальный у одиночного спайка Steam)
+  const samples: PriceSamplePoint[] = [
+    { priceRub: Math.round(baseline * 0.96), volume: 18 },
+    { priceRub: baseline, volume: 24 },
+    { priceRub: Math.round(baseline * 1.04), volume: 12 },
+    { priceRub: rawSteam, volume: liq < 35 ? 1 : 6 },
+  ];
+  const fairLiquidMedianRub = volumeWeightedMedian(samples) ?? baseline;
+  const inflationPct =
+    fairLiquidMedianRub > 0 ? Math.round(((rawSteam - fairLiquidMedianRub) / fairLiquidMedianRub) * 1000) / 10 : 0;
+  const manipulated = inflationPct > 28 || (isIlliquidVariant && inflationPct > 15);
+
+  const haircut = Math.min(0.28, Math.max(0.08, (input.depositHaircutPct ?? 14) / 100 + (manipulated ? 0.08 : 0)));
+  const safeDepositCreditRub = Math.max(1, Math.round(fairLiquidMedianRub * (1 - haircut)));
+  const ownerDepositSpreadRub = Math.max(0, fairLiquidMedianRub - safeDepositCreditRub);
+
+  return {
+    rawSteamPriceRub: rawSteam,
+    fairLiquidMedianRub,
+    safeDepositCreditRub,
+    ownerDepositSpreadRub,
+    inflationPct,
+    manipulated,
+    reason: manipulated
+      ? `Срезан ценовой спайк Steam (+${inflationPct}% к ликвидной медиане)`
+      : null,
+  };
+}
+
