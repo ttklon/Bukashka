@@ -7070,7 +7070,7 @@ app.get('/api/admin/economy', async (req, reply) => {
  * вне допустимого коридора (например, targetRtp = 90 вместо 0,90).
  */
 const ECONOMY_RANGES: Record<string, [number, number]> = {
-  targetRtp: [0.8, 1.05],
+  targetRtp: [0.8, MAX_CASE_RTP],
   sellbackRate: [0.5, 1],
   upgradeEdge: [0, 0.3],
   minesEdge: [0, 0.3],
