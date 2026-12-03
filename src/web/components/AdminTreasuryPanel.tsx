@@ -126,8 +126,8 @@ export function AdminTreasuryPanel({
   const [infDepositors, setInfDepositors] = useState(80);
   const [infAvgDep, setInfAvgDep] = useState(1500);
   const [infCpaFee, setInfCpaFee] = useState(25000);
-  const [infPromoPct, setInfPromoPct] = useState(15);
-  const [infRevSharePct, setInfRevSharePct] = useState(10);
+  const [infPromoPct] = useState(15);
+  const [infRevSharePct] = useState(10);
   const [infReport, setInfReport] = useState<InfluencerRoiResult | null>(null);
   const [infBusy, setInfBusy] = useState(false);
 

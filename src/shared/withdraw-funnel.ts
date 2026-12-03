@@ -56,8 +56,6 @@ export interface WithdrawFunnel {
   sellbackRate: number;
 }
 
-const sum = (values: number[]) => values.reduce((total, value) => total + (Number(value) || 0), 0);
-
 export function buildWithdrawFunnel(
   users: FunnelUserInput[],
   options: { minValue: number; sellbackRate: number; now?: number; days?: number },

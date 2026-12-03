@@ -5808,6 +5808,60 @@ button.adminRow.active {
   margin-block-start: 0.9rem;
 }
 
+/* ─────────────────── ответственная игра ─────────────────── */
+.respGamingSection {
+  margin-block-start: 0.9rem;
+}
+.respGamingGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0.6rem;
+}
+.respGamingCard {
+  padding: 0.8rem;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+.respGamingCard h3 {
+  font-size: 0.82rem;
+  font-weight: 600;
+  margin: 0 0 0.3rem;
+}
+.respGamingToday {
+  font-size: 0.7rem;
+  color: var(--muted);
+  margin: 0 0 0.5rem;
+}
+.respGamingRow {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.respGamingInput {
+  flex: 1;
+  min-width: 80px;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.75rem;
+}
+.respGamingDanger {
+  border-color: rgba(255, 61, 110, 0.3);
+}
+.respGamingDangerBtn {
+  color: #ff3d6e;
+  border-color: rgba(255, 61, 110, 0.4);
+}
+.respGamingErase {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
 .historyHint {
   font-size: 0.68rem;
   color: var(--muted);

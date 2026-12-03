@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, LogIn, PackageOpen, Plus, Send, Wallet, X } from 'lucide-react';
 import type { HistoryEntry, InventoryItem, Ticket, WithdrawalRequest } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
-import { money, RARITY_RU, RARITY_TINT, shortName, WEAR_RU, floatText } from '../lib/format.ts';
+import { money, RARITY_RU, RARITY_TINT, shortName } from '../lib/format.ts';
 import { Coins } from '../components/Coins.tsx';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
@@ -272,18 +272,11 @@ export function Inventory() {
 
   const excludedUntil = user?.limits.selfExclusionUntil ? new Date(user.limits.selfExclusionUntil) : null;
   const excluded = Boolean(excludedUntil && excludedUntil.getTime() > Date.now());
-  const [pauseAsk, setPauseAsk] = useState(false);
   const [limitsBusy, setLimitsBusy] = useState(false);
   const [today, setToday] = useState({ spent: 0, loss: 0 });
   const [eraseAsk, setEraseAsk] = useState(false);
   const [eraseConfirm, setEraseConfirm] = useState('');
   const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [ticketForm, setTicketForm] = useState(false);
-  const [tSubject, setTSubject] = useState('');
-  const [tText, setTText] = useState('');
-  const [activeTicket, setActiveTicket] = useState<string | null>(null);
-  const [replyText, setReplyText] = useState('');
-  const [ticketBusy, setTicketBusy] = useState(false);
 
   const loadLimits = useCallback(async () => {
     if (!user) return;
@@ -328,36 +321,6 @@ export function Inventory() {
     void loadTickets();
   }, [loadTickets]);
 
-  const createTicket = async () => {
-    setTicketBusy(true);
-    try {
-      const data = await api.post<{ ticket: Ticket }>('/api/support/tickets', { subject: tSubject, text: tText });
-      toast('Обращение создано — ответим в этом же окне', 'ok');
-      setTicketForm(false);
-      setTSubject('');
-      setTText('');
-      setActiveTicket(data.ticket.id);
-      void loadTickets();
-    } catch (error) {
-      toast(error instanceof ApiError ? error.message : 'Не удалось отправить', 'error');
-    } finally {
-      setTicketBusy(false);
-    }
-  };
-
-  const replyTicket = async (id: string) => {
-    setTicketBusy(true);
-    try {
-      await api.post(`/api/support/tickets/${id}/reply`, { text: replyText });
-      setReplyText('');
-      void loadTickets();
-    } catch (error) {
-      toast(error instanceof ApiError ? error.message : 'Не удалось ответить', 'error');
-    } finally {
-      setTicketBusy(false);
-    }
-  };
-
   const eraseAccount = async () => {
     setLimitsBusy(true);
     try {
@@ -377,7 +340,6 @@ export function Inventory() {
     try {
       await api.post('/api/me/self-exclusion', { hours });
       toast('Пауза включена. Игра и пополнения выключены до конца срока.', 'ok');
-      setPauseAsk(false);
       void refresh();
     } catch (error) {
       toast(error instanceof ApiError ? error.message : 'Не получилось', 'error');
@@ -1030,6 +992,101 @@ export function Inventory() {
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="section respGamingSection" aria-label="Ответственная игра">
+        <h2 className="sectionTitle">Ответственная игра</h2>
+        <div className="respGamingGrid">
+          <div className="respGamingCard">
+            <h3>Дневной бюджет</h3>
+            <p className="respGamingToday">Сегодня потрачено: {money(today.spent)} ₽</p>
+            <div className="respGamingRow">
+              <input
+                className="respGamingInput"
+                type="number"
+                min={0}
+                step={100}
+                placeholder="Лимит ₽"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const v = Number((e.target as HTMLInputElement).value);
+                    if (v >= 0) void saveLimit('dailySpend', v);
+                  }
+                }}
+              />
+              <button
+                className="btn btnSm"
+                disabled={limitsBusy}
+                onClick={() => {
+                  const el = document.querySelector<HTMLInputElement>('.respGamingInput[data-kind="spend"]');
+                  if (el) { const v = Number(el.value); if (v >= 0) void saveLimit('dailySpend', v); }
+                }}
+              >Сохранить</button>
+            </div>
+          </div>
+          <div className="respGamingCard">
+            <h3>Дневной порог убытка</h3>
+            <p className="respGamingToday">Сегодня потеряно: {money(today.loss)} ₽</p>
+            <div className="respGamingRow">
+              <input
+                className="respGamingInput"
+                data-kind="loss"
+                type="number"
+                min={0}
+                step={100}
+                placeholder="Порог ₽"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const v = Number((e.target as HTMLInputElement).value);
+                    if (v >= 0) void saveLimit('dailyLoss', v);
+                  }
+                }}
+              />
+              <button
+                className="btn btnSm"
+                disabled={limitsBusy}
+                onClick={() => {
+                  const el = document.querySelector<HTMLInputElement>('.respGamingInput[data-kind="loss"]');
+                  if (el) { const v = Number(el.value); if (v >= 0) void saveLimit('dailyLoss', v); }
+                }}
+              >Сохранить</button>
+            </div>
+          </div>
+          <div className="respGamingCard">
+            <h3>Пауза</h3>
+            <p className="respGamingToday">{excluded ? `Заморожено до ${excludedUntil?.toLocaleDateString('ru-RU')}` : 'Игра активна'}</p>
+            {!excluded && (
+              <div className="respGamingRow">
+                <button className="btn btnSm" disabled={limitsBusy} onClick={() => void startPause(24)}>24 часа</button>
+                <button className="btn btnSm" disabled={limitsBusy} onClick={() => void startPause(72)}>3 дня</button>
+                <button className="btn btnSm" disabled={limitsBusy} onClick={() => void startPause(168)}>7 дней</button>
+              </div>
+            )}
+          </div>
+          <div className="respGamingCard respGamingDanger">
+            <h3>Удаление данных</h3>
+            <p className="respGamingToday">Полное стирание профиля и инвентаря</p>
+            {!eraseAsk ? (
+              <button className="btn btnSm respGamingDangerBtn" onClick={() => setEraseAsk(true)}>Удалить аккаунт</button>
+            ) : (
+              <div className="respGamingErase">
+                <input
+                  className="respGamingInput"
+                  type="text"
+                  placeholder="Напишите УДАЛИТЬ"
+                  value={eraseConfirm}
+                  onChange={(e) => setEraseConfirm(e.target.value)}
+                />
+                <button
+                  className="btn btnSm respGamingDangerBtn"
+                  disabled={limitsBusy || eraseConfirm !== 'УДАЛИТЬ'}
+                  onClick={() => void eraseAccount()}
+                >Подтвердить</button>
+                <button className="btn btnSm" onClick={() => { setEraseAsk(false); setEraseConfirm(''); }}>Отмена</button>
+              </div>
+            )}
+          </div>
+        </div>
       </section>
 
       <section className="section">

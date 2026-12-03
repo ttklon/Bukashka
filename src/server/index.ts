@@ -15,13 +15,10 @@ import type {
   CrashResult,
   DepositItem,
   DropEvent,
-  HistoryEntry,
   InventoryItem,
   Item,
-  NotificationItem,
   OpenResult,
   PlayMode,
-  Ticket,
   SteamAsset,
   ReferralPayout,
   UpgradeResult,
@@ -31,7 +28,6 @@ import type {
   WithdrawalStatus,
   CaseStat,
   FairReceipt,
-  DepositIntent,
   DepositStage,
   SkinDeposit,
 } from '../shared/types.ts';
@@ -93,12 +89,11 @@ import {
   runMonteCarloTreasuryAudit,
 } from '../shared/wholesale-pricer.ts';
 import { evaluateEventPass } from '../shared/event-pass.ts';
-import { csvCell, csvText } from '../shared/csv.ts';
+import { csvText } from '../shared/csv.ts';
 import type { PublicProfileView } from '../shared/public-profile.ts';
 import type { PublicStatus, ServiceComponent } from '../shared/status.ts';
 import { canTransitionWithdrawal, holdReasonView, normalizeHoldReason } from '../shared/withdrawals.ts';
 import {
-  summarizeBundle,
   withdrawalItemCount,
   withdrawalItems,
   withdrawalTitle,
@@ -138,7 +133,6 @@ import {
 } from '../shared/contract-solver.ts';
 import { evaluateBoundedPoolTelemetry, type BoundedPoolTelemetryReport } from '../shared/lmsr-pool-controller.ts';
 import {
-  DEFAULT_AUTO_WITHDRAW_CONFIG,
   evaluateAutoWithdrawDispatch,
   normalizeAutoWithdrawConfig,
   type AutoWithdrawConfig,
@@ -201,7 +195,6 @@ import {
   type QuestMetric,
 } from '../shared/rewards.ts';
 import {
-  contractFactor,
   UPGRADE_MAX_CHANCE,
   UPGRADE_MIN_CHANCE,
   upgradeChance,
@@ -249,7 +242,6 @@ import {
   invoiceFor,
   inventoryItemByUid,
   saveBattle,
-  saveDeposit,
   saveDepositDecision,
   recordDepositIntent,
   allDepositIntents,
@@ -493,7 +485,6 @@ const STEAM_STATE_COOKIE = 'bubs_oid_state';
 const REF_COOKIE = 'bubs_ref';
 const REF_SOURCE_COOKIE = 'bubs_ref_src';
 const TRADE_URL_RE = /^https:\/\/steamcommunity\.com\/tradeoffer\/new\/\?partner=\d+&token=[A-Za-z0-9_-]{6,12}$/;
-const DEV = process.env.NODE_ENV !== 'production';
 
 /* ─────────────────────────── экономика владельца ─────────────────────────── */
 
@@ -2669,10 +2660,6 @@ function dayTotals(user: User): DayTotals {
     }
   }
   return { spent, loss: Math.max(0, -net) };
-}
-
-function spentToday(user: User): number {
-  return dayTotals(user).spent;
 }
 
 /** Действия с деньгами и инвентарём доступны только после подтверждения 18+. */
@@ -4927,11 +4914,6 @@ function isActiveWithdrawal(request: { status: WithdrawalStatus }): boolean {
 
 function activeWithdrawals(user: User): number {
   return user.withdrawals.filter(isActiveWithdrawal).length;
-}
-
-function historyFor(user: User, entry: HistoryEntry) {
-  addHistory(user, entry);
-  updateUser(user);
 }
 
 function returnWithdrawalItem(user: User, request: ActiveWithdrawal) {

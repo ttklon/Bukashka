@@ -313,10 +313,6 @@ export function Profile() {
   const facts = data?.facts;
   const unlocked = data?.unlocked ?? 0;
   const total = data?.total ?? 0;
-  // Проданный предмет уже учтён в stats.won по полной цене, но на баланс пришло
-  // только soldPayout. Итог считаем по факту, иначе профиль завышает результат.
-  const realized = user.stats.won - (user.stats.soldValue ?? 0) + (user.stats.soldPayout ?? 0);
-  const realizedNet = realized - user.stats.spent;
 
   return (
     <div className="container page profilePage">

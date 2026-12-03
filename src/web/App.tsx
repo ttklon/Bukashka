@@ -1,10 +1,10 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Backpack, Bell, Boxes, ChevronDown, Crown, Flame, Gamepad2, Layers, LogIn, Plus, Search, Settings, ShieldCheck, Swords, Trophy, Volume2, VolumeX, X } from 'lucide-react';
+import { Backpack, Bell, Boxes, ChevronDown, Crown, Gamepad2, LogIn, Plus, Search, Settings, Swords, Trophy, Volume2, VolumeX, X } from 'lucide-react';
 import { Link, navigate, usePath } from './lib/router.tsx';
 import { money, shortName, RARITY_TINT } from './lib/format.ts';
 import { api, ApiError } from './lib/api.ts';
 import { useApp } from './state.tsx';
-import { Coins, DropGlyph } from './components/Coins.tsx';
+import { DropGlyph } from './components/Coins.tsx';
 import type { CaseSummary, Item, NotificationItem } from '../shared/types.ts';
 import { computeTieredDepositBonus } from '../shared/promos.ts';
 import { useCountUp } from './lib/useCountUp.ts';

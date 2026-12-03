@@ -249,8 +249,6 @@ const SOURCE_LABEL: Record<CaseHealthRow['source'], string> = {
   catalog: 'каталог',
 };
 
-const EMPTY_FORM = { name: '', price: '', selected: [] as CustomItem[] };
-
 export function AdminCases({ token }: { token: string }) {
   const { toast } = useApp();
   const [data, setData] = useState<CaseHealthPayload | null>(null);

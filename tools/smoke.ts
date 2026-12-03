@@ -2043,13 +2043,15 @@ async function main() {
       const p43List = p43Cases.data.cases ?? [];
       const p43Highroll = p43List.filter((c) => c.price >= 250);
       const p43Budget = p43List.filter((c) => c.price <= 100);
+      const p43Mid = p43List.filter((c) => c.price > 150 && c.price <= 500);
       check(
-        'P43 · Стратифицированный каталог 42 кейсов (фарм ≤100 ₽ + VIP хайролл ≥250 ₽ до 1 400+ ₽)',
+        'P43 · Стратифицированный каталог 42 кейсов (фарм ≤100 ₽ + средний 150–500 ₽ + VIP хайролл ≥1 400 ₽)',
         p43List.length === 42 &&
           p43Highroll.length >= 8 &&
-          p43Budget.length >= 10 &&
+          p43Budget.length >= 8 &&
+          p43Mid.length >= 8 &&
           Math.max(...p43List.map((c) => c.price)) >= 1400,
-        `хайролл ${p43Highroll.length} шт (макс ${Math.max(...p43List.map((c) => c.price))} ₽) · бюджет ${p43Budget.length} шт`,
+        `хайролл ${p43Highroll.length} шт (макс ${Math.max(...p43List.map((c) => c.price))} ₽) · средний ${p43Mid.length} шт · бюджет ${p43Budget.length} шт`,
       );
 
       const cleanFeedRes = await new Client().get<{ drops?: { userName: string }[] }>('/api/feed');

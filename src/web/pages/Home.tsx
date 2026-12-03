@@ -6,13 +6,9 @@ import {
   Eye,
   Flame,
   Gift,
-  Layers,
   Search,
-  Sparkles,
   Star,
-  Swords,
   Ticket,
-  TrendingUp,
   Trophy,
   X,
 } from 'lucide-react';

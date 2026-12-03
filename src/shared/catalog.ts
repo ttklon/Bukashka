@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { CaseDetails, CaseItem, CaseSummary, Item, Rarity, Skin, Wear } from './types.ts';
 import { stableUnit } from './rng.ts';
-import { pickCaseItem, TIER_WEIGHTS, WEARS, wearFromFloat } from './provable.ts';
+import { pickCaseItem, TIER_WEIGHTS, wearFromFloat } from './provable.ts';
 import { projectTicketRanges } from './round-math.ts';
 import { wilsonInterval } from './stats.ts';
 import { evaluateSkinWearValuation } from './wear-ev.ts';
@@ -227,7 +227,7 @@ const accents = ['#ff3d6e', '#5ff2e0', '#f2c14e', '#c8ff2e', '#4b69ff', '#ff8a3d
  */
 const SIGNATURE_CASE_PROFILES: Record<
   string,
-  { title: string; minTier?: 'Restricted' | 'Classified'; maxTier?: 'Covert' }
+  { title: string; minTier?: 'Restricted' | 'Classified'; maxTier?: 'Covert'; priceFloor?: number }
 > = {
   // Элитные VIP & Ножевые / Перчаточные Синдикаты (1 450 – 3 600 ₽)
   'crate-4288': { title: '★ Перчаточный Синдикат VIP', minTier: 'Classified' },
@@ -247,33 +247,33 @@ const SIGNATURE_CASE_PROFILES: Record<
   'crate-4598': { title: 'Призма Неон · Коготь ★', minTier: 'Restricted' },
   // Узнаваемые русскоязычные коллекции CS2 с ★ ножами и перчатками (95 – 240 ₽)
   'crate-4747': { title: 'Змеиный Укус · Перчатки ★', minTier: 'Restricted' },
-  'crate-4846': { title: 'Отдача CS2 · Поток Информации', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4846': { title: 'Отдача CS2 Про · Поток Информации', minTier: 'Restricted', maxTier: 'Covert', priceFloor: 80 },
   'crate-4089': { title: 'Хрома 2 · Керамбит Допплер', minTier: 'Restricted' },
-  'crate-4011': { title: 'Феникс · AWP Азимов', maxTier: 'Covert' },
+  'crate-4011': { title: 'Феникс Про · AWP Азимов', maxTier: 'Covert', priceFloor: 80 },
   'crate-4548': { title: 'Опасная Зона · AK-47 Азимов', minTier: 'Restricted', maxTier: 'Covert' },
   'crate-4482': { title: 'Горизонт · Коготь & Стилет', minTier: 'Restricted' },
   'crate-4017': { title: 'Охотничий Арсенал · Вулкан', minTier: 'Restricted', maxTier: 'Covert' },
-  'crate-4698': { title: 'Разлом · Пустынный Повстанец', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4698': { title: 'Разлом Про · Пустынный Повстанец', minTier: 'Restricted', maxTier: 'Covert', priceFloor: 80 },
   'crate-4620': { title: 'Расколотая Сеть · Скелетный Нож', minTier: 'Restricted' },
-  'crate-4790': { title: 'Хищные Воды · Океанский Драйв', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4790': { title: 'Хищные Воды Про · Океанский Драйв', minTier: 'Restricted', maxTier: 'Covert', priceFloor: 80 },
   'crate-4669': { title: 'Юбилейный CS20 · Классический Нож', minTier: 'Restricted' },
-  'crate-4695': { title: 'Призма 2 · Императрица & Маг-7', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4695': { title: 'Призма 2 Про · Императрица & Маг-7', minTier: 'Restricted', maxTier: 'Covert', priceFloor: 80 },
   'crate-4281': { title: 'Гамма 2 · Автотроника', minTier: 'Restricted', maxTier: 'Covert' },
-  'crate-4351': { title: 'Спектр · Кровавый Спорт', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4351': { title: 'Спектр Про · Кровавый Спорт', minTier: 'Restricted', maxTier: 'Covert', priceFloor: 80 },
   'crate-4138': { title: 'Теневой Кейс · Тычковые Ножи', minTier: 'Restricted' },
   'crate-4091': { title: 'Фальшион · Аквамариновая Месть', minTier: 'Restricted' },
-  'crate-4233': { title: 'Хрома 3 · Судный День', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4233': { title: 'Хрома 3 Про · Судный День', minTier: 'Restricted', maxTier: 'Covert', priceFloor: 80 },
   'crate-4061': { title: 'Хрома · Мраморный Градиент', minTier: 'Restricted', maxTier: 'Covert' },
   'crate-4187': { title: 'Дикое Пламя · Топливный Инжектор', minTier: 'Restricted', maxTier: 'Covert' },
   'crate-4186': { title: 'Револьверный Арсенал · Градиент', minTier: 'Restricted', maxTier: 'Covert' },
   'crate-4001': { title: 'Оружейный Кейс CS · Поверхностная Закалка', minTier: 'Restricted', maxTier: 'Covert' },
   'crate-4004': { title: 'Оружейный Кейс #2 · Кровавая Паутина', minTier: 'Restricted' },
-  // Стартовые оружейные фарм-коллекции (40 – 60 ₽, быстрый первый спин)
+  // Стартовые оружейные фарм-коллекции (40 – 110 ₽, быстрый первый спин)
   'crate-4010': { title: 'Оружейный Фарм #3 · USP-S Нержавейка', maxTier: 'Covert' },
-  'crate-4029': { title: 'Авангард · Пустынный Повстанец' },
-  'crate-4009': { title: 'Зимний Фарм · M4A4 Азимов', maxTier: 'Covert' },
+  'crate-4029': { title: 'Авангард Про · Пустынный Повстанец', priceFloor: 80 },
+  'crate-4009': { title: 'Зимний Фарм Про · M4A4 Азимов', maxTier: 'Covert', priceFloor: 80 },
   'crate-4002': { title: 'Киберспорт Фарм · AWP БАХ', maxTier: 'Covert' },
-  'crate-4005': { title: 'Киберспорт Зима · AK-47 Ламинат', maxTier: 'Covert' },
+  'crate-4005': { title: 'Киберспорт Зима Про · AK-47 Ламинат', maxTier: 'Covert', priceFloor: 80 },
   'crate-4019': { title: 'Киберспорт Лето · AK-47 Ягуар', maxTier: 'Covert' },
 };
 
@@ -418,6 +418,15 @@ function buildCase([id, name, image, itemIds, , , released]: RawCase, index: num
     // держат доступную лестницу 45–180 ₽ как на топ-сайтах CS2.
     const farm = allSkins.filter((s) => economyTier(s) !== 'Extraordinary');
     if (farm.length >= 6) skins = farm;
+  }
+  // Ценовой пол: отсеиваем дешёвые скины, чтобы поднять EV в средний чек
+  // (150–400 ₽). Заполняет пробел между фарм-кейсами (≤100 ₽) и VIP-синдикатами.
+  if (profile?.priceFloor) {
+    const floor = profile.priceFloor;
+    const premium = skins.filter(
+      (s) => evaluateSkinWearValuation(s, priceFor).expectedRub >= floor,
+    );
+    if (premium.length >= 6) skins = premium;
   }
   return assembleCase(
     {

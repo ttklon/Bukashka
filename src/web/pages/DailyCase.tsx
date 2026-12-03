@@ -7,7 +7,6 @@ import {
   LogIn,
   PackageCheck,
   ShieldCheck,
-  Sparkles,
   Timer,
   Wallet,
 } from 'lucide-react';
@@ -16,7 +15,6 @@ import { api, ApiError } from '../lib/api.ts';
 import { money } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
-import { DropGlyph } from '../components/Coins.tsx';
 
 interface DailyTop {
   name: string;

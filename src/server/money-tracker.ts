@@ -175,7 +175,6 @@ export function recentTrackedDays(count: number): Array<{ key: string; day: Mone
 }
 
 export function trackedRange(fromMs: number, toMs: number) {
-  const from = new Date(fromMs);
   const startKey = dayKey(fromMs);
   const endKey = dayKey(toMs);
   let stakes = 0;

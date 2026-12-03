@@ -607,7 +607,6 @@ function DemoOverlay({
 /* ─────────────────────────── страница ─────────────────────────── */
 
 export function CasePage({ id }: { id: string }) {
-  const economy = useEconomy();
   const { user, requireUser, setDepositOpen, toast, reduceMotion } = useApp();
   const [data, setData] = useState<CaseDetails | null>(null);
   const [error, setError] = useState<string | null>(null);

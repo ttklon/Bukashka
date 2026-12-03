@@ -15,7 +15,6 @@ import { pickCaseItem } from '../src/shared/provable.ts';
 import {
   DEFAULT_ECONOMY,
   caseMargin,
-  casePriceOf,
   normalizeEconomyConfig,
   type EconomyConfig,
 } from '../src/shared/economy-config.ts';

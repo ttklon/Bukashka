@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Link2, Swords, Trophy } from 'lucide-react';
 import { BATTLE_RULE_META, battleReveal, normalizeBattleRule } from '../../shared/battle.ts';
-import type { Item } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
 import { money, RARITY_TINT, shortName } from '../lib/format.ts';
 import { Link } from '../lib/router.tsx';
