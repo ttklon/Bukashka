@@ -2060,6 +2060,45 @@ async function main() {
           cleanFeedRes.data.drops!.every((d) => !/^Смоук/i.test(d.userName) && !/^Гость\s+\d+/i.test(d.userName)),
         `чистых дропов в ленте: ${cleanFeedRes.data.drops?.length ?? 0}`,
       );
+
+      // P45: LMSR-телеметрия ограниченного пула и авто-диспетчер P2P-выводов
+      const rtpTelRes = await new Client().get<{
+        accountingSynced?: boolean;
+        solvencyMarginPct?: number;
+        modes?: { mode: string; status: string }[];
+        headline?: string;
+      }>('/api/admin/rtp-telemetry', { 'x-admin-token': ADMIN_TOKEN });
+      check(
+        'P45 · LMSR-телеметрия пула: 5 режимов Live RTP и сверка кассы',
+        rtpTelRes.status === 200 &&
+          rtpTelRes.data.accountingSynced === true &&
+          (rtpTelRes.data.modes?.length ?? 0) === 5 &&
+          Boolean(rtpTelRes.data.headline),
+        `сверка ${rtpTelRes.data.accountingSynced ? 'ok' : 'drift'} · режимов ${rtpTelRes.data.modes?.length ?? 0} · запас ${rtpTelRes.data.solvencyMarginPct}%`,
+      );
+
+      const autoWdRes = await new Client().get<{
+        config?: { enabled: boolean; maxAutoPriceRub: number };
+      }>('/api/admin/auto-withdraw', { 'x-admin-token': ADMIN_TOKEN });
+      check(
+        'P45 · Авто-диспетчер P2P-выводов: конфиг читается',
+        autoWdRes.status === 200 &&
+          autoWdRes.data.config?.enabled === true &&
+          (autoWdRes.data.config?.maxAutoPriceRub ?? 0) >= 100,
+        `лимит ${autoWdRes.data.config?.maxAutoPriceRub ?? '?'} ₽ · вкл ${autoWdRes.data.config?.enabled}`,
+      );
+
+      const arenaBattlesRes = await new Client().get<{
+        open?: { players?: { userId?: string }[]; rule?: string }[];
+      }>('/api/battles');
+      const arenaLobbies = (arenaBattlesRes.data.open ?? []).filter((b) =>
+        b.players?.some((p) => p.userId?.startsWith('bot:arena')),
+      );
+      check(
+        'P45 · Столы Арены 1×1: 4 живых лобби против ботов дома',
+        arenaBattlesRes.status === 200 && arenaLobbies.length >= 4,
+        `столов Арены: ${arenaLobbies.length} · правила: ${arenaLobbies.map((b) => b.rule).join(', ')}`,
+      );
     }
   }
 

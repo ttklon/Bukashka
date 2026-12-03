@@ -25389,6 +25389,46 @@ html[data-motion='reduced'] .gameHubCardVisual:hover .gameHubArt {
   border: 1px solid rgb(242 193 78 / 0.36);
 }
 
+.battleArenaChip {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.6rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #3ee07e;
+  background: rgb(62 224 126 / 0.12);
+  border: 1px solid rgb(62 224 126 / 0.34);
+}
+
+.battleCardArena {
+  border-color: rgb(62 224 126 / 0.28);
+  box-shadow: 0 0 0 1px rgb(62 224 126 / 0.08), 0 2px 8px rgb(0 0 0 / 0.22);
+}
+
+.treasuryShieldPill.isSynced {
+  color: #3ee07e;
+  border-color: rgb(62 224 126 / 0.34);
+}
+
+.treasuryShieldPill.isDrift {
+  color: #ff6b6b;
+  border-color: rgb(255 107 107 / 0.34);
+}
+
+.modeRtpTable .ledgerTable th,
+.modeRtpTable .ledgerTable td {
+  padding: 5px 8px;
+  text-align: left;
+}
+
+.modeRtpTable .ledgerTable tbody tr:hover {
+  background: rgb(255 255 255 / 0.02);
+}
+
 .battleSeatBtn.isCrazy.battleSeatBtnOn {
   border-color: #f2c14e;
   color: #f2c14e;

@@ -827,13 +827,15 @@ export function Battles() {
               const host = battle.players[0];
               const creator = host?.userId === user?.id;
               const joined = battle.players.some((player) => player.userId === user?.id);
+              const isArena = host?.userId?.startsWith('bot:arena');
               return (
-                <article key={battle.id} className={`battleCard${battle.mine ? ' battleCardMine' : ''}`}>
+                <article key={battle.id} className={`battleCard${battle.mine ? ' battleCardMine' : ''}${isArena ? ' battleCardArena' : ''}`}>
                   <header>
                     <img src={battle.caseImage} alt="" loading="lazy" />
                     <div>
                       <b>
                         {battle.caseName}
+                        {isArena && <span className="battleArenaChip">Арена · мгновенный старт</span>}
                         {battle.rule && battle.rule !== 'high' && (
                           <span className="battleCrazyChip">{BATTLE_RULE_META[normalizeBattleRule(battle.rule)].label.toLowerCase()}</span>
                         )}

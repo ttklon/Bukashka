@@ -54,6 +54,44 @@ interface TreasuryPayload {
     effectiveRtp: number;
     headline: string;
   };
+  lmsrTelemetry?: {
+    generatedAt: string;
+    targetRtpPct: number;
+    effectiveLiveRtpPct: number;
+    realDepositsRub: number;
+    lockedOwnerReserve20PctRub: number;
+    availablePrizePoolRub: number;
+    wholesaleArbitrageSavedRub: number;
+    maxAllowedDrawdownRub: number;
+    calibratedLiquidityDepthB: number;
+    provableWorstCaseDrawdownRub: number;
+    guaranteedOwnerNetFloorRub: number;
+    solvencyMarginPct: number;
+    accountingSynced: boolean;
+    modes: {
+      mode: 'cases' | 'battles' | 'games' | 'upgrade' | 'contract';
+      label: string;
+      targetRtpPct: number;
+      realizedRtpPct: number | null;
+      stakeRub: number;
+      payoutRub: number;
+      ownerNetRub: number;
+      status: 'locked_profit' | 'within_target' | 'trim_engaged' | 'idle';
+    }[];
+    headline: string;
+  };
+  autoWithdraw?: {
+    config: {
+      enabled: boolean;
+      maxAutoPriceRub: number;
+      maxRiskScore: number;
+      minWholesaleDiscountPct: number;
+      maxPlayerCashoutRatio: number;
+    };
+    pendingCount: number;
+    sentCount: number;
+    holdCount: number;
+  };
 }
 
 export function AdminTreasuryPanel({
@@ -259,6 +297,112 @@ export function AdminTreasuryPanel({
           <small>Живой остаток реальных рублей за вычетом всех выданных скинов</small>
         </div>
       </div>
+
+      {data.lmsrTelemetry && (
+        <div className="ownerVaultPanel" aria-label="LMSR-контроллер ограниченного убытка пула и Live RTP">
+          <div className="ownerVaultHeader">
+            <div>
+              <b>
+                <Dices size={15} aria-hidden="true" style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                LMSR-контроллер пула · Live RTP по 5 режимам
+              </b>
+              <span>{data.lmsrTelemetry.headline}</span>
+            </div>
+            <span
+              className={`treasuryShieldPill ${data.lmsrTelemetry.accountingSynced ? 'isSynced' : 'isDrift'}`}
+              style={{ padding: '6px 12px' }}
+            >
+              {data.lmsrTelemetry.accountingSynced ? '✓ Касса и леджер сверены' : '⚠ Расхождение кассы и леджера'}
+            </span>
+          </div>
+          <div className="ownerVaultGrid" style={{ marginBottom: 12 }}>
+            <div className="ownerVaultCard">
+              <span>Гарантированный пол прибыли</span>
+              <strong className="moneyPlus">+{money(data.lmsrTelemetry.guaranteedOwnerNetFloorRub)} ₽</strong>
+              <small>
+                Сейф 20% ({money(data.lmsrTelemetry.lockedOwnerReserve20PctRub)} ₽) + P2P-арбитраж (
+                {money(data.lmsrTelemetry.wholesaleArbitrageSavedRub)} ₽)
+              </small>
+            </div>
+            <div className="ownerVaultCard">
+              <span>LMSR-потолок дисперсии пула</span>
+              <strong>≤ {money(data.lmsrTelemetry.provableWorstCaseDrawdownRub)} ₽</strong>
+              <small>
+                Глубина b = {data.lmsrTelemetry.calibratedLiquidityDepthB} · бюджет просадки{' '}
+                {money(data.lmsrTelemetry.maxAllowedDrawdownRub)} ₽
+              </small>
+            </div>
+            <div className="ownerVaultCard isNet">
+              <span>Запас платёжеспособности</span>
+              <strong>{data.lmsrTelemetry.solvencyMarginPct}%</strong>
+              <small>
+                Live RTP {data.lmsrTelemetry.effectiveLiveRtpPct}% · цель {data.lmsrTelemetry.targetRtpPct}% · пул{' '}
+                {money(data.lmsrTelemetry.availablePrizePoolRub)} ₽
+              </small>
+            </div>
+          </div>
+          <div className="modeRtpTable" style={{ overflowX: 'auto' }}>
+            <table className="ledgerTable" style={{ width: '100%', fontSize: 13 }}>
+              <thead>
+                <tr>
+                  <th>Режим</th>
+                  <th>Оборот</th>
+                  <th>Выплаты</th>
+                  <th>Маржа</th>
+                  <th>Live RTP</th>
+                  <th>Статус</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.lmsrTelemetry.modes.map((m) => (
+                  <tr key={m.mode}>
+                    <td>{m.label}</td>
+                    <td>{money(m.stakeRub)} ₽</td>
+                    <td>{money(m.payoutRub)} ₽</td>
+                    <td className={m.ownerNetRub >= 0 ? 'moneyPlus' : 'moneyMinus'}>
+                      {m.ownerNetRub >= 0 ? '+' : '−'}
+                      {money(Math.abs(m.ownerNetRub))} ₽
+                    </td>
+                    <td>
+                      {m.realizedRtpPct !== null ? `${m.realizedRtpPct}%` : '—'}{' '}
+                      <span style={{ color: 'var(--muted)' }}>(цель {m.targetRtpPct}%)</span>
+                    </td>
+                    <td>
+                      <span
+                        className={`rtpStatus rtpStatus--${m.status}`}
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color:
+                            m.status === 'locked_profit'
+                              ? '#3ee07e'
+                              : m.status === 'within_target'
+                                ? '#ffd166'
+                                : m.status === 'trim_engaged'
+                                  ? '#ff6b6b'
+                                  : 'var(--muted)',
+                        }}
+                      >
+                        {m.status === 'locked_profit'
+                          ? 'маржа зафиксирована'
+                          : m.status === 'within_target'
+                            ? 'в цели'
+                            : m.status === 'trim_engaged'
+                              ? 'подрезка RTP'
+                              : 'ожидание оборота'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {data.autoWithdraw && (
+        <AutoWithdrawPanel headers={headers} config={data.autoWithdraw} />
+      )}
 
       {data.housePool && (
         <div className="ownerVaultPanel" aria-label="Несгораемый сейф владельца и оперативный банк выдачи">
@@ -678,5 +822,120 @@ export function AdminTreasuryPanel({
         )}
       </div>
     </section>
+  );
+}
+
+function AutoWithdrawPanel({
+  headers,
+  config,
+}: {
+  headers: Record<string, string>;
+  config: NonNullable<TreasuryPayload['autoWithdraw']>;
+}) {
+  const [cfg, setCfg] = useState(config.config);
+  const [saving, setSaving] = useState(false);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+
+  const save = useCallback(async () => {
+    setSaving(true);
+    try {
+      const res = await api.post<{ ok: boolean; config: typeof cfg }>(
+        '/api/admin/auto-withdraw',
+        cfg,
+        headers,
+      );
+      if (res.ok && res.config) {
+        setCfg(res.config);
+        setSavedAt(new Date().toLocaleTimeString('ru-RU'));
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setSaving(false);
+    }
+  }, [cfg, headers]);
+
+  return (
+    <div className="ownerVaultPanel" aria-label="Авто-диспетчер P2P-выводов">
+      <div className="ownerVaultHeader">
+        <div>
+          <b>
+            <Zap size={15} aria-hidden="true" style={{ verticalAlign: 'middle', marginRight: 6 }} />
+            Авто-диспетчер P2P-выводов · 6 контуров защиты
+          </b>
+          <span>
+            Низкорисковые выводы уходят в авто-отправку за секунды · в очереди {config.pendingCount} ·
+            отправлено {config.sentCount} · на паузе {config.holdCount}
+          </span>
+        </div>
+        <button
+          type="button"
+          className={`btn btnSm ${cfg.enabled ? 'btnGreen' : ''}`}
+          onClick={() => setCfg((c) => ({ ...c, enabled: !c.enabled }))}
+        >
+          {cfg.enabled ? 'Авто-выдача вкл' : 'Авто-выдача выкл'}
+        </button>
+      </div>
+      <div className="ownerVaultGrid" style={{ marginBottom: 10 }}>
+        <label className="ownerVaultCard" style={{ cursor: 'pointer' }}>
+          <span>Лимит чека для автомата</span>
+          <strong>{money(cfg.maxAutoPriceRub)} ₽</strong>
+          <input
+            type="range"
+            min={100}
+            max={15000}
+            step={100}
+            value={cfg.maxAutoPriceRub}
+            onChange={(e) => setCfg((c) => ({ ...c, maxAutoPriceRub: Number(e.target.value) }))}
+            style={{ width: '100%' }}
+          />
+        </label>
+        <label className="ownerVaultCard" style={{ cursor: 'pointer' }}>
+          <span>Порог антифрод-риска</span>
+          <strong>≤ {cfg.maxRiskScore}</strong>
+          <input
+            type="range"
+            min={5}
+            max={60}
+            step={1}
+            value={cfg.maxRiskScore}
+            onChange={(e) => setCfg((c) => ({ ...c, maxRiskScore: Number(e.target.value) }))}
+            style={{ width: '100%' }}
+          />
+        </label>
+        <label className="ownerVaultCard" style={{ cursor: 'pointer' }}>
+          <span>Мин. дисконт P2P-закупа</span>
+          <strong>≥ {cfg.minWholesaleDiscountPct}%</strong>
+          <input
+            type="range"
+            min={5}
+            max={35}
+            step={1}
+            value={cfg.minWholesaleDiscountPct}
+            onChange={(e) => setCfg((c) => ({ ...c, minWholesaleDiscountPct: Number(e.target.value) }))}
+            style={{ width: '100%' }}
+          />
+        </label>
+        <label className="ownerVaultCard" style={{ cursor: 'pointer' }}>
+          <span>Макс. коэффициент выплат</span>
+          <strong>×{cfg.maxPlayerCashoutRatio.toFixed(1)}</strong>
+          <input
+            type="range"
+            min={0.8}
+            max={5}
+            step={0.1}
+            value={cfg.maxPlayerCashoutRatio}
+            onChange={(e) => setCfg((c) => ({ ...c, maxPlayerCashoutRatio: Number(e.target.value) }))}
+            style={{ width: '100%' }}
+          />
+        </label>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <button type="button" className="btn btnGreen btnSm" onClick={save} disabled={saving}>
+          <Sliders size={13} aria-hidden="true" /> {saving ? 'Сохранение…' : 'Сохранить конфиг'}
+        </button>
+        {savedAt && <span style={{ fontSize: 12, color: 'var(--muted)' }}>сохранено в {savedAt}</span>}
+      </div>
+    </div>
   );
 }
