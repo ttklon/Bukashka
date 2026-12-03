@@ -1423,6 +1423,8 @@ app.get('/auth/steam', async (req, reply) => {
           balance: DEV_PREVIEW_BALANCE,
           regIp: req.ip,
         });
+      } else {
+        topUpPreviewBalance(user);
       }
       user.ageConfirmedAt ||= new Date().toISOString();
       user.depositedTotal = Math.max(user.depositedTotal, DEV_PREVIEW_DEPOSITS);
