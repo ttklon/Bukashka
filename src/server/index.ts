@@ -134,9 +134,11 @@ import {
 import { evaluateBoundedPoolTelemetry, type BoundedPoolTelemetryReport } from '../shared/lmsr-pool-controller.ts';
 import {
   evaluateAutoWithdrawDispatch,
+  dynamicAutoPriceCeiling,
   normalizeAutoWithdrawConfig,
   type AutoWithdrawConfig,
 } from '../shared/auto-withdraw-engine.ts';
+import { findSleepingDrops, sleepingDropsSafe } from '../shared/sleeping-drops-engine.ts';
 import { depositTimeline, depositReviewHours } from '../shared/deposit-status.ts';
 import { depositRiskScore } from '../shared/deposit-risk.ts';
 import { maskIp } from '../shared/sessions.ts';
@@ -4766,6 +4768,81 @@ app.post('/api/inventory/sell-duplicates', async (req, reply) => {
 });
 
 /**
+ * P46-04: Авто-конвертация спящих мелких дропов (старше 72 ч, < 100 ₽)
+ * с бонусом +3% поверх sellback. Предпросмотр — без списаний.
+ */
+app.get('/api/inventory/sleeping-drops', async (req) => {
+  const user = currentUser(req);
+  if (!user) {
+    return { eligible: [], totalCount: 0, totalPayout: 0, maxPriceRub: 100, thresholdHours: 72 };
+  }
+  const eco = economy();
+  const report = findSleepingDrops(user.inventory, {
+    maxPriceRub: 100,
+    thresholdHours: 72,
+    bonusFraction: 0.03,
+    sellbackRate: eco.sellbackRate,
+  });
+  return report;
+});
+
+app.post('/api/inventory/convert-sleeping-drops', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!requireAdult(user, reply)) return;
+  if (limited(`sleep-conv:${user.id}`, 6, 60_000)) {
+    return reply.status(429).send({ error: 'Слишком часто. Секунду.', code: 'rate_limited' });
+  }
+  const eco = economy();
+  const safety = sleepingDropsSafe({ sellbackRate: eco.sellbackRate, bonusFraction: 0.03 });
+  if (!safety.ok) {
+    return reply.status(409).send({ error: safety.reason ?? 'Конвертация временно недоступна', code: 'unsafe_rate' });
+  }
+  const body = req.body as { uids?: string[] } | null;
+  const requestedUids = body?.uids;
+  const report = findSleepingDrops(user.inventory, {
+    maxPriceRub: 100,
+    thresholdHours: 72,
+    bonusFraction: 0.03,
+    sellbackRate: eco.sellbackRate,
+  });
+  // Если переданы конкретные uid — конвертируем только их (из числа eligible),
+  // иначе — все eligible сразу.
+  const eligibleUids = new Set(report.eligible.map((c) => c.uid));
+  const targets = requestedUids
+    ? requestedUids.filter((uid) => eligibleUids.has(uid))
+    : report.eligible.map((c) => c.uid);
+  if (targets.length === 0) {
+    return reply.status(400).send({ error: 'Нет спящих дропов для конвертации', code: 'no_sleeping_drops' });
+  }
+  const effectiveRate = Math.min(1, eco.sellbackRate + 0.03);
+  let credited = 0;
+  const convertedUids: string[] = [];
+  for (const uid of targets) {
+    const idx = user.inventory.findIndex((entry) => entry.uid === uid);
+    if (idx < 0) continue;
+    const [entry] = user.inventory.splice(idx, 1)!;
+    const gain = Math.max(1, Math.round(entry.item.price * effectiveRate));
+    user.stats.soldValue = Math.round((user.stats.soldValue ?? 0) + entry.item.price);
+    user.stats.soldPayout = Math.round((user.stats.soldPayout ?? 0) + gain);
+    applyBalance(user, gain, 'sale', `авто-конвертация: ${entry.item.name}`);
+    credited += gain;
+    convertedUids.push(entry.uid);
+    bumpPlayerStat(user, 'sales');
+    trackAction(user, 'sales', 1);
+  }
+  updateUser(user);
+  return {
+    ok: true,
+    count: convertedUids.length,
+    amount: credited,
+    convertedUids,
+    bonusPct: 3,
+    balance: user.balance,
+  };
+});
+
+/**
  * Реактивационный оффер «Второе дыхание +15%» (P43):
  * выдаётся игрокам с остатком ниже 50 ₽, если ProfitValve не в режиме торможения бонусов.
  */
@@ -5098,7 +5175,7 @@ function createWithdrawal(user: User, entries: InventoryItem[]): ActiveWithdrawa
   const route = quoteSkinProcurementRoute(best.item);
   const autoEval = !mustHold
     ? evaluateAutoWithdrawDispatch({
-        config: currentAutoWithdrawConfig(),
+        config: liveAutoWithdrawConfig(),
         isTestAccount: isTestAccountName(user.name) || isAutomatedSmokeAccountName(user.name),
         depositedTotalRub: user.depositedTotal ?? 0,
         alreadyWithdrawnCatalogRub: withdrawnDone,
@@ -7708,6 +7785,27 @@ function currentAutoWithdrawConfig(): AutoWithdrawConfig {
   return normalizeAutoWithdrawConfig(getSetting(AUTO_WITHDRAW_KEY));
 }
 
+/** P46-10: Динамический потолок maxAutoPriceRub от ликвидности пула. */
+function liveAutoWithdrawConfig(): AutoWithdrawConfig {
+  const base = currentAutoWithdrawConfig();
+  if (!base.enabled) return base;
+  const cashPool = currentHouseCashPool();
+  const solvencyMarginPct =
+    cashPool.realDepositsRub > 0
+      ? cashPool.solvency.guaranteedOwnerCashFloorRub / cashPool.realDepositsRub
+      : 0;
+  const pending = allUsers().flatMap((u) => u.withdrawals ?? []).filter(
+    (w) => w.status === 'pending' || w.status === 'hold',
+  ).length;
+  const dyn = dynamicAutoPriceCeiling(base, {
+    solvencyMarginPct,
+    pendingWithdrawals: pending,
+    realDepositsRub: cashPool.realDepositsRub,
+    netCashPoolRub: cashPool.netCashPoolRub,
+  });
+  return { ...base, maxAutoPriceRub: dyn.dynamicMaxAutoPriceRub };
+}
+
 function saveAutoWithdrawConfig(raw: unknown): AutoWithdrawConfig {
   const normalized = normalizeAutoWithdrawConfig(raw);
   saveSetting(AUTO_WITHDRAW_KEY, normalized);
@@ -8839,6 +8937,16 @@ function buildTreasuryAdminPayload(customDepositsRub?: number, customDiscount?: 
     ),
     holdCount: pool.shieldHeldCount,
   };
+  const liveConfig = liveAutoWithdrawConfig();
+  const dynamicCeiling = dynamicAutoPriceCeiling(currentAutoWithdrawConfig(), {
+    solvencyMarginPct:
+      pool.realDepositsRub > 0
+        ? pool.solvency.guaranteedOwnerCashFloorRub / pool.realDepositsRub
+        : 0,
+    pendingWithdrawals: autoWithdraw.pendingCount + autoWithdraw.holdCount,
+    realDepositsRub: pool.realDepositsRub,
+    netCashPoolRub: pool.netCashPoolRub,
+  });
   const depositsBase = customDepositsRub ?? 500_000;
   const discount = customDiscount ?? 0.22;
   const simulation = simulateOwnerCashflow({
@@ -8892,6 +9000,13 @@ function buildTreasuryAdminPayload(customDepositsRub?: number, customDiscount?: 
     })(),
     lmsrTelemetry,
     autoWithdraw,
+    dynamicCeiling: {
+      baseMaxAutoPriceRub: dynamicCeiling.baseMaxAutoPriceRub,
+      dynamicMaxAutoPriceRub: dynamicCeiling.dynamicMaxAutoPriceRub,
+      multiplier: dynamicCeiling.multiplier,
+      reason: dynamicCeiling.reason,
+      liveMaxAutoPriceRub: liveConfig.maxAutoPriceRub,
+    },
     economy: eco,
     profitValve: currentProfitValve(),
   };

@@ -153,6 +153,22 @@ export function Inventory() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const [sellFromWithdrawBusy, setSellFromWithdrawBusy] = useState(false);
+  const [sleepingReport, setSleepingReport] = useState<{ totalCount: number; totalPayout: number } | null>(null);
+  const [sleepingBusy, setSleepingBusy] = useState(false);
+
+  const loadSleepingDrops = useCallback(async () => {
+    if (!user) return;
+    try {
+      const data = await api.get<{ totalCount: number; totalPayout: number }>('/api/inventory/sleeping-drops');
+      setSleepingReport(data.totalCount > 0 ? { totalCount: data.totalCount, totalPayout: data.totalPayout } : null);
+    } catch {
+      /* сеть */
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadSleepingDrops();
+  }, [loadSleepingDrops]);
 
   const totals = useMemo(() => {
     const items = user?.inventory ?? [];
@@ -846,6 +862,40 @@ export function Inventory() {
           )}
         </div>
       </div>
+
+      {sleepingReport && (
+        <div className="sleepingDropsBanner" role="region" aria-label="Спящие дропы">
+          <div className="sleepingDropsInfo">
+            <span className="sleepingDropsTitle">Спящие дропы · +3% к продаже</span>
+            <span className="sleepingDropsDesc">
+              {sleepingReport.totalCount} предмет(ов) старше 72 ч до 100 ₽ · +{money(sleepingReport.totalPayout)} ₽ на баланс
+            </span>
+          </div>
+          <button
+            className="btn btnSm sleepingDropsBtn"
+            disabled={sleepingBusy}
+            onClick={() => {
+              setSleepingBusy(true);
+              api
+                .post<{ count: number; amount: number; convertedUids: string[]; balance: number }>('/api/inventory/convert-sleeping-drops')
+                .then((res) => {
+                  setUser({
+                    ...user,
+                    balance: res.balance,
+                    inventory: user.inventory.filter((e) => !res.convertedUids.includes(e.uid)),
+                  });
+                  toast(`Конвертировано: ${res.count} шт · +${money(res.amount)} ₽ (бонус +3%)`, 'ok');
+                  setSleepingReport(null);
+                  void refresh();
+                })
+                .catch((err) => toast(err instanceof ApiError ? err.message : 'Не удалось конвертировать', 'error'))
+                .finally(() => setSleepingBusy(false));
+            }}
+          >
+            Конвертировать все (+{money(sleepingReport.totalPayout)} ₽)
+          </button>
+        </div>
+      )}
 
       {totals.count === 0 ? (
         <div className="empty">

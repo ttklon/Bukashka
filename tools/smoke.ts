@@ -2101,6 +2101,43 @@ async function main() {
         arenaBattlesRes.status === 200 && arenaLobbies.length >= 4,
         `столов Арены: ${arenaLobbies.length} · правила: ${arenaLobbies.map((b) => b.rule).join(', ')}`,
       );
+
+      // P46-04: авто-конвертация спящих мелких дропов
+      const sleepRes = await new Client().get<{
+        totalCount?: number;
+        totalPayout?: number;
+        maxPriceRub?: number;
+        thresholdHours?: number;
+        eligible?: unknown[];
+      }>('/api/inventory/sleeping-drops');
+      check(
+        'P46 · Спящие дропы: предпросмотр работает (порог 72ч, ≤100 ₽)',
+        sleepRes.status === 200 &&
+          sleepRes.data.thresholdHours === 72 &&
+          sleepRes.data.maxPriceRub === 100 &&
+          Array.isArray(sleepRes.data.eligible),
+        `найдено ${sleepRes.data.totalCount ?? '?'} · выплата ${sleepRes.data.totalPayout ?? '?'} ₽`,
+      );
+
+      // P46-10: динамический потолок maxAutoPriceRub в treasury
+      const dynRes = await new Client().get<{
+        dynamicCeiling?: {
+          baseMaxAutoPriceRub?: number;
+          dynamicMaxAutoPriceRub?: number;
+          multiplier?: number;
+          reason?: string;
+        };
+      }>('/api/admin/treasury', { 'x-admin-token': ADMIN_TOKEN });
+      check(
+        'P46 · Динамический потолок авто-вывода от ликвидности пула',
+        dynRes.status === 200 &&
+          (dynRes.data.dynamicCeiling?.baseMaxAutoPriceRub ?? 0) >= 100 &&
+          (dynRes.data.dynamicCeiling?.dynamicMaxAutoPriceRub ?? 0) >= 100 &&
+          typeof dynRes.data.dynamicCeiling?.multiplier === 'number' &&
+          typeof dynRes.data.dynamicCeiling?.reason === 'string' &&
+          dynRes.data.dynamicCeiling!.reason!.length > 0,
+        `база ${dynRes.data.dynamicCeiling?.baseMaxAutoPriceRub} → динамический ${dynRes.data.dynamicCeiling?.dynamicMaxAutoPriceRub} ₽ (×${dynRes.data.dynamicCeiling?.multiplier})`,
+      );
     }
   }
 

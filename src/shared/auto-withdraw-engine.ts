@@ -184,3 +184,84 @@ export function evaluateAutoWithdrawDispatch(input: {
     estimatedSeconds: 45,
   };
 }
+
+/**
+ * P46-10: Динамическая подстройка `maxAutoPriceRub` от ликвидности пула.
+ *
+ * В часы пиковой ликвидности (большой запас платёжеспособности, много
+ * активных выводов) авто-выдача расширяется — больше предметов уходит в
+ * `auto_send` без ручного подтверждения. В тихие часы лимит сужается,
+ * чтобы не drained кассу при малом потоке пополнений.
+ *
+ * Ликвидность = solvencyMarginPct (запас платёжеспособности %) ×
+ * ln(1 + pendingWithdrawals) (глубина очереди, логарифм сглаживает пики).
+ */
+export interface PoolLiquidityInput {
+  /** Запас платёжеспособности в % (150% = 1.5). */
+  solvencyMarginPct: number;
+  /** Активные (pending/hold) заявки на вывод. */
+  pendingWithdrawals: number;
+  /** Реальные депозиты за период ₽. */
+  realDepositsRub: number;
+  /** Чистый кассовый пул ₽. */
+  netCashPoolRub: number;
+}
+
+export interface DynamicPriceCeiling {
+  /** Динамический потолок цены ₽ для авто-отправки. */
+  dynamicMaxAutoPriceRub: number;
+  /** Базовый потолок из конфига. */
+  baseMaxAutoPriceRub: number;
+  /** Коэффициент расширения (1.0 = базовый, >1 = расширен, <1 = сужен). */
+  multiplier: number;
+  /** Источник решения. */
+  reason: string;
+}
+
+export function dynamicAutoPriceCeiling(
+  config: AutoWithdrawConfig,
+  pool: PoolLiquidityInput,
+): DynamicPriceCeiling {
+  const base = config.maxAutoPriceRub;
+  // Ликвидность: запас платёжеспособности × логарифм глубины очереди
+  const solvency = Math.max(0, pool.solvencyMarginPct);
+  const queueDepth = Math.log(1 + Math.max(0, pool.pendingWithdrawals));
+  const liquidity = solvency * (1 + queueDepth * 0.15);
+
+  // Денежный коридор: не расширяем выше 40% чистого кассового пула
+  const cashCeiling = pool.netCashPoolRub > 0 ? pool.netCashPoolRub * 0.4 : base;
+
+  let multiplier: number;
+  let reason: string;
+  if (liquidity >= 1.5) {
+    multiplier = 1.5;
+    reason = `Высокая ликвидность (solvency ${Math.round(solvency * 100)}%, очередь ${pool.pendingWithdrawals}) → ×1.5`;
+  } else if (liquidity >= 1.2) {
+    multiplier = 1.2;
+    reason = `Нормальная ликвидность (solvency ${Math.round(solvency * 100)}%) → ×1.2`;
+  } else if (liquidity >= 0.9) {
+    multiplier = 1.0;
+    reason = `Базовая ликвидность (solvency ${Math.round(solvency * 100)}%) → ×1.0`;
+  } else if (liquidity >= 0.6) {
+    multiplier = 0.7;
+    reason = `Пониженная ликвидность (solvency ${Math.round(solvency * 100)}%) → ×0.7`;
+  } else {
+    multiplier = 0.5;
+    reason = `Низкая ликвидность (solvency ${Math.round(solvency * 100)}%) → ×0.5`;
+  }
+
+  const dynamic = Math.min(
+    Math.round(base * multiplier),
+    Math.round(cashCeiling),
+    15_000, // абсолютный потолок
+  );
+  const finalCeiling = Math.max(100, dynamic);
+
+  return {
+    dynamicMaxAutoPriceRub: finalCeiling,
+    baseMaxAutoPriceRub: base,
+    multiplier: Math.round((finalCeiling / base) * 100) / 100,
+    reason,
+  };
+}
+
