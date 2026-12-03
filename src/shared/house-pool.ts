@@ -325,3 +325,66 @@ export function evaluateMaxWinExposure(input: MaxWinExposureInput): MaxWinExposu
     maxAllowedNetWinRub,
   };
 }
+
+/**
+ * Предстартовый щит кассы для открытия VIP-кейсов и дорогих баттлов (`VIP Pool Exposure Gate`, P44).
+ *
+ * По модели `Key-Drop` (депозитный допуск к хайролл-пулам) и `Case-Battle`:
+ * 1. Не меняет Provably Fair хеш и не подкручивает выпавший предмет после клика.
+ * 2. Профили без подтверждённого пополнения свободно открывают стартовые и средние кейсы
+ *    (`до 350 ₽`), но не могут заходить на бонусные рубли в VIP-синдикаты (`> 350 ₽`) и
+ *    дорогие мульти-пачки / баттлы (`> 500 ₽`), где шанс ножа составляет до `6.7%`.
+ * 3. Мульти-открытие (`×3..×5`) элитных кейсов (`>= 1 000 ₽`) сверяется с накопленным
+ *    Банком Выдачи (`availablePrizePoolRub`) и депозитным вкладом игрока.
+ */
+export interface CaseOpenExposureInput {
+  casePriceRub: number;
+  count?: number;
+  topPrizeRub?: number;
+  playerRealDepositsRub: number;
+  availablePrizePoolRub: number;
+  isTestAccount?: boolean;
+}
+
+export interface CaseOpenExposureVerdict {
+  allowed: boolean;
+  code?: 'vip_deposit_required' | 'pool_accumulating';
+  reason?: string;
+}
+
+export const ZERO_DEPOSIT_MAX_CASE_PRICE_RUB = 350;
+export const ZERO_DEPOSIT_MAX_BATCH_SPEND_RUB = 500;
+
+export function evaluateCaseOpenExposure(input: CaseOpenExposureInput): CaseOpenExposureVerdict {
+  if (input.isTestAccount) {
+    return { allowed: true };
+  }
+
+  const unitPrice = Math.max(0, Math.round(input.casePriceRub));
+  const count = Math.max(1, Math.round(input.count ?? 1));
+  const totalSpend = unitPrice * count;
+  const deps = Math.max(0, Math.round(input.playerRealDepositsRub));
+  const pool = Math.max(0, Math.round(input.availablePrizePoolRub));
+
+  if (deps <= 0) {
+    if (unitPrice > ZERO_DEPOSIT_MAX_CASE_PRICE_RUB || totalSpend > ZERO_DEPOSIT_MAX_BATCH_SPEND_RUB) {
+      return {
+        allowed: false,
+        code: 'vip_deposit_required',
+        reason: `VIP-коллекции и серии свыше ${ZERO_DEPOSIT_MAX_CASE_PRICE_RUB} ₽ доступны после первого пополнения счёта в Кассе`,
+      };
+    }
+    return { allowed: true };
+  }
+
+  if (count >= 3 && unitPrice >= 1_000 && pool < Math.round(totalSpend * 1.2) && deps < Math.round(totalSpend * 0.5)) {
+    return {
+      allowed: false,
+      code: 'pool_accumulating',
+      reason: `Мульти-прокрутка ×${count} для элитного сейфа временно ограничена наполнением Банка Выдачи — откройте по ×1 или ×2`,
+    };
+  }
+
+  return { allowed: true };
+}
+

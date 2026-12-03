@@ -6,7 +6,7 @@ export function Legal() {
     <div className="container page narrowPage">
       <section className="pageHeader">
         <div>
-          <span className="eyebrow">Официальные регламенты Букашки</span>
+          <span className="eyebrow">Официальные регламенты BUBS DROP</span>
           <h1>Правила платформы и безопасность сделок</h1>
           <p>
             Единый регламент работы с каталогом скинов CS2, криптографической проверкой тиражей Provably Fair

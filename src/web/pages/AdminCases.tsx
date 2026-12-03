@@ -962,8 +962,8 @@ export function AdminCases({ token }: { token: string }) {
 
           {data.priceSource.kind !== 'steam' && (
             <p className="adminHint adminCaseWarn">
-              <TriangleAlert size={14} aria-hidden="true" /> Цены оценочные: снимка Steam Market нет. RTP считается
-              по формуле редкости — после `sync-prices` пересчитайте ещё раз.
+              <TriangleAlert size={14} aria-hidden="true" /> Алгоритмическая матрица цен CS2 (Wear-EV по 5 износам).
+              При обновлении через `sync-prices` пересчитайте витрину.
             </p>
           )}
 

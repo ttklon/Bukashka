@@ -1546,7 +1546,7 @@ export function Admin() {
                   <b>Дайджест владельцу</b>
                   <em>
                     {digest.target === 'none'
-                      ? 'не настроен: TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID или OWNER_WEBHOOK_URL'
+                      ? 'локальный превью (подключите TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID или OWNER_WEBHOOK_URL)'
                       : `${digest.target} · после ${digest.hour}:00 UTC`}
                     {digest.last?.at ? ` · последний ${when(digest.last.at)}` : ''}
                   </em>

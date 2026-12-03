@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Link2, Swords, Trophy } from 'lucide-react';
-import { battleReveal } from '../../shared/battle.ts';
+import { BATTLE_RULE_META, battleReveal, normalizeBattleRule } from '../../shared/battle.ts';
 import type { Item } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
 import { money, RARITY_TINT, shortName } from '../lib/format.ts';
@@ -144,9 +144,15 @@ export function Battle({ id }: { id: string }) {
             <h1>{battle.caseName}</h1>
             <p>
               {battle.players.length} из {battle.seats} мест · банк {money(battle.totalValue)} ₽ ·{' '}
-              {battle.rule === 'crazy' ? 'крейзи (меньше берёт всё) · ' : ''}
+              {BATTLE_RULE_META[normalizeBattleRule(battle.rule)].label} (
+              {BATTLE_RULE_META[normalizeBattleRule(battle.rule)].short}) ·{' '}
               {battle.visibility === 'private' ? 'приватное лобби' : 'открытое лобби'}
             </p>
+            {reveal.done && normalizeBattleRule(battle.rule) === 'jackpot' && battle.jackpotDraw && (
+              <p style={{ color: 'var(--gold)', fontWeight: 700, fontSize: 13, marginTop: 4 }}>
+                Выигрышный билет Джекпота: #{String(battle.jackpotDraw.winningTicket).padStart(5, '0')} из 100 000
+              </p>
+            )}
           </div>
           <div className="battlePageActions">
             {battle.status === 'waiting' && !mine && (

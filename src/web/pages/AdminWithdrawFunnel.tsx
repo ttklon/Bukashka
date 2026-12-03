@@ -94,7 +94,7 @@ export function AdminWithdrawFunnel({ token }: { token: string }) {
               <div>
                 <span>{data.eta.source === 'observed' ? 'срок по факту' : 'срок по правилу'}</span>
                 <b>
-                  {data.eta.effectiveHours > 0 ? `${data.eta.effectiveHours} ч` : 'не обещаем'}
+                  {data.eta.effectiveHours > 0 ? `${data.eta.effectiveHours} ч` : 'по очереди'}
                 </b>
               </div>
               <p>

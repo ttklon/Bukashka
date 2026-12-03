@@ -6,6 +6,7 @@ import { api, ApiError } from './lib/api.ts';
 import { useApp } from './state.tsx';
 import { Coins, DropGlyph } from './components/Coins.tsx';
 import type { CaseSummary, Item, NotificationItem } from '../shared/types.ts';
+import { computeTieredDepositBonus } from '../shared/promos.ts';
 import { useCountUp } from './lib/useCountUp.ts';
 import { getVolume, setVolume } from './lib/sound.ts';
 import { LiveTicker } from './components/LiveTicker.tsx';
@@ -113,9 +114,10 @@ function Header() {
   }, [moreOpen]);
 
   const secondaryPaths = [
-    { to: '/games', label: 'Быстрые режимы', group: 'Играть' },
+    { to: '/event', label: 'Операция АРЕНА', group: 'Играть' },
     { to: '/daily', label: 'Ежедневный сейф', group: 'Играть' },
     { to: '/race', label: 'Дроп-Спринт и гонка', group: 'Играть' },
+    { to: '/games', label: 'Быстрые режимы', group: 'Играть' },
     { to: '/rewards', label: 'Награды и квесты', group: 'Играть' },
     { to: '/vip', label: 'VIP-клуб', group: 'Играть' },
     { to: '/partners', label: 'Партнёрам', group: 'Заработать' },
@@ -129,7 +131,6 @@ function Header() {
 
   return (
     <header className="siteHeader">
-      <LiveTicker />
       <div className="container headerRow">
         <Link className="wordmark" to="/" aria-label="BUBS DROP — на главную">
           <span className="bolt" aria-hidden="true">
@@ -156,9 +157,6 @@ function Header() {
           </Link>
           <Link className="navLink" to="/changer" aria-current={isActive('/changer') ? 'page' : undefined}>
             Обменник
-          </Link>
-          <Link className="navLink" to="/event" aria-current={isActive('/event') ? 'page' : undefined}>
-            Операция
           </Link>
           <Link className="navLink" to="/bonus" aria-current={isActive('/bonus') ? 'page' : undefined}>
             Бонусы
@@ -247,19 +245,10 @@ function Header() {
               <button className="iconBtn searchBtn" onClick={() => setSearchOpen(true)} aria-label="Поиск (Ctrl+K)">
                 <Search size={17} />
               </button>
-              <button
-                className="iconBtn"
-                onClick={toggleMuted}
-                aria-pressed={!muted}
-                aria-label={muted ? 'Включить звук' : 'Выключить звук'}
-                title={muted ? 'Включить звук' : 'Выключить звук'}
-              >
-                {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-              </button>
-              <button className="iconBtn" onClick={() => setSettingsOpen(true)} aria-label="Настройки" title="Настройки">
+              <NotificationBell />
+              <button className="iconBtn" onClick={() => setSettingsOpen(true)} aria-label="Настройки и звук" title="Настройки и звук">
                 <Settings size={16} />
               </button>
-              <NotificationBell />
               <Link to="/profile" className="iconBtn" aria-label={`Профиль ${user.name}`} title={`Профиль ${user.name}`}>
                 <span className={`avatarDot${user.avatar ? ' avatarDotImage' : ''}`} aria-hidden="true">
                   {user.avatar ? (
@@ -803,7 +792,10 @@ function DepositModal() {
     navigate(`/deposit?amount=${amount}`);
   };
 
-  const bonusExtra = activeCoupon ? Math.min(2500, Math.round((amount * activeCoupon.percent) / 100)) : 0;
+  const tieredQuote = activeCoupon
+    ? computeTieredDepositBonus(amount, activeCoupon.percent, 2500)
+    : null;
+  const bonusExtra = tieredQuote ? tieredQuote.bonusRub : 0;
 
   return (
     <Overlay onClose={() => setDepositOpen(false)}>
@@ -881,10 +873,24 @@ function DepositModal() {
               <span aria-hidden="true">→</span>
               <b>К зачислению: {money(amount + bonusExtra)} ₽</b>
             </div>
-            {activeCoupon && (
-              <p className="modalNote" style={{ color: 'var(--mint)', fontWeight: 700, marginBottom: 8 }}>
-                Активен буст +{activeCoupon.percent}% (+{money(bonusExtra)} ₽ бонусом к пополнению)!
-              </p>
+            {tieredQuote && (
+              <div className="depositTierLadder" style={{ marginBottom: 10 }}>
+                <p className="modalNote" style={{ color: 'var(--mint)', fontWeight: 700, marginBottom: 4 }}>
+                  Активен буст +{tieredQuote.effectivePercent}% (+{money(bonusExtra)} ₽
+                  {tieredQuote.grantsFreeDrumSpin ? ' + бесплатный спин Барабана' : ''})!
+                </p>
+                {tieredQuote.nextTierThresholdRub && (
+                  <button
+                    type="button"
+                    className="promoQuickChip"
+                    onClick={() => setAmount(tieredQuote.nextTierThresholdRub!)}
+                  >
+                    От {money(tieredQuote.nextTierThresholdRub)} ₽ — буст вырастет до +
+                    {Math.min(25, tieredQuote.basePercent + tieredQuote.nextTierExtraPercent)}%
+                    {tieredQuote.nextTierThresholdRub >= 3000 ? ' + Барабан' : ''} →
+                  </button>
+                )}
+              </div>
             )}
             <button className="btn btnGreen btnBlock" onClick={() => void goToDeposit()} disabled={busy || amount < 100}>
               {busy
@@ -1163,6 +1169,7 @@ export function App() {
   return (
     <div className="appShell appShellUnified">
       <div className="appColumn">
+        <LiveTicker />
         <Header />
         <main id="main">
           {user?.blocked && (

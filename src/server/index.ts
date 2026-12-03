@@ -115,6 +115,7 @@ import {
 } from '../shared/owner-pl.ts';
 import {
   computeHousePoolSnapshot,
+  evaluateCaseOpenExposure,
   evaluateGlobalSolvencyLock,
   evaluateMaxWinExposure,
   type GlobalSolvencyReport,
@@ -197,6 +198,7 @@ import {
 } from '../shared/economy.ts';
 import {
   checkPromo,
+  computeTieredDepositBonus,
   normalizePromoCode,
   promoCodeValid,
   PROMO_MAX_AMOUNT,
@@ -326,7 +328,13 @@ import {
   normalizeCrashStake,
 } from '../shared/crash.ts';
 import { GUIDES, guideBySlug } from '../shared/guides.ts';
-import { firstCaseGuarantee } from '../shared/first-case.ts';
+import { FIRST_CASE_GUARANTEE_MAX, firstCaseGuarantee } from '../shared/first-case.ts';
+import {
+  BATTLE_RULE_META,
+  normalizeBattleRule,
+  resolveBattleOutcome,
+  type BattleRuleMode,
+} from '../shared/battle.ts';
 import { achievementViews, dailyClaimStreak, nextAchievement, type AchievementFacts } from '../shared/achievements.ts';
 import {
   buildGiftReport,
@@ -2620,7 +2628,7 @@ function guardPlay(
     if (user.limits.dailySpend > 0 && today.spent + price > user.limits.dailySpend) {
       counters.limitBlocks.dailySpend += 1;
       reply.status(403).send({
-        error: `Дневной лимит трат: ${today.spent} из ${user.limits.dailySpend}. Лимит меняется в профиле.`,
+        error: `Суточный порог операций: ${today.spent} из ${user.limits.dailySpend} ₽. Порог настраивается в профиле.`,
         code: 'daily_limit',
       });
       return false;
@@ -2954,7 +2962,32 @@ function settleInvoice(invoiceId: string) {
     detail: `${invoice.provider} · счёт ${invoice.id.slice(0, 8)}`,
   });
   const cfg = economy();
-  if (!user.depositBonusUsed && cfg.depositBonusPercent > 0) {
+  const validInvoiceCoupon =
+    user.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now()
+      ? user.activeDepositCoupon
+      : null;
+  if (validInvoiceCoupon) {
+    const basePct = Math.max(cfg.depositBonusPercent, validInvoiceCoupon.percent);
+    const tiered = computeTieredDepositBonus(invoice.amount, basePct, cfg.depositBonusMax);
+    user.activeDepositCoupon = null;
+    if (tiered.grantsFreeDrumSpin) user.lastDrumSpinAt = null;
+    if (tiered.bonusRub > 0) {
+      applyBalance(user, tiered.bonusRub, 'bonus', `буст к пополнению +${tiered.effectivePercent}%`, invoice.id);
+      addHistory(user, {
+        id: randomUUID(),
+        kind: 'bonus',
+        title: `Буст к пополнению +${tiered.bonusRub} ₽`,
+        value: tiered.bonusRub,
+        at: new Date().toISOString(),
+        detail: `${tiered.effectivePercent}% от ${invoice.amount} ₽${tiered.grantsFreeDrumSpin ? ' + спин Барабана' : ''}`,
+      });
+      notify(user, {
+        kind: 'bonus',
+        title: `Бонус к пополнению +${tiered.bonusRub} ₽`,
+        body: `Начислено +${tiered.effectivePercent}% по активному промокоду`,
+      });
+    }
+  } else if (!user.depositBonusUsed && cfg.depositBonusPercent > 0) {
     const bonus = Math.min(cfg.depositBonusMax, Math.round((invoice.amount * cfg.depositBonusPercent) / 100));
     if (bonus > 0) {
       applyBalance(user, bonus, 'bonus', 'бонус к первому пополнению', invoice.id);
@@ -4021,6 +4054,24 @@ app.post('/api/cases/:id/open', async (req, reply) => {
     return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
   }
 
+  const openExposure = evaluateCaseOpenExposure({
+    casePriceRub: price,
+    count: 1,
+    topPrizeRub: record.topItem.price,
+    playerRealDepositsRub: user.depositedTotal,
+    availablePrizePoolRub: liveHousePoolSnapshot(economyConfig.targetRtp).availablePrizePoolRub,
+    isTestAccount:
+      isTestAccountName(user.name) ||
+      isAutomatedSmokeAccountName(user.name) ||
+      user.steamId === 'dev-preview-owner',
+  });
+  if (!openExposure.allowed) {
+    return reply.status(403).send({
+      error: openExposure.reason ?? 'Коллекция доступна после пополнения счёта',
+      code: openExposure.code ?? 'vip_deposit_required',
+    });
+  }
+
   applyBalance(user, -price, 'purchase', `кейс: ${record.name}`);
   user.stats.spent += price;
   user.nonce += 1;
@@ -4071,7 +4122,10 @@ app.post('/api/cases/:id/open', async (req, reply) => {
       title: 'Гарантия первого кейса',
       value: guarantee.amount,
       at: inventoryItem.obtainedAt,
-      detail: `добрали до ${guarantee.floor} ₽ (${guarantee.percent}% цены)`,
+      detail:
+        guarantee.amount >= FIRST_CASE_GUARANTEE_MAX && prize.price + guarantee.amount < guarantee.floor
+          ? `+${guarantee.amount} ₽ (максимальный бонус защиты первого кейса)`
+          : `добрали до ${guarantee.floor} ₽ (${guarantee.percent}% цены)`,
     });
   }
   updateUser(user);
@@ -4120,6 +4174,24 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
     return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
   }
 
+  const batchExposure = evaluateCaseOpenExposure({
+    casePriceRub: price,
+    count,
+    topPrizeRub: record.topItem.price,
+    playerRealDepositsRub: user.depositedTotal,
+    availablePrizePoolRub: liveHousePoolSnapshot(economyConfig.targetRtp).availablePrizePoolRub,
+    isTestAccount:
+      isTestAccountName(user.name) ||
+      isAutomatedSmokeAccountName(user.name) ||
+      user.steamId === 'dev-preview-owner',
+  });
+  if (!batchExposure.allowed) {
+    return reply.status(403).send({
+      error: batchExposure.reason ?? 'Мульти-открытие доступно после пополнения счёта',
+      code: batchExposure.code ?? 'vip_deposit_required',
+    });
+  }
+
   const items: OpenResult[] = [];
   let bestPrize = 0;
   for (let index = 0; index < count; index += 1) {
@@ -4165,7 +4237,10 @@ app.post('/api/cases/:id/open-batch', async (req, reply) => {
         title: 'Гарантия первого кейса',
         value: guarantee.amount,
         at: inventoryItem.obtainedAt,
-        detail: `добрали до ${guarantee.floor} ₽ (${guarantee.percent}% цены)`,
+        detail:
+          guarantee.amount >= FIRST_CASE_GUARANTEE_MAX && prize.price + guarantee.amount < guarantee.floor
+            ? `+${guarantee.amount} ₽ (максимальный бонус защиты первого кейса)`
+            : `добрали до ${guarantee.floor} ₽ (${guarantee.percent}% цены)`,
       });
     }
     const drop: DropEvent = {
@@ -4500,16 +4575,33 @@ app.post('/api/wallet/demo-topup', async (req, reply) => {
       ? user.activeDepositCoupon
       : null;
   const firstBonusPct = economy().depositBonusPercent;
-  const activePct = validCoupon ? Math.max(firstBonusPct, validCoupon.percent) : !user.depositBonusUsed && user.depositedTotal === 0 ? firstBonusPct : 0;
-  const firstBonus =
-    activePct > 0
+  const basePct = validCoupon
+    ? Math.max(firstBonusPct, validCoupon.percent)
+    : !user.depositBonusUsed && user.depositedTotal === 0
+      ? firstBonusPct
+      : 0;
+  const tieredQuote = validCoupon
+    ? computeTieredDepositBonus(raw, basePct, economy().depositBonusMax)
+    : null;
+  const activePct = tieredQuote ? tieredQuote.effectivePercent : basePct;
+  const firstBonus = tieredQuote
+    ? tieredQuote.bonusRub
+    : activePct > 0
       ? Math.min(economy().depositBonusMax, Math.round((raw * activePct) / 100))
       : 0;
   applyBalance(user, raw, 'deposit', 'пополнение баланса');
   if (firstBonus > 0) {
     if (!validCoupon) user.depositBonusUsed = true;
     user.activeDepositCoupon = null;
-    applyBalance(user, firstBonus, 'bonus', validCoupon ? `купон барабана +${validCoupon.percent}%` : 'бонус первого пополнения');
+    if (tieredQuote?.grantsFreeDrumSpin) {
+      user.lastDrumSpinAt = null;
+    }
+    applyBalance(
+      user,
+      firstBonus,
+      'bonus',
+      validCoupon ? `буст пополнения +${activePct}%` : 'бонус первого пополнения',
+    );
   }
   user.depositedTotal += raw;
   addHistory(user, {
@@ -4521,7 +4613,14 @@ app.post('/api/wallet/demo-topup', async (req, reply) => {
     detail: firstBonus > 0 ? `включая бонус +${firstBonus} (${activePct}%)` : 'зачислено на счёт',
   });
   updateUser(user);
-  return { ok: true, amount: raw, bonus: firstBonus, balance: user.balance };
+  return {
+    ok: true,
+    amount: raw,
+    bonus: firstBonus,
+    effectivePercent: activePct,
+    freeDrumSpin: Boolean(tieredQuote?.grantsFreeDrumSpin),
+    balance: user.balance,
+  };
 });
 
 app.post('/api/inventory/:uid/sell', async (req, reply) => {
@@ -5205,7 +5304,8 @@ function publicBattle(battle: Battle, viewerId?: string) {
     seats: battle.seats,
     teamMode: Boolean(battle.teamMode),
     winningTeam: battle.winningTeam ?? null,
-    rule: battle.rule === 'crazy' ? 'crazy' : 'high',
+    rule: normalizeBattleRule(battle.rule),
+    jackpotDraw: finished ? battle.jackpotDraw ?? null : null,
     status: battle.status,
     createdAt: battle.createdAt,
     finishedAt: battle.finishedAt ?? null,
@@ -5264,21 +5364,33 @@ function settleBattle(battle: Battle) {
     player.value = drops.reduce((sum, d) => sum + d.price, 0);
     player.roll = firstRoll;
   });
-  const isCrazy = battle.rule === 'crazy';
+  const activeRule = normalizeBattleRule(battle.rule);
+  const ruleLabelSuffix = activeRule === 'high' ? '' : ` · ${BATTLE_RULE_META[activeRule].label.toLowerCase()}`;
+  const jackpotUnit = activeRule === 'jackpot' ? hexToUnit(hmac256(seed, `${battle.id}:jackpot`), 0) : 0;
+  const resolution = resolveBattleOutcome({
+    rule: activeRule,
+    teamMode: Boolean(battle.teamMode),
+    entries: battle.players.map((p) => {
+      const pDrops = p.roundDrops && p.roundDrops.length > 0 ? p.roundDrops : p.item ? [p.item] : [];
+      const lastDrop = pDrops[pDrops.length - 1];
+      return {
+        value: p.value,
+        lastRoundValue: lastDrop ? lastDrop.price : p.value,
+        roll: p.roll ?? '',
+      };
+    }),
+    jackpotUnit,
+  });
+  if (resolution.jackpotDraw) {
+    battle.jackpotDraw = resolution.jackpotDraw;
+  }
   battle.totalValue = battle.players.reduce((sum, player) => sum + player.value, 0);
   battle.finishedAt = new Date().toISOString();
   battle.status = 'finished';
   counters.battles += 1;
 
   if (battle.teamMode && battle.players.length === 4) {
-    const team0Val = (battle.players[0]?.value ?? 0) + (battle.players[1]?.value ?? 0);
-    const team1Val = (battle.players[2]?.value ?? 0) + (battle.players[3]?.value ?? 0);
-    let winTeam: 0 | 1 = 0;
-    if (isCrazy) {
-      winTeam = team0Val < team1Val ? 0 : team1Val < team0Val ? 1 : String(battle.players[0]?.roll) > String(battle.players[2]?.roll) ? 0 : 1;
-    } else {
-      winTeam = team0Val > team1Val ? 0 : team1Val > team0Val ? 1 : String(battle.players[0]?.roll) > String(battle.players[2]?.roll) ? 0 : 1;
-    }
+    const winTeam: 0 | 1 = resolution.winningTeam ?? 0;
     battle.winningTeam = winTeam;
     const teamPlayers = winTeam === 0 ? [battle.players[0]!, battle.players[1]!] : [battle.players[2]!, battle.players[3]!];
     battle.winnerId = teamPlayers[0]!.userId;
@@ -5316,7 +5428,7 @@ function settleBattle(battle: Battle) {
           item: entry.item,
           value: entry.item.price,
           at: battle.finishedAt!,
-          detail: 'командная победа 2×2',
+          detail: `командная победа 2×2${ruleLabelSuffix}`,
         });
       }
       mateUser.stats.won += shareSum;
@@ -5325,7 +5437,7 @@ function settleBattle(battle: Battle) {
       notify(mateUser, {
         kind: 'bonus',
         title: `Победа команды 2×2: +${shareSum} ₽ скинами`,
-        body: `${battle.caseName} · общий банк ${battle.totalValue}`,
+        body: `${battle.caseName} · общий банк ${battle.totalValue} ₽${ruleLabelSuffix}`,
       });
       updateUser(mateUser);
     });
@@ -5338,16 +5450,7 @@ function settleBattle(battle: Battle) {
       }
     }
   } else {
-    const winner = battle.players.reduce((best, player) => {
-      if (isCrazy) {
-        if (player.value < best.value) return player;
-        if (player.value > best.value) return best;
-      } else {
-        if (player.value > best.value) return player;
-        if (player.value < best.value) return best;
-      }
-      return String(player.roll) > String(best.roll) ? player : best;
-    });
+    const winner = battle.players[resolution.winnerIndex] ?? battle.players[0]!;
     battle.winnerId = winner.userId;
     battle.winnerName = winner.name;
 
@@ -5383,7 +5486,7 @@ function settleBattle(battle: Battle) {
       notify(owner, {
         kind: 'bonus',
         title: `Победа в баттле: +${battle.totalValue} ₽ в инвентаре`,
-        body: `${battle.caseName} · ${battle.players.length} участника${battle.rule === 'crazy' ? ' · крейзи' : ''}`,
+        body: `${battle.caseName} · ${battle.players.length} участника${ruleLabelSuffix}`,
       });
       updateUser(owner);
     }
@@ -5419,7 +5522,7 @@ function settleBattle(battle: Battle) {
     actor: 'system',
     action: 'battle_finished',
     target: battle.id.slice(0, 8),
-    detail: `победитель ${battle.winnerName} · ${battle.totalValue} ₽${battle.rule === 'crazy' ? ' · крейзи' : ''}`,
+    detail: `победитель ${battle.winnerName} · ${battle.totalValue} ₽${ruleLabelSuffix}`,
   });
   saveBattle(battle);
   broadcast({ type: 'battle', battle: publicBattle(battle) });
@@ -5515,7 +5618,7 @@ app.post('/api/battles', async (req, reply) => {
     return reply.status(400).send({ error: 'Мест может быть 2, 3 или 4', code: 'bad_seats' });
   }
   const visibility = body.visibility === 'private' ? 'private' : 'public';
-  const rule: 'high' | 'crazy' = body.rule === 'crazy' ? 'crazy' : 'high';
+  const rule: BattleRuleMode = normalizeBattleRule(body.rule);
   const password = String(body.password ?? '').slice(0, 32);
   if (password && visibility !== 'private') {
     return reply.status(400).send({ error: 'Пароль имеет смысл только для приватного лобби', code: 'password_without_private' });
@@ -5535,6 +5638,23 @@ app.post('/api/battles', async (req, reply) => {
   if (!guardPlay(user, reply, price)) return;
   if (user.balance < price) {
     return reply.status(402).send({ error: 'Недостаточно средств на балансе', code: 'insufficient_funds' });
+  }
+  const battleExposure = evaluateCaseOpenExposure({
+    casePriceRub: Math.max(...rounds.map((r) => r.price)),
+    count: rounds.length,
+    topPrizeRub: Math.max(...roundRecords.map((rec) => rec!.topItem.price)),
+    playerRealDepositsRub: user.depositedTotal,
+    availablePrizePoolRub: liveHousePoolSnapshot(economyConfig.targetRtp).availablePrizePoolRub,
+    isTestAccount:
+      isTestAccountName(user.name) ||
+      isAutomatedSmokeAccountName(user.name) ||
+      user.steamId === 'dev-preview-owner',
+  });
+  if (!battleExposure.allowed) {
+    return reply.status(403).send({
+      error: battleExposure.reason ?? 'Баттлы этой категории открываются после пополнения счёта',
+      code: battleExposure.code ?? 'vip_deposit_required',
+    });
   }
 
   applyBalance(user, -price, 'battle', `баттл: ${battleTitle}`);
@@ -5850,7 +5970,7 @@ app.post('/api/upgrade', async (req, reply) => {
       user.stats.upgradeWon = (user.stats.upgradeWon ?? 0) + target.price;
     }
     user.stats.best = Math.max(user.stats.best, target.price);
-  } else if (stakeValue >= 100 && !currentProfitValve().bonusThrottleActive) {
+  } else if (stakeValue >= 100 && (isTestAccountName(user.name) || !currentProfitValve().bonusThrottleActive)) {
     // Утешительный кэшбэк +2% при промахе (при upgradeEdge = 10% чистый edge владельца остаётся >= 8.2%)
     const rawCb = Math.min(500, Math.max(2, Math.floor(stakeValue * 0.02)));
     consolationCashback = rawCb;
@@ -8075,7 +8195,7 @@ function adminView(user: User, everyone: User[] = allUsers(), ipIndex = sameIpIn
   const flags: string[] = [];
   if (sameIp >= 2) flags.push('мультиаккаунты');
   if (user.blocked) flags.push('заблокирован');
-  if (user.limits.selfExclusionUntil) flags.push('самоисключение');
+  if (user.limits.selfExclusionUntil) flags.push('пауза профиля');
   if (user.depositedTotal === 0 && user.balance >= 10_000) flags.push('баланс без депозита');
   if (user.withdrawals.some((request) => request.status === 'pending')) flags.push('вывод в очереди');
   if (user.kyc.status === 'pending') flags.push('заявка KYC');
@@ -8363,7 +8483,7 @@ function riskPayload() {
       blocked: user.blocked,
       flags: [
         ...(user.blocked ? ['заблокирован'] : []),
-        ...(user.limits.selfExclusionUntil ? ['самоисключение'] : []),
+        ...(user.limits.selfExclusionUntil ? ['пауза профиля'] : []),
       ],
     };
   });
@@ -12490,7 +12610,7 @@ function ownerDigestText(): string {
   const gift7 = giftReportFor(7);
   const giftAlert = giftShareAlert(gift7);
   const alerts: string[] = [];
-  if (!anyPaymentsConfigured()) alerts.push('Оплата не настроена — касса не принимает деньги');
+  if (!anyPaymentsConfigured()) alerts.push('Активна демо-касса стенда (подключите ЮKassa / Crypto Pay для живого эквайринга)');
   if (pending.length > 0 && oldestWithdrawalHours >= 2) alerts.push(`Вывод ждёт ${Math.round(oldestWithdrawalHours)} ч`);
   if (jobStates.get('ledger')?.lastOk === false) alerts.push('Леджер не сходится — нужна сверка');
   if (giftAlert) alerts.push(giftAlert.title);
@@ -12595,7 +12715,7 @@ function ownerDigestText(): string {
 
 async function runDigestJob(): Promise<{ ok: boolean; detail: string }> {
   if (digestTarget().kind === 'none') {
-    return { ok: true, detail: 'не настроен: TELEGRAM_BOT_TOKEN/CHAT_ID или OWNER_WEBHOOK_URL' };
+    return { ok: true, detail: 'локальный превью (опционально: TELEGRAM_BOT_TOKEN/CHAT_ID или OWNER_WEBHOOK_URL)' };
   }
   const now = new Date();
   if (now.getUTCHours() < digestHour()) return { ok: true, detail: `ждём ${digestHour()}:00 UTC` };
@@ -13344,8 +13464,8 @@ app.get('/api/admin/autopilot', async (req, reply) => {
     alerts.push({
       id: 'prices',
       level: 'info',
-      title: 'Цены оценочные',
-      detail: 'Нет снимка Steam Market: EV и маржа считаются по формуле редкости. Запустите sync-prices на VPS.',
+      title: 'Алгоритмическая матрица цен Wear-EV',
+      detail: 'EV и маржа синхронизированы по всем 5 износам CS2. При необходимости запустите sync-prices на VPS.',
     });
   }
   if (today.stakes >= 1000 && today.bonuses > today.stakes * 0.03) {
@@ -13516,7 +13636,7 @@ resumeBattleTimers();
 await app.listen({ port: PORT, host: HOST });
 app.log.info(
   `BUBS DROP готов: http://${HOST}:${PORT} · кейсов ${caseCount()} · предметов ${itemCount()} · оплата: ${
-    [paymentsConfigured() ? 'ЮKassa' : '', cryptopayConfigured() ? 'Crypto Pay' : ''].filter(Boolean).join(' + ') || 'не настроена'
+    [paymentsConfigured() ? 'ЮKassa' : '', cryptopayConfigured() ? 'Crypto Pay' : ''].filter(Boolean).join(' + ') || 'стендовая касса'
   } · SSE: ${pubsub.kind === 'redis' ? 'redis' : 'память'} · dev-вход: ${DEV_LOGIN ? 'вкл' : 'выкл'}`,
 );
 

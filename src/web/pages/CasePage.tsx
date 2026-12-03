@@ -1,21 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Dices, RotateCcw, ShieldCheck, X } from 'lucide-react';
-import type { CaseDetails, CaseItem, Item, OpenBatchResult, OpenResult, Rarity } from '../../shared/types.ts';
+import { Dices, RotateCcw, Swords, TrendingUp, X } from 'lucide-react';
+import type { CaseDetails, CaseItem, Item, OpenBatchResult, OpenResult } from '../../shared/types.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { Link, navigate } from '../lib/router.tsx';
-import { dateRu, floatText, money, percent, RARITY_RU, RARITY_TINT, shortName, WEAR_RU } from '../lib/format.ts';
+import { dateRu, money, percent, RARITY_RU, RARITY_TINT, shortName, WEAR_RU } from '../lib/format.ts';
 import { tick, winSound } from '../lib/sound.ts';
 import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
-import { Coins, DropGlyph } from '../components/Coins.tsx';
+import { Coins } from '../components/Coins.tsx';
 import { addRecent, readRecent, writeRecent, type RecentDrop } from '../lib/recent.ts';
 import { readLocal, writeLocal } from '../lib/storage.ts';
 import { buildDemoReel, drawCaseItem } from '../../shared/demo-draw.ts';
 import { buildCaseTicketTable } from '../../shared/ticket-ranges.ts';
 import { inspectSkinPattern } from '../../shared/cs2-pattern.ts';
 import { WearFloatBar } from '../components/WearFloatBar.tsx';
-
-const TIER_ORDER: Rarity[] = ['Extraordinary', 'Covert', 'Classified', 'Restricted', 'Mil-Spec Grade'];
 
 /* ─────────────────────────── рулетка ─────────────────────────── */
 
@@ -217,7 +215,9 @@ function OpeningOverlay({
     } catch (error) {
       const message = error instanceof ApiError ? error.message : 'Сервер не ответил';
       toast(message, 'error');
-      if (error instanceof ApiError && error.code === 'insufficient_funds') setDepositOpen(true);
+      if (error instanceof ApiError && (error.code === 'insufficient_funds' || error.code === 'vip_deposit_required')) {
+        setDepositOpen(true);
+      }
       if (error instanceof ApiError && error.code === 'unauthorized') {
         // сессия истекла (например, сервер перезапускали) — предлагаем войти заново
         setUser(null);
@@ -254,7 +254,9 @@ function OpeningOverlay({
     } catch (error) {
       const message = error instanceof ApiError ? error.message : 'Сервер не ответил';
       toast(message, 'error');
-      if (error instanceof ApiError && error.code === 'insufficient_funds') setDepositOpen(true);
+      if (error instanceof ApiError && (error.code === 'insufficient_funds' || error.code === 'vip_deposit_required')) {
+        setDepositOpen(true);
+      }
       onClose();
     } finally {
       if (mounted.current) setBusy(false);
@@ -307,25 +309,20 @@ function OpeningOverlay({
   };
 
   return (
-    <div
-      className="overlay"
-      role="dialog"
-      aria-modal="true"
+    <section
+      className="caseInlineStage"
       aria-label={`Открытие кейса ${data.name}`}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && phase === 'result') onClose();
-      }}
     >
-      <div className="reelPanel">
+      <div className="reelPanel reelPanelInline">
         <div className="reelPanelHead">
           <span>
             {batch
               ? `Открыто ${batch.items.length} · ${data.name}`
               : phase === 'spin'
-                ? `Открываем «${data.name}»`
+                ? `Прокрутка «${data.name}»`
                 : 'Дроп зафиксирован'}
           </span>
-          <button className="closeBtn" onClick={onClose} aria-label="Закрыть" disabled={phase === 'spin' && !batch}>
+          <button className="closeBtn" onClick={onClose} aria-label="Свернуть сцену" disabled={phase === 'spin' && !batch}>
             <X size={16} />
           </button>
         </div>
@@ -484,14 +481,14 @@ function OpeningOverlay({
 
         {result && phase === 'result' && (
           <div className="reelFoot">
-            <span className="proof">Ролл зафиксирован — его можно проверить</span>
+            <span className="proof">Билет HMAC-SHA256 сохранён в истории проверок</span>
             <Link className="btn btnSm" to="/fair" onClick={onClose}>
-              Как проверяется дроп
+              Проверить Provably Fair
             </Link>
           </div>
         )}
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -546,16 +543,11 @@ function DemoOverlay({
   };
 
   return (
-    <div
-      className="overlay demoOverlay"
-      role="dialog"
-      aria-modal="true"
+    <section
+      className="caseInlineStage demoInlineStage"
       aria-label={`Тестовая прокрутка кейса ${data.name}`}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
     >
-      <div className="reelPanel demoPanel">
+      <div className="reelPanel demoPanel reelPanelInline">
         <div className="reelPanelHead">
           <span>
             <em className="demoBadge">тест</em> {phase === 'spin' ? 'Тестовая прокрутка ленты' : 'Пример выпадения из пула'}
@@ -594,7 +586,7 @@ function DemoOverlay({
                   </button>
                 )}
                 <button className="btn btnSm" onClick={onClose}>
-                  К составу
+                  К кейсу
                 </button>
               </div>
             </div>
@@ -604,87 +596,8 @@ function DemoOverlay({
         <div className="reelFoot">
           <span className="proof">Тест-крутка показывает работу ленты без списания со счёта</span>
           <button className="btn btnSm" onClick={onClose}>
-            Закрыть
+            Свернуть
           </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ─────────────────────────── шансы и математика ─────────────────────────── */
-
-function CaseTransparency({
-  data,
-  onDemo,
-}: {
-  data: CaseDetails;
-  sellbackRate?: number;
-  onDemo: () => void;
-}) {
-  const top = [...data.contents].sort((left, right) => right.price - left.price).slice(0, 6);
-  const odds = [...data.odds].sort((left, right) => right.chance - left.chance);
-  const maxDrop = top[0]?.price ?? 0;
-  const maxMult = data.price > 0 && maxDrop > 0 ? Math.max(1, Math.round((maxDrop / data.price) * 10) / 10) : 1;
-
-  return (
-    <section className="caseChances" aria-label="Шансы редкостей и топ-дропы">
-      <div className="caseChancesHead">
-        <div>
-          <span className="caseKicker">фиксированные веса HMAC-SHA256</span>
-          <h2>Редкости и главные трофеи кейса</h2>
-          <p>Точные шансы по тирам CS2 и шестёрка самых ценных скинов внутри этого кейса.</p>
-        </div>
-        <button className="btn btnSm caseDemoBtn" onClick={onDemo}>
-          <Dices size={15} /> Тест-крутка
-        </button>
-      </div>
-
-      <div className="oddsRail" role="list" aria-label="Шансы по редкостям">
-        {odds.map((odd) => (
-          <div className="oddChip" role="listitem" key={odd.tier} style={{ ['--tier' as string]: odd.color }}>
-            <span className="oddTier">{RARITY_RU[odd.tier]}</span>
-            <b>{percent(odd.chance)}</b>
-            <i style={{ width: `${Math.max(3, odd.chance * 100)}%` }} aria-hidden="true" />
-          </div>
-        ))}
-      </div>
-
-      <div className="caseChancesBody">
-        <div className="chanceMath">
-          <div>
-            <span>Главный трофей</span>
-            <b>{money(maxDrop)}</b>
-            <small>до ×{maxMult.toLocaleString('ru-RU')} от цены открытия</small>
-          </div>
-          <div>
-            <span>Скинов в пуле</span>
-            <b>{data.contents.length}</b>
-            <small>мгновенно на склад или в апгрейд</small>
-          </div>
-          <div>
-            <span>Мульти-открытие</span>
-            <b>до ×5</b>
-            <small>синхронная прокрутка лент за раз</small>
-          </div>
-        </div>
-
-        <div className="chanceTop">
-          <div className="chanceTopHead">
-            <span>топ-скины кейса</span>
-            <span>шанс</span>
-            <span>цена</span>
-          </div>
-          {top.map((entry) => (
-            <div className="chanceTopRow" key={entry.skin.id}>
-              <span className="chanceTopName">
-                <img src={entry.skin.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                <b>{shortName(entry.skin.name)}</b>
-              </span>
-              <span>{percent(entry.chance)}</span>
-              <span>{money(entry.price)}</span>
-            </div>
-          ))}
         </div>
       </div>
     </section>
@@ -784,11 +697,7 @@ export function CasePage({ id }: { id: string }) {
     setOpening(true);
   };
 
-  const arcItems = [...data.contents].slice(0, 6);
-  const grouped = TIER_ORDER.map((tier) => ({
-    tier,
-    items: data.contents.filter((item) => item.tier === tier),
-  })).filter((group) => group.items.length > 0);
+  const crownTrophies = [...data.contents].sort((a, b) => b.price - a.price).slice(0, 4);
 
   return (
     <div className="container page" style={{ ['--accent' as string]: data.accent }}>
@@ -798,7 +707,7 @@ export function CasePage({ id }: { id: string }) {
         <span style={{ color: 'var(--ink-dim)' }}>{data.name}</span>
       </nav>
 
-      <div className="caseHead">
+      <div className="caseHead caseHeadArena">
         <div>
           <h1>{data.name}</h1>
           <div className="caseHeadMeta">
@@ -814,80 +723,111 @@ export function CasePage({ id }: { id: string }) {
               В игре с <b>{dateRu(data.released)}</b>
             </span>
             <span>
-              Цена:{' '}
-              {data.flash && <s className="oldPriceStrike">{money(data.flash.oldPrice)} ₽</s>}{' '}
-              <b>{money(data.price)} ₽</b>
+              Топ-трофей: <b>{money(crownTrophies[0]?.maxPrice ?? crownTrophies[0]?.price ?? 0)} ₽</b>
             </span>
           </div>
         </div>
-      </div>
-
-      <div className="dropArc" aria-label="Возможные дропы">
-        {arcItems.slice(0, 3).map((entry) => (
-          <div className="arcItem" key={entry.skin.id} style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}>
-            <img src={entry.skin.image} alt={shortName(entry.skin.name)} loading="lazy" referrerPolicy="no-referrer" />
-            <span>{shortName(entry.skin.name)}</span>
-          </div>
-        ))}
-        <div className="arcCase">
-          <img loading="eager" decoding="async" fetchPriority="high" src={data.image} alt={data.name} referrerPolicy="no-referrer" />
+        <div className="caseHeadQuickLinks">
+          <Link className="btn btnSm" to={`/battles?case=${encodeURIComponent(data.id)}`}>
+            <Swords size={14} /> В Баттл с этим кейсом
+          </Link>
+          <Link className="btn btnSm" to="/upgrade">
+            <TrendingUp size={14} /> В Апгрейд
+          </Link>
         </div>
-        {arcItems.slice(3).map((entry) => (
-          <div className="arcItem" key={entry.skin.id} style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}>
-            <img src={entry.skin.image} alt={shortName(entry.skin.name)} loading="lazy" referrerPolicy="no-referrer" />
-            <span>{shortName(entry.skin.name)}</span>
-          </div>
-        ))}
       </div>
 
-      <div className="openBar">
-        <span className="openBarPrice">
-          {count > 1 ? `${money(data.price)} × ${count} = ${money(data.price * count)} ₽` : `${money(data.price)} ₽`}
-        </span>
-        <span className="countChips" role="group" aria-label="Сколько кейсов открыть">
-          {[1, 2, 3, 5].map((value) => (
-            <button
-              key={value}
-              className={`chip${count === value ? ' isOn' : ''}`}
-              onClick={() => setCount(value)}
-              aria-pressed={count === value}
-            >
-              ×{value}
-            </button>
-          ))}
-        </span>
-        <button className="btn btnPrimary" onClick={startOpen}>
-          {count > 1 ? `Открыть ×${count}` : 'Открыть кейс'}
-        </button>
-        <button
-          type="button"
-          className="btn btnSm"
-          onClick={() => {
-            if (!data.contents.length) {
-              toast('В этом кейсе пока нет предметов', 'error');
-              return;
-            }
-            setDemoOpen(true);
+      {opening ? (
+        <OpeningOverlay
+          data={data}
+          fast={fast}
+          count={count}
+          onClose={() => setOpening(false)}
+          onRecent={setRecent}
+        />
+      ) : demoOpen ? (
+        <DemoOverlay
+          data={data}
+          count={count}
+          reduceMotion={reduceMotion}
+          onClose={() => setDemoOpen(false)}
+          onReal={() => {
+            setDemoOpen(false);
+            startOpen();
           }}
-        >
-          <Dices size={14} /> Тест-крутка
-        </button>
-        <span className="fastToggle">
-          <button
-            className="switch"
-            role="switch"
-            aria-checked={fast}
-            aria-label="Быстрое открытие без рулетки"
-            onClick={() => setFast((value) => !value)}
-          >
-            <span />
+        />
+      ) : (
+        <div className="dropArc caseStagePodium" aria-label="Главные трофеи кейса">
+          {crownTrophies.slice(0, 2).map((entry) => (
+            <div className="arcItem" key={entry.skin.id} style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}>
+              <img src={entry.skin.image} alt={shortName(entry.skin.name)} loading="lazy" referrerPolicy="no-referrer" />
+              <span>{shortName(entry.skin.name)}</span>
+              <small className="arcItemPrice">{money(entry.price)} ₽</small>
+            </div>
+          ))}
+          <div className="arcCase">
+            <img loading="eager" decoding="async" fetchPriority="high" src={data.image} alt={data.name} referrerPolicy="no-referrer" />
+          </div>
+          {crownTrophies.slice(2, 4).map((entry) => (
+            <div className="arcItem" key={entry.skin.id} style={{ ['--tier' as string]: RARITY_TINT[entry.tier] }}>
+              <img src={entry.skin.image} alt={shortName(entry.skin.name)} loading="lazy" referrerPolicy="no-referrer" />
+              <span>{shortName(entry.skin.name)}</span>
+              <small className="arcItemPrice">{money(entry.price)} ₽</small>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {!opening && !demoOpen && (
+        <div className="openBar">
+          <span className="openBarPrice">
+            {count > 1 ? `${money(data.price)} × ${count} = ${money(data.price * count)} ₽` : `${money(data.price)} ₽`}
+          </span>
+          <span className="countChips" role="group" aria-label="Сколько кейсов открыть">
+            {[1, 2, 3, 5].map((value) => (
+              <button
+                key={value}
+                className={`chip${count === value ? ' isOn' : ''}`}
+                onClick={() => setCount(value)}
+                aria-pressed={count === value}
+              >
+                ×{value}
+              </button>
+            ))}
+          </span>
+          <button className="btn btnPrimary" onClick={startOpen}>
+            {count > 1 ? `Открыть ×${count}` : 'Открыть кейс'}
           </button>
-          Быстро (F)
-        </span>
-        <span className="openBarHint">
-          {user ? `Баланс: ${money(user.balance)} ₽ · Space — спин` : 'Вход в 1 клик'}
-        </span>
-      </div>
+          <button
+            type="button"
+            className="btn btnSm"
+            onClick={() => {
+              if (!data.contents.length) {
+                toast('В этом кейсе пока нет предметов', 'error');
+                return;
+              }
+              setDemoOpen(true);
+            }}
+          >
+            <Dices size={14} /> Тест-крутка
+          </button>
+          <span className="fastToggle">
+            <button
+              className="switch"
+              role="switch"
+              aria-checked={fast}
+              aria-label="Быстрое открытие без рулетки"
+              onClick={() => setFast((value) => !value)}
+            >
+              <span />
+            </button>
+            Быстро (F)
+          </span>
+          <span className="openBarHint">
+            {user ? `Баланс: ${money(user.balance)} ₽ · Space — спин` : 'Вход в 1 клик'}
+          </span>
+        </div>
+      )}
 
       <div className="oddsRail" role="list" aria-label="Шансы по редкостям" style={{ marginBottom: 18 }}>
         {[...data.odds]
@@ -977,43 +917,15 @@ export function CasePage({ id }: { id: string }) {
                   : percent(entry.chance)}
               </span>
               <Coins className="lootPrice" value={entry.price} size={10} />
+              {entry.minPrice && entry.maxPrice && entry.maxPrice > entry.minPrice && (
+                <small className="lootWearRange">
+                  {money(entry.minPrice)}–{money(entry.maxPrice)} ₽
+                </small>
+              )}
             </article>
           ));
         })()}
       </div>
-
-      <div className="tierRail" aria-label="Редкости в кейсе">
-        {grouped.map(({ tier, items }) => (
-          <span key={tier} className="tierChip">
-            <span className="swatch" style={{ ['--tier' as string]: RARITY_TINT[tier] }} aria-hidden="true" />
-            {RARITY_RU[tier]}
-            <b>{items.length} шт.</b>
-          </span>
-        ))}
-      </div>
-
-      {demoOpen && (
-        <DemoOverlay
-          data={data}
-          count={count}
-          reduceMotion={reduceMotion}
-          onClose={() => setDemoOpen(false)}
-          onReal={() => {
-            setDemoOpen(false);
-            startOpen();
-          }}
-        />
-      )}
-
-      {opening && (
-        <OpeningOverlay
-          data={data}
-          fast={fast}
-          count={count}
-          onClose={() => setOpening(false)}
-          onRecent={setRecent}
-        />
-      )}
     </div>
   );
 }

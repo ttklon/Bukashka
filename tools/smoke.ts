@@ -97,7 +97,9 @@ interface UserPayload {
 interface BattleView {
   id: string;
   caseName?: string;
-  rule?: 'high' | 'crazy';
+  rule?: 'high' | 'crazy' | 'terminal' | 'jackpot';
+  totalValue?: number;
+  roundCount?: number;
   status: 'waiting' | 'finished' | 'cancelled';
   winnerId: string | null;
   winnerName: string | null;
@@ -1863,6 +1865,58 @@ async function main() {
           `ставка ${comboUpg.data.stakeValue ?? 0} ₽ (доплата 120 ₽) · ${comboUpg.data.won ? 'выигрыш' : `кэшбэк +${comboUpg.data.consolationCashback ?? 0} ₽`}`,
         );
       }
+
+      // ── P44: Баттлы 2.0 (Терминал + Джекпот) и Wear-EV коридор цен кейса ──
+      const caseWearCheck = await p35Actor.client.get<{
+        contents?: { minPrice?: number; maxPrice?: number; price: number }[];
+      }>('/api/cases/crate-4011');
+      check(
+        'P44 · Wear-EV матрица кейса отдаёт реальный коридор BS..FN для каждого скина',
+        caseWearCheck.status === 200 &&
+          (caseWearCheck.data.contents?.length ?? 0) > 0 &&
+          caseWearCheck.data.contents!.every(
+            (entry) => typeof entry.minPrice === 'number' && typeof entry.maxPrice === 'number' && entry.maxPrice >= entry.minPrice,
+          ),
+        `предметов ${caseWearCheck.data.contents?.length ?? 0} с коридором BS..FN`,
+      );
+
+      const terminalBattle = await p35Actor.client.post<{
+        battle?: BattleView & { rule?: string; roundCount?: number };
+      }>('/api/battles', {
+        caseIds: [cheapest.id, cheapest.id],
+        seats: 2,
+        rule: 'terminal',
+        withBots: true,
+      });
+      check(
+        'P44 · Кейс-Баттл в режиме Терминал (2 раунда, решает финальный кейс)',
+        terminalBattle.status === 200 &&
+          terminalBattle.data.battle?.status === 'finished' &&
+          terminalBattle.data.battle?.rule === 'terminal' &&
+          terminalBattle.data.battle?.roundCount === 2,
+        `победитель ${terminalBattle.data.battle?.winnerName ?? '?'} · банк ${terminalBattle.data.battle?.totalValue ?? 0} ₽`,
+      );
+
+      const jackpotBattle = await p35Actor.client.post<{
+        battle?: BattleView & {
+          rule?: string;
+          jackpotDraw?: { winningTicket: number; shares: { ticketFrom: number; ticketTo: number }[] } | null;
+        };
+      }>('/api/battles', {
+        caseId: cheapest.id,
+        seats: 2,
+        rule: 'jackpot',
+        withBots: true,
+      });
+      check(
+        'P44 · Кейс-Баттл в режиме Джекпот (билет 1–100 000 по весу дропа)',
+        jackpotBattle.status === 200 &&
+          jackpotBattle.data.battle?.status === 'finished' &&
+          jackpotBattle.data.battle?.rule === 'jackpot' &&
+          (jackpotBattle.data.battle?.jackpotDraw?.winningTicket ?? 0) >= 1 &&
+          (jackpotBattle.data.battle?.jackpotDraw?.shares?.length ?? 0) === 2,
+        `билет #${jackpotBattle.data.battle?.jackpotDraw?.winningTicket ?? 0} → ${jackpotBattle.data.battle?.winnerName ?? '?'}`,
+      );
 
       const purgeRes = await new Client().post<{
         ok?: boolean;

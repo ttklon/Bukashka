@@ -1,8 +1,24 @@
 # RESEARCH LOG
 
 Формат: дата → источник → что нашли → решение. Ссылки кликабельны; код чужих
-проектов не копируется без лицензии. Для итераций P15–P43 проверены GitHub,
+проектов не копируется без лицензии. Для итераций P15–P44 проверены GitHub,
 конкуренты и материалы по юнит-экономике, RTP-контролю, OG, сверкам и воронке вывода.
+
+## 2026-11-30 — Срез P44: Математический аудит Wear-EV по 30 площадкам CS2 (`wrtzkevin-collab/csmarket-research`, MIT), инлайн-сцена рулетки без попапов (`MyCSGO / Key-Drop / Skin.Club`), режимы баттлов «Терминал + Джекпот» (`Clash.gg / DatDrop`) и ступенчатые бусты чека (`GGDrop`)
+
+### 1. Сравнительный разбор 30 живых сайтов с кейсами CS2 (`Key-Drop`, `MyCSGO`, `Case-Battle`, `GGDrop`, `Skin.Club`, `Hellcase`, `DatDrop`, `Clash.gg`, `SkinRave`, `Farmskins`, `ForceDrop`, `EasyDrop`, `CaseHunt`, `GoodDrop`, `TopSkin`, `BloodyCase`, `CSGORoll`, `EpicDrop`, `SkinBro`, `DaddySkins`, `GiveDrop`, `100skins`, `Skinbox`, `HyperDrop`, `BountyStars`, `DinoDrop`, `CaseHug`, `SkinLuck`, `CSGOEmpire`, `WagerTruth`)
+- **Источники:** `csgo-top.com/sites/key-drop-review/`, `eneba.com/hub/cs2-best/best-cs2-case-opening-sites/`, `metapress.com/best-cs2-case-opening-sites-in-2026-tested-reviewed/`, `skinsvault.gg/review/key-drop`, `vc.ru/services/3217287-mycsgo-obzor-keysev-apgrejda-i-kontraktov`, `casebattleofficial.com/`, `vc.ru/services/3172594-ggdrop-kak-otkryvat-kejsy-i-vyvodit-skyny-v-counter-strike-2`, `datdrop.com/battles`, `clash.gg/csgo-case-battles`, `cs2wh.com/best-cs2-case-battles-sites`.
+- **Ключевые находки и внедрённые решения P44:**
+  1. **Инлайн-сцена открытия кейсов вместо модального попапа + разгрузка шапки:** ни один из лидеров рынка (`MyCSGO`, `Key-Drop`, `Skin.Club`, `GGDrop`, `Case-Battle`) не закрывает страницу кейса тёмным модальным диалогом при клике «Открыть» и не дублирует одно и то же меню дважды подряд в шапке и под шапкой. В `CasePage.tsx` внедрена бесшовная инлайн-сцена `caseInlineStage` (при старте подиум кейса прямо на месте превращается в рулетку `×1..×5`), в `App.tsx` живая лента `LiveTicker` вынесена над sticky-шапкой, а в `Home.tsx` удалено повторное 6-кнопочное меню режимов.
+  2. **Скрытая утечка EV по износам CS2 (7 кейсов с фактическим RTP `101,4 % – 104,9 %`):** математическая сверка показала, что `assembleCase()` считал `EV` по одному произвольному износу `stableUnit(skin.id + ':float')` (например, `Battle-Scarred = 0.60`), тогда как реальный спин `drawItem()` крутил равномерный `float ∈ [0, 1)` со средним весом износа `0,6783`. Из-за этого 7 популярных кейсов (`crate-4695`, `crate-4698`, `crate-7003`, `crate-4138`, `crate-4236`, `crate-4061`, `crate-4011`) при `targetRtp = 0,94` фактически отдавали игрокам больше `100 %`! Интегрирование `evaluateSkinWearValuation` закрыло утечку в ноль (`0/42` кейсов с дрейфом).
+  3. **Депозитный допуск к VIP-синдикатам (`Key-Drop` Level-2/$2 gate):** на `Key-Drop` и `Case-Battle` бездепозитные бонусные аккаунты допускаются к стартовым кейсам, но отсекаются от хайролл-синдикатов до первого живого платежа. Подключён `evaluateCaseOpenExposure` на `/open`, `/open-batch` и `/battles` (`> 350 ₽` требует депозита и автоматически открывает окно Кассы).
+  4. **Боевые режимы Кейс-Баттлов «Терминал» и «Джекпот» (`Clash.gg / DatDrop / SkinRave`):** добавлены `Terminal Mode` (весь банк забирает победитель последнего раунда серии) и `Jackpot Mode` (финальный розыгрыш билета `1–100 000` пропорционально выбитой стоимости скинов).
+  5. **Ступенчатая лестница депозитных промокодов (`GGDrop` / `Skin.Club`):** внедрён `computeTieredDepositBonus` (`+3%` от `1 000 ₽`, `+5% + Барабан` от `3 000 ₽`, потолок `25%`) и исправлен баг, при котором `creditPaidInvoice` реальных платежей игнорировал активный промо-купон игрока.
+
+### 2. Осмысленный импорт с GitHub и аудит SPDX-лицензий
+- **Проверены и отклонены по лицензии:** `iqoooow/csskinuz` (`license: null` в GitHub API — отклонён), `calvinbtc/cs2arms` (`PolyForm Noncommercial 1.0.0` — отклонён), `denis-buimistr/vaultSkins` (`Proprietary` — отклонён).
+- **Проверен и адаптирован (`MIT`):**
+  - https://github.com/wrtzkevin-collab/csmarket-research (`license.spdx_id: MIT`, проверены `src/csmarket/wear.py` и `src/csmarket/probabilities.py`) — аналитическое интегрирование равномерной плотности float по 5 официальным рыночным границам износа Valve (`WEAR_INTERVALS`, `uniform_wear_weights`) для точного расчёта математического ожидания кейсов CS2 без предположений об одном износе. Реализован в `src/shared/wear-ev.ts` и подключён в `src/shared/catalog.ts`.
 
 ## 2026-11-30 — Срез P43: Стратификация витрины кейсов (`45 ₽ … 1 913 ₽`), антиманипуляционная оценка скинов (`s96488-dev/cs-case-tracker` + `steamanalyst/javascript`, MIT), Комбо-Апгрейд 2.0 (`MyCSGO` / `Case-Battle`) и сквозная сверка бухгалтерии `/admin`
 

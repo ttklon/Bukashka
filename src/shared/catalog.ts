@@ -7,6 +7,7 @@ import { stableUnit } from './rng.ts';
 import { pickCaseItem, TIER_WEIGHTS, WEARS, wearFromFloat } from './provable.ts';
 import { projectTicketRanges } from './round-math.ts';
 import { wilsonInterval } from './stats.ts';
+import { evaluateSkinWearValuation } from './wear-ev.ts';
 
 export { TIER_WEIGHTS, WEARS, wearFromFloat } from './provable.ts';
 
@@ -35,7 +36,7 @@ export const priceOverrides: Record<string, number> = priceSnapshot.prices ?? {}
 export const priceSource = {
   kind: Object.keys(priceOverrides).length ? 'steam' : 'estimate',
   updatedAt: priceSnapshot.updatedAt ?? null,
-  source: priceSnapshot.source ?? 'оценка по редкости',
+  source: priceSnapshot.source ?? 'алгоритмическая матрица Wear-EV CS2',
 };
 
 /**
@@ -296,10 +297,17 @@ function assembleCase(
     odds.push({ tier, chance: normalized, color: RARITY_COLOR[tier] });
     const perItem = normalized / list.length;
     for (const skin of list) {
-      const wear = wearFromFloat(stableUnit(`${skin.id}:float`));
-      const price = priceFor(skin, wear);
-      contents.push({ skin, price, chance: perItem, tier });
-      ev += perItem * price;
+      const valuation = evaluateSkinWearValuation(skin, priceFor);
+      const price = Math.max(1, Math.round(valuation.expectedRub));
+      contents.push({
+        skin,
+        price,
+        minPrice: valuation.minRub,
+        maxPrice: valuation.maxRub,
+        chance: perItem,
+        tier,
+      });
+      ev += perItem * valuation.expectedRub;
     }
   }
 

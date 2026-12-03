@@ -319,19 +319,19 @@ export function Home() {
   return (
     <PeekCaseContext.Provider value={{ onPeek: openPeek, favIds, onToggleFav: toggleFav }}>
       <div className="container page homePage">
-        {/* Компактная тактическая панель арены в 1 ряд — кейсы сразу на первом экране */}
-        <section className="showcaseCommandDeck" aria-label="События и игровые режимы CS2">
+        {/* Лаконичная оперативная полоса акций CS2 без дублирования главного меню */}
+        <section className="showcaseCommandDeck" aria-label="События и акции CS2">
           <div className="showcasePromoCluster">
             <button
               type="button"
               className="showcasePromoChip"
               onClick={() => void activateShowcasePromo()}
               disabled={promoBusy}
-              title="Активировать промокод к пополнению"
+              title="Активировать ступенчатый промокод к пополнению"
             >
               <Ticket size={14} aria-hidden="true" />
               <b>ARENA15</b>
-              <span>+15% + Барабан</span>
+              <span>до +20% + Барабан</span>
             </button>
 
             {sprint && (
@@ -352,26 +352,14 @@ export function Home() {
             )}
           </div>
 
-          <nav className="showcaseModePills" aria-label="Быстрый переход в режимы">
-            <Link className="showcaseModePill" to="/battles">
-              <Swords size={14} /> Баттлы
-            </Link>
-            <Link className="showcaseModePill" to="/upgrade">
-              <TrendingUp size={14} /> Апгрейд
-            </Link>
-            <Link className="showcaseModePill" to="/contract">
-              <Layers size={14} /> Контракты
-            </Link>
-            <Link className="showcaseModePill" to="/changer">
-              <Sparkles size={14} /> Обменник
-            </Link>
+          <div className="showcaseModePills">
             <Link className="showcaseModePill" to="/daily">
               <Gift size={14} /> Сейф дня
             </Link>
             <Link className="showcaseModePill" to="/event">
-              <Flame size={14} /> Операция
+              <Flame size={14} /> Операция АРЕНА
             </Link>
-          </nav>
+          </div>
         </section>
 
         {/* Панель фильтрации по оружию и бюджету */}
@@ -560,9 +548,8 @@ export function Home() {
                       name: entry.skin.name,
                       float: 0.03,
                     });
-                    const ftRub = Math.max(1, Math.round(entry.price * 0.78));
-                    const mwRub = entry.price;
-                    const fnRub = Math.round(entry.price * 1.24);
+                    const bsRub = entry.minPrice ?? Math.max(1, Math.round(entry.price * 0.85));
+                    const fnRub = entry.maxPrice ?? Math.round(entry.price * 1.4);
                     return (
                       <div
                         key={entry.skin.id}
@@ -583,7 +570,7 @@ export function Home() {
                           <Coins value={entry.price} size={10} />
                         </div>
                         <small style={{ fontSize: 10, color: 'var(--ink-dim)', display: 'block', marginBottom: 4 }}>
-                          FT {money(ftRub)} · MW {money(mwRub)} · FN {money(fnRub)} ₽
+                          BS {money(bsRub)} – FN {money(fnRub)} ₽
                         </small>
                         <button
                           type="button"

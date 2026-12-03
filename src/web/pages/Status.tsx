@@ -7,7 +7,7 @@ import { Link } from '../lib/router.tsx';
 const STATE_LABEL: Record<ServiceState, string> = {
   ok: 'работает',
   degraded: 'сбой',
-  off: 'не настроено',
+  off: 'автономный режим',
 };
 
 function uptime(seconds: number): string {

@@ -8,7 +8,7 @@ import { useApp } from '../state.tsx';
 import { useEconomy } from '../lib/economy.ts';
 import { DropGlyph } from '../components/Coins.tsx';
 import { ItemRoundBar } from '../components/RoundMoneyBar.tsx';
-import { battleReveal } from '../../shared/battle.ts';
+import { BATTLE_RULE_META, battleReveal, normalizeBattleRule, type BattleRuleMode } from '../../shared/battle.ts';
 
 interface BattlePlayerView {
   userId: string;
@@ -33,7 +33,12 @@ export interface BattleView {
   seats: number;
   teamMode?: boolean;
   winningTeam?: 0 | 1 | null;
-  rule?: 'high' | 'crazy';
+  rule?: BattleRuleMode;
+  jackpotDraw?: {
+    winningTicket: number;
+    unit: number;
+    shares: { index: number; chance: number; ticketFrom: number; ticketTo: number }[];
+  } | null;
   status: 'waiting' | 'finished' | 'cancelled';
   createdAt: string;
   finishedAt: string | null;
@@ -91,7 +96,8 @@ function BattleResult({
   const stepMs = battle.stepMs ?? 1600;
   const [now, setNow] = useState(() => Date.now());
   const state = battleReveal(battle.finishedAt, battle.players.length, stepMs, now);
-  const isCrazy = battle.rule === 'crazy';
+  const activeRule = normalizeBattleRule(battle.rule);
+  const isCrazy = activeRule === 'crazy';
 
   // Пока идёт вскрытие — тикаем; после финала таймер не нужен.
   useEffect(() => {
@@ -103,7 +109,18 @@ function BattleResult({
   const revealedPlayers = battle.players.filter((_, index) => index < state.revealed);
   const shownValue = revealedPlayers.reduce((sum, player) => sum + (player.value ?? 0), 0);
   const rows = state.done
-    ? [...battle.players].sort((a, b) => (isCrazy ? a.value - b.value : b.value - a.value))
+    ? [...battle.players].sort((a, b) => {
+        if (activeRule === 'jackpot') {
+          if (a.userId === battle.winnerId) return -1;
+          if (b.userId === battle.winnerId) return 1;
+        }
+        if (activeRule === 'terminal') {
+          const aLast = a.roundDrops?.[a.roundDrops.length - 1]?.price ?? a.value;
+          const bLast = b.roundDrops?.[b.roundDrops.length - 1]?.price ?? b.value;
+          return bLast - aLast;
+        }
+        return isCrazy ? a.value - b.value : b.value - a.value;
+      })
     : battle.players;
 
   return (
@@ -119,10 +136,15 @@ function BattleResult({
                   : 'Вскрываем кейсы…'}
             </h2>
             <p className="modalSub">
-              {battle.caseName} · {battle.players.length} участника
-              {isCrazy ? ' · крейзи (меньше берёт всё)' : ''} · банк {money(battle.totalValue)} ₽
+              {battle.caseName} · {battle.players.length} участника · {BATTLE_RULE_META[activeRule].label} (
+              {BATTLE_RULE_META[activeRule].short}) · банк {money(battle.totalValue)} ₽
               {!state.done && ` · на столе ${money(shownValue)}`}
             </p>
+            {state.done && activeRule === 'jackpot' && battle.jackpotDraw && (
+              <p className="modalSub" style={{ color: 'var(--gold)', fontWeight: 700, marginTop: 4 }}>
+                Билет Джекпота #{String(battle.jackpotDraw.winningTicket).padStart(5, '0')} из 100 000
+              </p>
+            )}
           </div>
           <button className="iconBtn" onClick={onClose} aria-label="Закрыть">
             <X size={18} />
@@ -248,11 +270,11 @@ export function Battles() {
   const economy = useEconomy();
   const [payload, setPayload] = useState<BattlesPayload | null>(null);
   const [cases, setCases] = useState<CaseSummary[]>([]);
-  const [caseId, setCaseId] = useState('');
+  const [caseId, setCaseId] = useState(() => new URLSearchParams(window.location.search).get('case') ?? '');
   const [seriesIds, setSeriesIds] = useState<string[]>([]);
   const [seats, setSeats] = useState(2);
   const [teamMode, setTeamMode] = useState(false);
-  const [rule, setRule] = useState<'high' | 'crazy'>('high');
+  const [rule, setRule] = useState<BattleRuleMode>('high');
   const [withBots, setWithBots] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<BattleView | null>(null);
@@ -278,7 +300,10 @@ export function Battles() {
       .get<{ cases: CaseSummary[] }>('/api/cases')
       .then((data) => {
         setCases(data.cases);
-        setCaseId((current) => current || data.cases[0]?.id || '');
+        setCaseId((current) => {
+          if (current && data.cases.some((c) => c.id === current)) return current;
+          return data.cases[0]?.id || '';
+        });
       })
       .catch(() => undefined);
   }, [load]);
@@ -630,19 +655,43 @@ export function Battles() {
               className={`battleSeatBtn${rule === 'high' ? ' battleSeatBtnOn' : ''}`}
               onClick={() => setRule('high')}
               aria-pressed={rule === 'high'}
-              title="Побеждает самый дорогой дроп"
+              title={BATTLE_RULE_META.high.hint}
             >
-              Дороже
+              Классика
             </button>
             <button
               className={`battleSeatBtn${rule === 'crazy' ? ' battleSeatBtnOn isCrazy' : ''}`}
               onClick={() => setRule('crazy')}
               aria-pressed={rule === 'crazy'}
-              title="Самый дешёвый дроп забирает все скины стола"
+              title={BATTLE_RULE_META.crazy.hint}
             >
               Крейзи
             </button>
+            <button
+              className={`battleSeatBtn${rule === 'terminal' ? ' battleSeatBtnOn' : ''}`}
+              onClick={() => {
+                setRule('terminal');
+                if (seriesIds.length < 2 && chosen) {
+                  setSeriesIds([chosen.id, chosen.id]);
+                }
+              }}
+              aria-pressed={rule === 'terminal'}
+              title={BATTLE_RULE_META.terminal.hint}
+            >
+              Терминал
+            </button>
+            <button
+              className={`battleSeatBtn${rule === 'jackpot' ? ' battleSeatBtnOn' : ''}`}
+              onClick={() => setRule('jackpot')}
+              aria-pressed={rule === 'jackpot'}
+              title={BATTLE_RULE_META.jackpot.hint}
+            >
+              Джекпот
+            </button>
           </div>
+          <small style={{ color: 'var(--ink-dim)', fontSize: 11, display: 'block', marginTop: 4 }}>
+            {BATTLE_RULE_META[rule].short}
+          </small>
         </div>
 
         <div className="battleField">
@@ -785,7 +834,9 @@ export function Battles() {
                     <div>
                       <b>
                         {battle.caseName}
-                        {battle.rule === 'crazy' && <span className="battleCrazyChip">крейзи</span>}
+                        {battle.rule && battle.rule !== 'high' && (
+                          <span className="battleCrazyChip">{BATTLE_RULE_META[normalizeBattleRule(battle.rule)].label.toLowerCase()}</span>
+                        )}
                         {battle.visibility === 'private' && <span className="battlePrivateChip">по коду</span>}
                       </b>
                       <span>
@@ -885,7 +936,9 @@ export function Battles() {
                 </span>
                 <span className="battleRecentWinner">
                   <Crown size={13} /> {battle.winnerName}
-                  {battle.rule === 'crazy' && <em className="battleCrazyChip">крейзи</em>}
+                  {battle.rule && battle.rule !== 'high' && (
+                    <em className="battleCrazyChip">{BATTLE_RULE_META[normalizeBattleRule(battle.rule)].label.toLowerCase()}</em>
+                  )}
                 </span>
                 <span className="battleRecentValue">
                   <DropGlyph size={11} /> {money(battle.totalValue)}

@@ -9,6 +9,7 @@ import { Link } from '../lib/router.tsx';
 import { useApp } from '../state.tsx';
 import { Coins } from '../components/Coins.tsx';
 import { FTD_COPY } from '../../shared/experiments.ts';
+import { computeTieredDepositBonus } from '../../shared/promos.ts';
 
 const METHODS = [
   { id: 'sbp', name: 'СБП', note: 'по QR или номеру телефона', fee: '0%', icon: <Landmark size={17} /> },
@@ -453,29 +454,38 @@ export function Deposit() {
                 ))}
               </div>
 
-              <div className="convertLine">
-                <span>К оплате: {money(amount)} ₽</span>
-                <span aria-hidden="true">→</span>
-                <b>
-                  На баланс:{' '}
-                  {money(
-                    user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now()
-                      ? amount + Math.min(2500, Math.round((amount * user.activeDepositCoupon.percent) / 100))
-                      : amount,
-                  )}{' '}
-                  ₽
-                </b>
-              </div>
+              {(() => {
+                const validCoupon =
+                  user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now()
+                    ? user.activeDepositCoupon
+                    : null;
+                const tiered = validCoupon
+                  ? computeTieredDepositBonus(amount, validCoupon.percent, depositBonus?.max ?? 2500)
+                  : null;
+                return (
+                  <>
+                    <div className="convertLine">
+                      <span>К оплате: {money(amount)} ₽</span>
+                      <span aria-hidden="true">→</span>
+                      <b>На баланс: {money(amount + (tiered ? tiered.bonusRub : 0))} ₽</b>
+                    </div>
 
-              {user?.activeDepositCoupon && new Date(user.activeDepositCoupon.expiresAt).getTime() > Date.now() && (
-                <div className="depositBonus">
-                  <b>Активен купон +{user.activeDepositCoupon.percent}% к пополнению</b>
-                  <span>
-                    При зачислении {money(amount)} ₽ на баланс автоматически добавится ещё +
-                    {money(Math.min(2500, Math.round((amount * user.activeDepositCoupon.percent) / 100)))} бонусом.
-                  </span>
-                </div>
-              )}
+                    {tiered && (
+                      <div className="depositBonus">
+                        <b>
+                          Активен ступенчатый буст +{tiered.effectivePercent}% (+{money(tiered.bonusRub)} ₽
+                          {tiered.grantsFreeDrumSpin ? ' + спин Барабана' : ''})
+                        </b>
+                        <span>
+                          {tiered.nextTierThresholdRub
+                            ? `Поднимите сумму до ${money(tiered.nextTierThresholdRub)} ₽ — бонус автоматически вырастет до +${Math.min(25, tiered.basePercent + tiered.nextTierExtraPercent)}%${tiered.nextTierThresholdRub >= 3000 ? ' + бесплатный спин Барабана' : ''}.`
+                            : 'Максимальная ступень хайролл-буста активна — бонус и спин Барабана начисляются мгновенно.'}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
 
               {depositBonus && depositBonus.percent > 0 && (!user || user.depositedTotal === 0) && (
                 <div className={`depositBonus ftd-${ftdVariant}`}>

@@ -40,6 +40,10 @@ export interface Item {
 export interface CaseItem {
   skin: Skin;
   price: number;
+  /** Минимальная цена в Battle-Scarred (₽). */
+  minPrice?: number;
+  /** Максимальная цена в Factory New (₽). */
+  maxPrice?: number;
   chance: number;
   tier: Rarity;
   /** Непрерывный диапазон билетов в шкале 1..100 000 для проверки ролла. */
@@ -517,8 +521,14 @@ export interface Battle {
   code?: string;
   /** sha256(id:пароль); сам пароль не хранится и не отдаётся клиенту. */
   passwordHash?: string;
-  /** Правило определения победителя: самый дорогой дроп (high) или самый дешёвый — Крейзи (crazy). */
-  rule?: 'high' | 'crazy';
+  /** Правило определения победителя: Классика (high), Крейзи (crazy), Терминал — только последний раунд (terminal) или Джекпот по весу дропа (jackpot). */
+  rule?: 'high' | 'crazy' | 'terminal' | 'jackpot';
+  /** Протокол финального билета в режиме Джекпот (шкала 1..100 000). */
+  jackpotDraw?: {
+    winningTicket: number;
+    unit: number;
+    shares: { index: number; chance: number; ticketFrom: number; ticketTo: number }[];
+  };
   /** sha256(seed) публикуется сразу — до результата. */
   seedHash: string;
   /** Сам сид не уходит клиенту, пока баттл не завершён. */
