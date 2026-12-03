@@ -247,26 +247,26 @@ const SIGNATURE_CASE_PROFILES: Record<
   'crate-4598': { title: 'Призма Неон · Коготь ★', minTier: 'Restricted' },
   // Узнаваемые русскоязычные коллекции CS2 с ★ ножами и перчатками (95 – 240 ₽)
   'crate-4747': { title: 'Змеиный Укус · Перчатки ★', minTier: 'Restricted' },
-  'crate-4846': { title: 'Отдача CS2 · Поток Информации' },
+  'crate-4846': { title: 'Отдача CS2 · Поток Информации', minTier: 'Restricted', maxTier: 'Covert' },
   'crate-4089': { title: 'Хрома 2 · Керамбит Допплер', minTier: 'Restricted' },
   'crate-4011': { title: 'Феникс · AWP Азимов', maxTier: 'Covert' },
-  'crate-4548': { title: 'Опасная Зона · AK-47 Азимов' },
+  'crate-4548': { title: 'Опасная Зона · AK-47 Азимов', minTier: 'Restricted', maxTier: 'Covert' },
   'crate-4482': { title: 'Горизонт · Коготь & Стилет', minTier: 'Restricted' },
-  'crate-4017': { title: 'Охотничий Арсенал · Вулкан' },
-  'crate-4698': { title: 'Разлом · Пустынный Повстанец' },
+  'crate-4017': { title: 'Охотничий Арсенал · Вулкан', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4698': { title: 'Разлом · Пустынный Повстанец', minTier: 'Restricted', maxTier: 'Covert' },
   'crate-4620': { title: 'Расколотая Сеть · Скелетный Нож', minTier: 'Restricted' },
-  'crate-4790': { title: 'Хищные Воды · Океанский Драйв' },
+  'crate-4790': { title: 'Хищные Воды · Океанский Драйв', minTier: 'Restricted', maxTier: 'Covert' },
   'crate-4669': { title: 'Юбилейный CS20 · Классический Нож', minTier: 'Restricted' },
-  'crate-4695': { title: 'Призма 2 · Императрица & Маг-7' },
-  'crate-4281': { title: 'Гамма 2 · Автотроника' },
-  'crate-4351': { title: 'Спектр · Кровавый Спорт' },
+  'crate-4695': { title: 'Призма 2 · Императрица & Маг-7', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4281': { title: 'Гамма 2 · Автотроника', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4351': { title: 'Спектр · Кровавый Спорт', minTier: 'Restricted', maxTier: 'Covert' },
   'crate-4138': { title: 'Теневой Кейс · Тычковые Ножи', minTier: 'Restricted' },
   'crate-4091': { title: 'Фальшион · Аквамариновая Месть', minTier: 'Restricted' },
-  'crate-4233': { title: 'Хрома 3 · Судный День' },
-  'crate-4061': { title: 'Хрома · Мраморный Градиент' },
-  'crate-4187': { title: 'Дикое Пламя · Топливный Инжектор' },
-  'crate-4186': { title: 'Револьверный Арсенал · Градиент' },
-  'crate-4001': { title: 'Оружейный Кейс CS · Поверхностная Закалка' },
+  'crate-4233': { title: 'Хрома 3 · Судный День', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4061': { title: 'Хрома · Мраморный Градиент', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4187': { title: 'Дикое Пламя · Топливный Инжектор', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4186': { title: 'Револьверный Арсенал · Градиент', minTier: 'Restricted', maxTier: 'Covert' },
+  'crate-4001': { title: 'Оружейный Кейс CS · Поверхностная Закалка', minTier: 'Restricted', maxTier: 'Covert' },
   'crate-4004': { title: 'Оружейный Кейс #2 · Кровавая Паутина', minTier: 'Restricted' },
   // Стартовые оружейные фарм-коллекции (40 – 60 ₽, быстрый первый спин)
   'crate-4010': { title: 'Оружейный Фарм #3 · USP-S Нержавейка', maxTier: 'Covert' },
@@ -385,19 +385,31 @@ function buildCase([id, name, image, itemIds, , , released]: RawCase, index: num
   const allSkins = itemIds.map((sid) => skinsById.get(sid)).filter((s): s is Skin => Boolean(s));
   const profile = SIGNATURE_CASE_PROFILES[id];
   let skins = allSkins;
-  if (profile?.minTier === 'Classified') {
+  const minTier = profile?.minTier;
+  const maxTier = profile?.maxTier;
+
+  // Когда заданы оба порога (minTier + maxTier), берём скины строго в коридоре:
+  // например, Restricted..Covert — это про-сборки с дорогими Covert-стволами
+  // (Asiimov, Fire Serpent), но без ножей ★. Заполняет средний чек 120–450 ₽.
+  if (minTier && maxTier === 'Covert') {
+    const mid = allSkins.filter((s) => {
+      const t = economyTier(s);
+      return t !== 'Extraordinary' && t !== 'Contraband';
+    });
+    if (mid.length >= 6) skins = mid;
+  } else if (minTier === 'Classified') {
     const elite = allSkins.filter((s) => {
       const t = economyTier(s);
       return t === 'Classified' || t === 'Covert' || t === 'Extraordinary' || t === 'Contraband';
     });
     if (elite.length >= 4) skins = elite;
-  } else if (profile?.minTier === 'Restricted') {
+  } else if (minTier === 'Restricted') {
     const pro = allSkins.filter((s) => {
       const t = economyTier(s);
       return t === 'Restricted' || t === 'Classified' || t === 'Covert' || t === 'Extraordinary' || t === 'Contraband';
     });
     if (pro.length >= 5) skins = pro;
-  } else if (profile?.maxTier === 'Covert') {
+  } else if (maxTier === 'Covert') {
     const farm = allSkins.filter((s) => economyTier(s) !== 'Extraordinary');
     if (farm.length >= 6) skins = farm;
   } else {
