@@ -580,6 +580,13 @@ export interface ContractResult {
   roll: string;
   nonce: number;
   serverSeedHash: string;
+  /** Прогноз float крафта по формуле CS2 Source 2 Trade-Up (нормализованные входы → выход). */
+  floatPrediction?: {
+    avgNormalizedFloat: number;
+    outputFloat: number;
+    outputWear: Wear;
+    outputWearCode: 'FN' | 'MW' | 'FT' | 'WW' | 'BS';
+  };
 }
 
 export type DepositStatus = 'pending' | 'accepted' | 'rejected';

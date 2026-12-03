@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Layers, Sparkles, X } from 'lucide-react';
 import type { ContractResult, InventoryItem } from '../../shared/types.ts';
-import type { ContractDistribution } from '../../shared/contract-solver.ts';
+import type { ContractDistribution, Cs2TradeUpFloatPrediction as Cs2FloatPrediction } from '../../shared/contract-solver.ts';
 import { api, ApiError } from '../lib/api.ts';
 import { money, RARITY_RU, RARITY_TINT, shortName } from '../lib/format.ts';
 import { Link, navigate } from '../lib/router.tsx';
@@ -20,7 +20,7 @@ export function Contract() {
   const [stake, setStake] = useState<InventoryItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ContractResult | null>(null);
-  const [preview, setPreview] = useState<ContractDistribution | null>(null);
+  const [preview, setPreview] = useState<{ distribution: ContractDistribution; floatPrediction?: Cs2FloatPrediction } | null>(null);
 
   const stakeValue = useMemo(() => stake.reduce((sum, entry) => sum + entry.item.price, 0), [stake]);
   const inv = user?.inventory ?? [];
@@ -33,12 +33,12 @@ export function Contract() {
     let alive = true;
     const timer = window.setTimeout(() => {
       void api
-        .post<{ distribution: ContractDistribution }>('/api/contract/preview', {
+        .post<{ distribution: ContractDistribution; floatPrediction?: Cs2FloatPrediction }>('/api/contract/preview', {
           stakeUids: stake.map((s) => s.uid),
           stakeValue,
         })
         .then((res) => {
-          if (alive) setPreview(res.distribution);
+          if (alive) setPreview({ distribution: res.distribution, floatPrediction: res.floatPrediction });
         })
         .catch(() => undefined);
     }, 120);
@@ -92,8 +92,8 @@ export function Contract() {
     }
   };
 
-  const minDrop = preview?.minOutcomeRub ?? Math.max(1, Math.round(stakeValue * 0.25));
-  const maxDrop = preview?.maxOutcomeRub ?? Math.round(stakeValue * 4);
+  const minDrop = preview?.distribution.minOutcomeRub ?? Math.max(1, Math.round(stakeValue * 0.25));
+  const maxDrop = preview?.distribution.maxOutcomeRub ?? Math.round(stakeValue * 4);
 
   return (
     <div className="container page">
@@ -148,19 +148,24 @@ export function Contract() {
               ))}
           </div>
 
-          {preview && preview.slots.length > 0 && (
+          {preview && preview.distribution.slots.length > 0 && (
             <div style={{ margin: '14px 0 16px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                 <span className="eyebrow" style={{ margin: 0 }}>
                   <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                  Возможный крафт из каталога ({preview.slots.length} скинов · билеты 1–100 000)
+                  Возможный крафт из каталога ({preview.distribution.slots.length} скинов · билеты 1–100 000)
                 </span>
                 <span style={{ fontSize: 12, color: 'var(--gold)', fontWeight: 700 }}>
-                  от {money(preview.minOutcomeRub)} ₽ до {money(preview.maxOutcomeRub)} ₽
+                  от {money(preview.distribution.minOutcomeRub)} ₽ до {money(preview.distribution.maxOutcomeRub)} ₽
                 </span>
               </div>
+              {preview.floatPrediction && (
+                <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>
+                  Прогноз float крафта (CS2 Source 2): <b style={{ color: 'var(--text)' }}>{preview.floatPrediction.outputFloat.toFixed(4)}</b> · {preview.floatPrediction.outputWear} ({preview.floatPrediction.outputWearCode})
+                </div>
+              )}
               <div className="peekDropsGrid">
-                {[...preview.slots]
+                {[...preview.distribution.slots]
                   .sort((a, b) => b.item.price - a.item.price)
                   .slice(0, 8)
                   .map((slot) => (
@@ -328,6 +333,11 @@ export function Contract() {
               })()}
               <b>{shortName(result.item.item.name)}</b>
               <Coins value={result.item.item.price} size={14} />
+              {result.floatPrediction && (
+                <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  float {result.floatPrediction.outputFloat.toFixed(4)} · {result.floatPrediction.outputWear}
+                </span>
+              )}
               <ItemRoundBar spent={result.stakeValue} itemValue={result.item.item.price} sellbackRate={economy.sellbackRate} />
             </div>
             <div className="modalActions">

@@ -129,7 +129,7 @@ const TIER_BASE: Record<string, [number, number]> = {
   Restricted: [38, 460],
   Classified: [140, 1400],
   Covert: [420, 3800],
-  Extraordinary: [1600, 62_000],
+  Extraordinary: [12_200, 50_500],
   Contraband: [24_000, 96_000],
 };
 
@@ -142,8 +142,8 @@ export const WEAR_FACTOR: Record<Wear, number> = {
 };
 
 const CATEGORY_FACTOR: Record<string, number> = {
-  Knives: 1.45,
-  Gloves: 1.3,
+  Knives: 1.15,
+  Gloves: 1.12,
   Rifles: 1.1,
   Pistols: 0.92,
   SMGs: 0.82,
@@ -151,24 +151,63 @@ const CATEGORY_FACTOR: Record<string, number> = {
   Equipment: 0.7,
 };
 
-/** Демо-цена: детерминированная, лог-равномерная внутри полосы редкости. */
+/** ★-предметы в каталоге помечены как Covert — для экономики и прайсера это редкий спецпредмет Extraordinary. */
+function economyTier(skin: Skin): Rarity {
+  if (skin.name.startsWith('★')) return 'Extraordinary';
+  return skin.rarity;
+}
+
+/** Аутентичный рыночный коэффициент модели ножа/перчаток и паттерна CS2 (без дешёвых бабочек по 3 000 ₽). */
+function cs2FinishAndModelMultiplier(skin: Skin, effectiveTier: Rarity): number {
+  const n = skin.name.toLowerCase();
+  if (effectiveTier === 'Extraordinary') {
+    let modelMult = 1.0;
+    if (/karambit|butterfly knife|m9 bayonet|skeleton knife|talon knife/.test(n)) {
+      modelMult = 1.42;
+    } else if (/sport gloves|specialist gloves|vice|pandora|hedge maze|amphibious|spearmint/.test(n)) {
+      modelMult = 1.35;
+    } else if (/bayonet|stiletto|ursus|nomad|classic knife|kukri|huntsman|flip knife/.test(n)) {
+      modelMult = 1.05;
+    } else if (/navaja|gut knife|shadow daggers|falchion|bowie/.test(n)) {
+      modelMult = 0.78;
+    }
+
+    let finishMult = 1.0;
+    if (/gamma doppler|doppler|fade|marble fade|lore|crimson web|slaughter|autotronic|tiger tooth|emerald/.test(n)) {
+      finishMult = 1.28;
+    } else if (/case hardened|black laminate|night|blue steel|ultraviolet|damascus/.test(n)) {
+      finishMult = 0.96;
+    } else if (/safari mesh|boreal forest|forest ddpat|scorched|urban masked|rust coat|stained/.test(n)) {
+      finishMult = 0.74;
+    }
+    return modelMult * finishMult;
+  }
+
+  // Множитель финиша применяется только к ножам и перчаткам (★): именно их
+  // реалистичная оценка — цель P45. Обычные Covert-скины (Asiimov, Fire Serpent)
+  // оцениваются базовой полосой редкости, чтобы фарм-кейсы оставались доступными.
+  return 1.0;
+}
+
+/** Рыночная матрица цен CS2: учитывает истинный тир ★-предметов, модель ножа/перчаток, финиш и полосу износа. */
 export function priceFor(skin: Skin, wear: Wear): number {
   const market = priceOverrides[skin.id];
   if (market && market > 0) {
     const wearFactor = WEAR_FACTOR[wear] ?? 1;
     return Math.max(1, Math.round(market * wearFactor));
   }
-  const [min, max] = TIER_BASE[skin.rarity] ?? TIER_BASE['Mil-Spec Grade'];
+  const effectiveTier = economyTier(skin);
+  const [min, max] = TIER_BASE[effectiveTier] ?? TIER_BASE['Mil-Spec Grade'];
   const u = stableUnit(`${skin.id}:price`);
-  const value = min * Math.pow(max / min, u) * (CATEGORY_FACTOR[skin.category] ?? 1) * WEAR_FACTOR[wear];
+  const finishMult = cs2FinishAndModelMultiplier(skin, effectiveTier);
+  const value =
+    min *
+    Math.pow(max / min, u) *
+    (CATEGORY_FACTOR[skin.category] ?? 1) *
+    finishMult *
+    WEAR_FACTOR[wear];
   const step = value > 5000 ? 100 : value > 800 ? 10 : value > 90 ? 5 : 1;
   return Math.max(step, Math.round(value / step) * step);
-}
-
-/** ★-предметы в каталоге помечены как Covert — для экономики это редкий спецпредмет. */
-function economyTier(skin: Skin): Rarity {
-  if (skin.name.startsWith('★')) return 'Extraordinary';
-  return skin.rarity;
 }
 
 const skinsById = new Map<string, Skin>();
@@ -186,14 +225,17 @@ const accents = ['#ff3d6e', '#5ff2e0', '#f2c14e', '#c8ff2e', '#4b69ff', '#ff8a3d
  * Математика `pickTier` в `provable.ts` автоматически нормирует веса присутствующих редкостей,
  * поэтому Provably Fair на `/fair` и целевой RTP 85% совпадают бит-в-бит.
  */
-const SIGNATURE_CASE_PROFILES: Record<string, { title: string; minTier?: 'Restricted' | 'Classified' }> = {
-  // Элитные VIP & Ножевые / Перчаточные Синдикаты (1 200 – 3 600 ₽)
+const SIGNATURE_CASE_PROFILES: Record<
+  string,
+  { title: string; minTier?: 'Restricted' | 'Classified'; maxTier?: 'Covert' }
+> = {
+  // Элитные VIP & Ножевые / Перчаточные Синдикаты (1 450 – 3 600 ₽)
   'crate-4288': { title: '★ Перчаточный Синдикат VIP', minTier: 'Classified' },
   'crate-4018': { title: '★ Охота на Бабочку VIP', minTier: 'Classified' },
   'crate-4352': { title: '★ Гидра Хайролл · Изумруд', minTier: 'Classified' },
   'crate-4003': { title: '★ Операция Браво · Огненный Змей', minTier: 'Classified' },
   'crate-4880': { title: '★ Революция VIP · Порок & Амфибия', minTier: 'Classified' },
-  // Про-сборки среднего чека без армейского филлера (270 – 850 ₽)
+  // Про-сборки среднего чека без армейского филлера (270 – 950 ₽)
   'crate-4904': { title: 'Киловатт Про · Кукри & Поток', minTier: 'Restricted' },
   'crate-4818': { title: 'Грёзы и Кошмары · Изумруд ★', minTier: 'Restricted' },
   'crate-7007': { title: 'Лихорадка Про · AWP & AK-47', minTier: 'Restricted' },
@@ -203,35 +245,36 @@ const SIGNATURE_CASE_PROFILES: Record<string, { title: string; minTier?: 'Restri
   'crate-4236': { title: 'Гамма Про · Керамбит Изумруд ★', minTier: 'Restricted' },
   'crate-4403': { title: 'Спектр 2 Про · Бабочка Волны ★', minTier: 'Restricted' },
   'crate-4598': { title: 'Призма Неон · Коготь ★', minTier: 'Restricted' },
-  // Узнаваемые русскоязычные коллекции CS2 (49 – 190 ₽)
-  'crate-4747': { title: 'Змеиный Укус · Перчатки ★' },
+  // Узнаваемые русскоязычные коллекции CS2 с ★ ножами и перчатками (95 – 240 ₽)
+  'crate-4747': { title: 'Змеиный Укус · Перчатки ★', minTier: 'Restricted' },
   'crate-4846': { title: 'Отдача CS2 · Поток Информации' },
-  'crate-4089': { title: 'Хрома 2 · Керамбит Допплер' },
-  'crate-4011': { title: 'Феникс · AWP Азимов' },
+  'crate-4089': { title: 'Хрома 2 · Керамбит Допплер', minTier: 'Restricted' },
+  'crate-4011': { title: 'Феникс · AWP Азимов', maxTier: 'Covert' },
   'crate-4548': { title: 'Опасная Зона · AK-47 Азимов' },
-  'crate-4482': { title: 'Горизонт · Коготь & Стилет' },
+  'crate-4482': { title: 'Горизонт · Коготь & Стилет', minTier: 'Restricted' },
   'crate-4017': { title: 'Охотничий Арсенал · Вулкан' },
   'crate-4698': { title: 'Разлом · Пустынный Повстанец' },
-  'crate-4620': { title: 'Расколотая Сеть · Скелетный Нож' },
+  'crate-4620': { title: 'Расколотая Сеть · Скелетный Нож', minTier: 'Restricted' },
   'crate-4790': { title: 'Хищные Воды · Океанский Драйв' },
-  'crate-4669': { title: 'Юбилейный CS20 · Классический Нож' },
+  'crate-4669': { title: 'Юбилейный CS20 · Классический Нож', minTier: 'Restricted' },
   'crate-4695': { title: 'Призма 2 · Императрица & Маг-7' },
   'crate-4281': { title: 'Гамма 2 · Автотроника' },
   'crate-4351': { title: 'Спектр · Кровавый Спорт' },
-  'crate-4138': { title: 'Теневой Кейс · Тычковые Ножи' },
-  'crate-4091': { title: 'Фальшион · Аквамариновая Месть' },
+  'crate-4138': { title: 'Теневой Кейс · Тычковые Ножи', minTier: 'Restricted' },
+  'crate-4091': { title: 'Фальшион · Аквамариновая Месть', minTier: 'Restricted' },
   'crate-4233': { title: 'Хрома 3 · Судный День' },
   'crate-4061': { title: 'Хрома · Мраморный Градиент' },
   'crate-4187': { title: 'Дикое Пламя · Топливный Инжектор' },
   'crate-4186': { title: 'Револьверный Арсенал · Градиент' },
   'crate-4001': { title: 'Оружейный Кейс CS · Поверхностная Закалка' },
-  'crate-4004': { title: 'Оружейный Кейс #2 · Кровавая Паутина' },
-  'crate-4010': { title: 'Оружейный Кейс #3 · USP-S Нержавейка' },
+  'crate-4004': { title: 'Оружейный Кейс #2 · Кровавая Паутина', minTier: 'Restricted' },
+  // Стартовые оружейные фарм-коллекции (40 – 60 ₽, быстрый первый спин)
+  'crate-4010': { title: 'Оружейный Фарм #3 · USP-S Нержавейка', maxTier: 'Covert' },
   'crate-4029': { title: 'Авангард · Пустынный Повстанец' },
-  'crate-4009': { title: 'Зимнее Наступление · M4A4 Азимов' },
-  'crate-4002': { title: 'Киберспорт 2013 · M9 Ночь' },
-  'crate-4005': { title: 'Киберспорт Зима · Синий Ламинат' },
-  'crate-4019': { title: 'Киберспорт Лето · Ягуар' },
+  'crate-4009': { title: 'Зимний Фарм · M4A4 Азимов', maxTier: 'Covert' },
+  'crate-4002': { title: 'Киберспорт Фарм · AWP БАХ', maxTier: 'Covert' },
+  'crate-4005': { title: 'Киберспорт Зима · AK-47 Ламинат', maxTier: 'Covert' },
+  'crate-4019': { title: 'Киберспорт Лето · AK-47 Ягуар', maxTier: 'Covert' },
 };
 
 interface CaseRecord {
@@ -354,6 +397,15 @@ function buildCase([id, name, image, itemIds, , , released]: RawCase, index: num
       return t === 'Restricted' || t === 'Classified' || t === 'Covert' || t === 'Extraordinary' || t === 'Contraband';
     });
     if (pro.length >= 5) skins = pro;
+  } else if (profile?.maxTier === 'Covert') {
+    const farm = allSkins.filter((s) => economyTier(s) !== 'Extraordinary');
+    if (farm.length >= 6) skins = farm;
+  } else {
+    // По умолчанию стандартные кейсы — без ножей ★: реалистичные ножи
+    // (от 12 200 ₽) остались только в VIP-синдикатах с minTier, а фарм-кейсы
+    // держат доступную лестницу 45–180 ₽ как на топ-сайтах CS2.
+    const farm = allSkins.filter((s) => economyTier(s) !== 'Extraordinary');
+    if (farm.length >= 6) skins = farm;
   }
   return assembleCase(
     {

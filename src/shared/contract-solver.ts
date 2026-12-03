@@ -15,7 +15,78 @@
  *    с приоритетом дешёвых слотов (`price <= targetEv`), чтобы целочисленное округление НИКОГДА не завышало RTP.
  */
 
-import type { Item } from './types.ts';
+import type { Item, Wear } from './types.ts';
+import { wearFromFloat } from './provable.ts';
+
+/**
+ * Формула Valve Source 2 (October 2025 Normalized Trade-Up Float Formula)
+ * по открытой MIT-реализации `ondraulehla/cs2-tradeup-calculator` (`src/services/float-calculator.ts`):
+ * 1. Нормализуем float каждого входного скина к его диапазону `[minFloat, maxFloat]` → `[0, 1]`.
+ * 2. Усредняем нормализованные значения по всем 3–10 предметам крафта.
+ * 3. Проецируем на выходной диапазон `[outMinFloat, outMaxFloat]`:
+ *    `outputFloat = (outMax - outMin) * avgNormalized + outMin`.
+ */
+export interface Cs2TradeUpFloatInput {
+  float: number;
+  minFloat?: number;
+  maxFloat?: number;
+}
+
+export interface Cs2TradeUpFloatPrediction {
+  avgNormalizedFloat: number;
+  outputFloat: number;
+  outputWear: Wear;
+  outputWearCode: 'FN' | 'MW' | 'FT' | 'WW' | 'BS';
+}
+
+const WEAR_SHORT_MAP: Record<Wear, 'FN' | 'MW' | 'FT' | 'WW' | 'BS'> = {
+  'Factory New': 'FN',
+  'Minimal Wear': 'MW',
+  'Field-Tested': 'FT',
+  'Well-Worn': 'WW',
+  'Battle-Scarred': 'BS',
+};
+
+export function normalizeCs2InputFloat(floatValue: number, minFloat = 0.0, maxFloat = 1.0): number {
+  const lo = Math.max(0, Math.min(1, Number.isFinite(minFloat) ? minFloat : 0));
+  const hi = Math.max(lo, Math.min(1, Number.isFinite(maxFloat) ? maxFloat : 1));
+  if (hi <= lo) return 0;
+  const clamped = Math.max(lo, Math.min(hi, Number.isFinite(floatValue) ? floatValue : 0.25));
+  return (clamped - lo) / (hi - lo);
+}
+
+export function predictCs2TradeUpFloat(
+  inputs: readonly Cs2TradeUpFloatInput[],
+  outputMinFloat = 0.0,
+  outputMaxFloat = 1.0,
+): Cs2TradeUpFloatPrediction {
+  const outMin = Math.max(0.0001, Math.min(0.99, outputMinFloat));
+  const outMax = Math.max(outMin, Math.min(0.9999, outputMaxFloat));
+  if (!inputs.length) {
+    const mid = Math.round(((outMin + outMax) * 0.35) * 10000) / 10000;
+    const w = wearFromFloat(mid);
+    return {
+      avgNormalizedFloat: 0.35,
+      outputFloat: mid,
+      outputWear: w,
+      outputWearCode: WEAR_SHORT_MAP[w],
+    };
+  }
+  let sumNorm = 0;
+  for (const inp of inputs) {
+    sumNorm += normalizeCs2InputFloat(inp.float, inp.minFloat ?? 0, inp.maxFloat ?? 1);
+  }
+  const avgNorm = Math.max(0, Math.min(1, sumNorm / inputs.length));
+  const rawOut = outMin + (outMax - outMin) * avgNorm;
+  const outputFloat = Math.round(Math.max(0.0001, Math.min(0.9999, rawOut)) * 10000) / 10000;
+  const outputWear = wearFromFloat(outputFloat);
+  return {
+    avgNormalizedFloat: Math.round(avgNorm * 10000) / 10000,
+    outputFloat,
+    outputWear,
+    outputWearCode: WEAR_SHORT_MAP[outputWear],
+  };
+}
 
 export const CONTRACT_TICKET_SPACE = 100_000;
 export const CONTRACT_CORRIDOR_MIN_MULT = 0.25;

@@ -495,7 +495,12 @@ async function main() {
   await bundleUser.post('/api/me/trade-url', {
     tradeUrl: 'https://steamcommunity.com/tradeoffer/new/?partner=123456789&token=AbCdEf12',
   });
-  const bundleCase = [...cases].sort((a, b) => b.price - a.price)[0] ?? cheapest;
+  // Средний чек: достаточно дёшево, чтобы открыть 3–5 раз со стартовым балансом,
+  // но предметы стоят enough to reach 100 ₽ for the bundle минимум.
+  const bundleCase =
+    [...cases].filter((c) => c.price >= 100 && c.price <= 400).sort((a, b) => b.price - a.price)[0] ??
+    [...cases].sort((a, b) => a.price - b.price)[0] ??
+    cheapest;
   const bundleOpen: InventoryItem[] = [];
   for (let index = 0; index < 6; index += 1) {
     const current = bundleOpen.reduce((sum, entry) => sum + entry.item.price, 0);

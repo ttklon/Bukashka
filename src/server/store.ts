@@ -980,22 +980,39 @@ export function allUsers(): User[] {
  * Удаляет автоматических смоук-ботов, их тикеты, сессии и временные SMOKE-промокоды,
  * чтобы живая касса и админка владельца оставались кристально чистыми после автотестов.
  */
-export function purgeAutomatedSmokeData(isBotName: (name: string) => boolean): {
+export function purgeAutomatedSmokeData(
+  isBotName: (name: string) => boolean,
+  previewNames: readonly string[] = ['bubs_preview'],
+  previewSteamId = 'dev-preview-owner',
+): {
   removedUsers: number;
   removedTickets: number;
   removedPromos: number;
   removedFeedDrops: number;
+  removedBattles: number;
 } {
   const botIds = new Set<string>();
+  const previewNameNorms = new Set(
+    previewNames.map((n) => n.trim().toLowerCase()).filter(Boolean),
+  );
   for (const [id, u] of users.entries()) {
-    if (isBotName(u.name)) {
+    // Дубликаты предпросмотра — профили с тем же именем, что у канонического
+    // владельца предпросмотра (текущее или историческое), но без его steamId
+    // (бессессионные клоны, оставшиеся от автотестов или старых загрузок).
+    // Они раздували кассу фантомными депозитами и обязательствами — вычищаем.
+    const isDuplicatePreviewClone =
+      previewNameNorms.has(u.name.trim().toLowerCase()) && u.steamId !== previewSteamId;
+    if (isBotName(u.name) || isDuplicatePreviewClone) {
       botIds.add(id);
       users.delete(id);
+      dirty.users.delete(id);
     }
   }
   for (const [token, sess] of sessions.entries()) {
     if (botIds.has(sess.userId)) {
       sessions.delete(token);
+      dirty.sessions.delete(token);
+      dirty.droppedSessions.add(token);
     }
   }
   let removedTickets = 0;
@@ -1020,7 +1037,24 @@ export function purgeAutomatedSmokeData(isBotName: (name: string) => boolean): {
       removedFeedDrops += 1;
     }
   }
-  if (botIds.size > 0 || removedTickets > 0 || removedPromos > 0 || removedFeedDrops > 0) {
+  let removedBattles = 0;
+  for (const [bid, b] of battles.entries()) {
+    const hasSmokePlayer = (b.players ?? []).some(
+      (p) => botIds.has(p.userId) || (!p.userId.startsWith('bot:') && isBotName(p.name)),
+    );
+    if (hasSmokePlayer) {
+      battles.delete(bid);
+      dirty.battles.delete(bid);
+      removedBattles += 1;
+    }
+  }
+  if (
+    botIds.size > 0 ||
+    removedTickets > 0 ||
+    removedPromos > 0 ||
+    removedFeedDrops > 0 ||
+    removedBattles > 0
+  ) {
     flush();
   }
   return {
@@ -1028,6 +1062,7 @@ export function purgeAutomatedSmokeData(isBotName: (name: string) => boolean): {
     removedTickets,
     removedPromos,
     removedFeedDrops,
+    removedBattles,
   };
 }
 

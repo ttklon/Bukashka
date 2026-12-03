@@ -210,3 +210,26 @@ export function trackedRange(fromMs: number, toMs: number) {
     active: active.size,
   };
 }
+
+/**
+ * Пересобирает дневную книгу `money_days` строго по реальным игрокам (после очистки смоук-ботов),
+ * чтобы недельные режимы `ProfitGuard`, `Autopilot` и `ProfitValve` совпадали с живым `OwnerPnl`.
+ */
+export function rebuildMoneyDaysFromUsers(
+  realUsers: ReadonlyArray<{
+    id: string;
+    ledger?: LedgerEntry[];
+    history?: HistoryEntry[];
+  }>,
+) {
+  live.days = {};
+  for (const user of realUsers) {
+    for (const entry of user.ledger ?? []) {
+      trackLedgerMoney(user.id, entry);
+    }
+    for (const entry of user.history ?? []) {
+      trackHistoryMoney(user.id, entry);
+    }
+  }
+  flushMoneyDays();
+}

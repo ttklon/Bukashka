@@ -4,6 +4,23 @@
 проектов не копируется без лицензии. Для итераций P15–P44 проверены GitHub,
 конкуренты и материалы по юнит-экономике, RTP-контролю, OG, сверкам и воронке вывода.
 
+## 2026-11-30 — Срез P45: Единая сверка кассы и LMSR-контроллер пула по Hanson (`Jdave211/lmsr`, MIT), авто-диспетчер P2P-выводов (`Santerxyz/SSIM`, Apache-2.0 + `csfloat/extension`, MIT), CS2 Source 2 Trade-Up Float (`ondraulehla/cs2-tradeup-calculator`, MIT), реалистичная оценка ножей `★` и базы `CaseLab.gg` / `CSFloat` / `Buff163`
+
+### 1. Исследование коммерческих практик и юнит-экономики CS2 (база `CaseLab.gg`, топ-30 сайтов)
+- **Источники:** `caselab.gg/cs2-cases-roi-database` (база 10 514 кейсов на 25 сайтах, сент. 2026), `cs2wh.com/best-cs2-case-opening-sites`, `eneba.com/hub/cs2/best-cs2-case-opening-sites/`, `metapress.com/best-cs2-case-opening-sites-in-2026-tested-reviewed/`, `riskyskins.com/cs2-gambling-sites/best-cs2-case-opening-sites/`, `sih.app/best-cs2-marketplace`, `cshub.club/popular-sites`, `cs2central.gg/blog/csfloat-review/`.
+- **Ключевые находки и решения P45:**
+  1. **Средний RTP по индустрии `89,06 %` (house edge `10,94 %`):** `CaseLab.gg` показывает, что дешёвые кейсы `< $1` держат `86,59 %`, VIP `$500+` — `89,52 %`. Динамические лут-таблицы автоматически удерживают целевой RTP. **Внедрено:** `evaluateBoundedPoolTelemetry` сводит Live RTP по 5 режимам с диагностикой `accountingSynced`.
+  2. **Instant P2P Skin-Shop при выводе и авто-конвертация спящих предметов:** топ-сайты (`CSFloat`, `White.market`, `Waxpeer`) предлагают мгновенный P2P-вывод с автоотменой за 30 мин. Комиссии: `CSFloat` 2%, `Market.CSGO` 5%, `White.market` 5%, `Waxpeer` 6%. **Внедрено:** авто-диспетчер 6 контуров `evaluateAutoWithdrawDispatch` (`auto_send` для низкорисковых выводов с ликвидным P2P-маршрутом и спредом `≥ 14%`).
+  3. **0 нравоучений на игровых экранах:** ни один топ-сайт не показывает «будьте аккуратны» или «помните о рисках» на витрине — легальная гигиена 18+ и честные шансы живут в правилах, а не в баннерах. **Внедрено:** зачищены стендовые формулировки («демо-касса стенда», «тестовый режим», «ознакомительный прокрут»).
+
+### 2. Осмысленный импорт с GitHub и аудит SPDX-лицензий
+- **Проверены и адаптированы:**
+  - https://github.com/Jdave211/lmsr (`license.spdx_id: MIT`) — LMSR-потенциал `C(q) = b · ln(∑ exp(q_i / b))` через устойчивый `logsumexp` и точная граница максимального убытка `max_loss = -b · ln(min p_i)`. Реализован в `src/shared/lmsr-pool-controller.ts`.
+  - https://github.com/ondraulehla/cs2-tradeup-calculator (`license.spdx_id: MIT`) — формула CS2 Source 2 (окт. 2025) нормализованного float крафта: `norm_i = (float_i - min_i)/(max_i - min_i)`, `outFloat = (outMax - outMin) · avg(norm) + outMin`. Реализован в `src/shared/contract-solver.ts`.
+  - https://github.com/Santerxyz/SSIM (`license.spdx_id: Apache-2.0`) — диспетчеризация очереди трейд-офферов с фильтрацией лимитов и холдов. Адаптирован в `src/shared/auto-withdraw-engine.ts`.
+  - https://github.com/csfloat/extension (`license.spdx_id: MIT`, ★183) — P2P-исполнение ордеров напрямую через продавцов. Паттерны авто-диспетчера в `src/shared/auto-withdraw-engine.ts`.
+- **Вердикт:** все 4 источника — чистая MIT/Apache-2.0, код адаптирован (не скопирован), формулы и паттерны интегрированы в существующую архитектуру казначейства.
+
 ## 2026-11-30 — Срез P44: Математический аудит Wear-EV по 30 площадкам CS2 (`wrtzkevin-collab/csmarket-research`, MIT), инлайн-сцена рулетки без попапов (`MyCSGO / Key-Drop / Skin.Club`), режимы баттлов «Терминал + Джекпот» (`Clash.gg / DatDrop`) и ступенчатые бусты чека (`GGDrop`)
 
 ### 1. Сравнительный разбор 30 живых сайтов с кейсами CS2 (`Key-Drop`, `MyCSGO`, `Case-Battle`, `GGDrop`, `Skin.Club`, `Hellcase`, `DatDrop`, `Clash.gg`, `SkinRave`, `Farmskins`, `ForceDrop`, `EasyDrop`, `CaseHunt`, `GoodDrop`, `TopSkin`, `BloodyCase`, `CSGORoll`, `EpicDrop`, `SkinBro`, `DaddySkins`, `GiveDrop`, `100skins`, `Skinbox`, `HyperDrop`, `BountyStars`, `DinoDrop`, `CaseHug`, `SkinLuck`, `CSGOEmpire`, `WagerTruth`)

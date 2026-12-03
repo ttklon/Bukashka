@@ -571,14 +571,14 @@ function DemoOverlay({
               <h2 className="resultName">{shortName(demo.entry.skin.name)}</h2>
               <div className="resultMeta">
                 <span>рыночная оценка {money(demo.entry.price)} ₽</span>
-                <span>тестовый режим</span>
+                <span>превью дропа</span>
               </div>
               <p className="demoNotice">
-                Ознакомительный прокрут по весам кейса. Боевое открытие начисляет скин на склад с билетом HMAC-SHA256.
+                Прокрут по весам кейса. Открытие за {money(data.price)} ₽ начисляет скин на склад с билетом HMAC-SHA256.
               </p>
               <div className="resultActions">
                 <button className="btn btnSm" onClick={again}>
-                  <RotateCcw size={14} /> Ещё тест-крутка
+                  <RotateCcw size={14} /> Прокрутить ещё
                 </button>
                 {onReal && (
                   <button className="btn btnGreen btnSm" onClick={onReal}>

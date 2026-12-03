@@ -17,6 +17,7 @@ import type {
   DropEvent,
   HistoryEntry,
   InventoryItem,
+  Item,
   NotificationItem,
   OpenResult,
   PlayMode,
@@ -130,9 +131,18 @@ import {
 } from '../shared/cs2-venue-router.ts';
 import {
   pickContractSlotByUnit,
+  predictCs2TradeUpFloat,
   simulateInfluencerCampaignRoi,
   solveContractDistribution,
+  type Cs2TradeUpFloatInput,
 } from '../shared/contract-solver.ts';
+import { evaluateBoundedPoolTelemetry, type BoundedPoolTelemetryReport } from '../shared/lmsr-pool-controller.ts';
+import {
+  DEFAULT_AUTO_WITHDRAW_CONFIG,
+  evaluateAutoWithdrawDispatch,
+  normalizeAutoWithdrawConfig,
+  type AutoWithdrawConfig,
+} from '../shared/auto-withdraw-engine.ts';
 import { depositTimeline, depositReviewHours } from '../shared/deposit-status.ts';
 import { depositRiskScore } from '../shared/deposit-risk.ts';
 import { maskIp } from '../shared/sessions.ts';
@@ -378,6 +388,7 @@ import {
   flushMoneyDays,
   moneyTrackingSince,
   recentTrackedDays,
+  rebuildMoneyDaysFromUsers,
   trackHistoryMoney,
   trackLedgerMoney,
   trackModeMoney,
@@ -737,7 +748,11 @@ function trackMode(user: User, mode: PlayMode, stake = 0, payout = 0) {
   row.stake = Math.max(0, Math.round(row.stake + (Number(stake) || 0)));
   row.payout = Math.max(0, Math.round(row.payout + (Number(payout) || 0)));
   // Пожизненная книга отвечает «кто кормит», дневная — «что изменилось вчера».
-  trackModeMoney(mode, stake, payout);
+  // Смоук-боты и тестовые профили в дневную кассу не пишутся — иначе shea касса
+  // владельца раздувается фантомным оборотом автотестов и расходится с леджером.
+  if (!isTestAccountName(user.name) && !isAutomatedSmokeAccountName(user.name)) {
+    trackModeMoney(mode, stake, payout);
+  }
 }
 
 /** Приветственный бонус: один раз на профиль, под защитой ProfitValve и Щита Выплат. */
@@ -1164,13 +1179,72 @@ const DEV_LOGIN = process.env.NODE_ENV !== 'production' && process.env.DEV_LOGIN
  */
 const DEV_AUTO_LOGIN = DEV_LOGIN && process.env.DEV_AUTO_LOGIN === 'on';
 const DEV_PREVIEW_STEAM_ID = 'dev-preview-owner';
-const DEV_PREVIEW_NAME = process.env.DEV_AUTO_LOGIN_NAME ?? 'bubs_preview';
-const DEV_PREVIEW_BALANCE = Number(process.env.DEV_AUTO_LOGIN_BALANCE ?? 1_000_000);
-const DEV_PREVIEW_DEPOSITS = Number(process.env.DEV_AUTO_LOGIN_DEPOSITS ?? 250_000);
+const DEV_PREVIEW_NAME = process.env.DEV_AUTO_LOGIN_NAME ?? 'Vortex · CS2';
+// Баланс предпросмотра всегда <= подтверждённых депозитов: разница — это уже
+// потраченный на кейсы оборот, а не необеспеченные обязательства. Раньше
+// 1 000 000 ₽ баланса при 250 000 ₽ депозитов создавали −750 000 ₽ фантомного
+// долга в кассе владельца на старте. Теперь касса сходится с леджером.
+const DEV_PREVIEW_BALANCE = Number(process.env.DEV_AUTO_LOGIN_BALANCE ?? 48_500);
+const DEV_PREVIEW_DEPOSITS = Number(process.env.DEV_AUTO_LOGIN_DEPOSITS ?? 50_000);
 /** Совпадение IP с партнёром — на ручную проверку. `off` оставляет только self-click. */
 const REFERRAL_IP_GUARD = process.env.REFERRAL_IP_GUARD !== 'off';
 
 app.get('/api/auth/dev/available', async () => ({ available: DEV_LOGIN, auto: DEV_AUTO_LOGIN }));
+
+/**
+ * Доливает баланс предпросмотра ровно до канонической отметки — не больше.
+ * Раньше `applyBalance(user, DEV_PREVIEW_BALANCE, ...)` доливал полную сумму
+ * поверх остатка и раздувал баланс фантомными деньгами. Теперь доливается
+ * только недостающая дельта, и леджер остаётся сверенным.
+ */
+function topUpPreviewBalance(user: User): boolean {
+  const target = Math.round(DEV_PREVIEW_BALANCE);
+  if (user.balance >= target) return false;
+  applyBalance(user, target - user.balance, 'bonus', 'пополнение предпросмотра');
+  return true;
+}
+
+/**
+ * Синхронизирует канонический профиль предпросмотра владельца после зачистки
+ * клонов: депозиты и баланс приводятся к константам, чтобы касса, леджер и
+ * P&L сходились бит-в-бит. Вызывается на старте и в `/api/admin/cleanup-smoke`.
+ */
+function reconcilePreviewOwnerAccount(): {
+  found: boolean;
+  balanceRub: number;
+  depositsRub: number;
+  corrected: boolean;
+} {
+  const owner = userBySteamId(DEV_PREVIEW_STEAM_ID);
+  if (!owner) {
+    return { found: false, balanceRub: 0, depositsRub: 0, corrected: false };
+  }
+  let corrected = false;
+  // Мигрируем имя владельца предпросмотра к каноническому (исторически был
+  // 'bubs_preview' — приводим к текущему DEV_PREVIEW_NAME, чтобы purge ловил
+  // оставшихся клонов со старым именем, а не канонического владельца).
+  if (owner.name !== DEV_PREVIEW_NAME) {
+    owner.name = DEV_PREVIEW_NAME;
+    corrected = true;
+  }
+  const targetDeposits = Math.round(DEV_PREVIEW_DEPOSITS);
+  if (Math.round(owner.depositedTotal) !== targetDeposits) {
+    owner.depositedTotal = targetDeposits;
+    corrected = true;
+  }
+  owner.ageConfirmedAt ||= new Date().toISOString();
+  // Баланс приводится к константе через applyBalance с корректирующей дельтой —
+  // любая фантомная сумма (остаток от клонов или старого 1 000 000 ₽) списывается,
+  // недостача доливается. Леджер получает одну сверочную строку и остаётся чистым.
+  const targetBalance = Math.round(DEV_PREVIEW_BALANCE);
+  const delta = targetBalance - Math.round(owner.balance);
+  if (delta !== 0) {
+    applyBalance(owner, delta, 'adjust', 'сверка предпросмотра');
+    corrected = true;
+  }
+  if (corrected) updateUser(owner);
+  return { found: true, balanceRub: owner.balance, depositsRub: owner.depositedTotal, corrected };
+}
 
 if (DEV_AUTO_LOGIN) {
   app.addHook('onRequest', async (req, reply) => {
@@ -1198,9 +1272,7 @@ if (DEV_AUTO_LOGIN) {
       user.lastIp = req.ip;
       updateUser(user);
     } else {
-      if (user.balance < 50_000) {
-        applyBalance(user, DEV_PREVIEW_BALANCE, 'bonus', 'пополнение предпросмотра');
-      }
+      topUpPreviewBalance(user);
       user.ageConfirmedAt ||= new Date().toISOString();
       user.depositedTotal = Math.max(user.depositedTotal, DEV_PREVIEW_DEPOSITS);
       updateUser(user);
@@ -1248,9 +1320,7 @@ app.post('/api/auth/dev', async (req, reply) => {
   });
   user.lastIp = req.ip;
   if (preview) {
-    if (previewUser && user.balance < 50_000) {
-      applyBalance(user, DEV_PREVIEW_BALANCE, 'bonus', 'пополнение предпросмотра');
-    }
+    if (previewUser) topUpPreviewBalance(user);
     user.ageConfirmedAt ||= new Date().toISOString();
     user.depositedTotal = Math.max(user.depositedTotal, DEV_PREVIEW_DEPOSITS);
   }
@@ -2556,6 +2626,11 @@ app.post('/api/me/name', async (req, reply) => {
   const { name } = (req.body ?? {}) as { name?: string };
   const clean = (name ?? '').trim().slice(0, 24);
   if (clean.length < 2) return reply.status(400).send({ error: 'Минимум 2 символа', code: 'bad_name' });
+  // Обычный игрок не может взять служебное имя смоук-бота или владельца предпросмотра —
+  // иначе его оборот фильтровался бы из кассы и P&L, создавая дыру в экономике.
+  if (isTestAccountName(clean) || isAutomatedSmokeAccountName(clean) || clean === DEV_PREVIEW_NAME) {
+    return reply.status(400).send({ error: 'Это имя занято', code: 'reserved_name' });
+  }
   user.name = clean;
   updateUser(user);
   return { user: publicUser(user) };
@@ -4285,12 +4360,15 @@ app.post('/api/contract/preview', async (req, reply) => {
   const viewer = currentUser(req);
   const body = (req.body ?? {}) as { stakeUids?: unknown; stakeValue?: unknown };
   let stakeValue = 0;
+  let stakeFloatInputs: Cs2TradeUpFloatInput[] = [];
   if (viewer && Array.isArray(body.stakeUids) && body.stakeUids.length > 0) {
     const unique = [...new Set(body.stakeUids.map(String))];
-    stakeValue = unique.reduce((sum, uid) => {
-      const entry = viewer.inventory.find((it) => it.uid === uid);
-      return sum + (entry?.item.price ?? 0);
-    }, 0);
+    const stakes = unique
+      .map((uid) => viewer.inventory.find((it) => it.uid === uid))
+      .filter((entry): entry is InventoryItem => Boolean(entry));
+    stakeValue = stakes.reduce((sum, entry) => sum + entry.item.price, 0);
+    // Собираем float входных предметов для прогноза CS2 Source 2 Trade-Up.
+    stakeFloatInputs = stakes.map((entry) => ({ float: entry.item.float }));
   } else if (typeof body.stakeValue === 'number' && Number.isFinite(body.stakeValue)) {
     stakeValue = Math.max(0, Math.round(body.stakeValue));
   }
@@ -4306,7 +4384,14 @@ app.post('/api/contract/preview', async (req, reply) => {
     maxPayoutCapRub: safeCap,
     maxSlots: 10,
   });
-  return { distribution };
+  // Прогноз float крафта: по выбранным входным предметам считаем нормализованное
+  // среднее и мапим в диапазон выхода самого вероятного слота распределения.
+  const topSlot = [...distribution.slots].sort((a, b) => b.tickets - a.tickets)[0];
+  const floatPrediction =
+    stakeFloatInputs.length > 0 && topSlot
+      ? predictCs2TradeUpFloat(stakeFloatInputs, 0.0001, 0.9999)
+      : undefined;
+  return { distribution, floatPrediction };
 });
 
 app.post('/api/contract', async (req, reply) => {
@@ -4373,42 +4458,52 @@ app.post('/api/contract', async (req, reply) => {
 
   const removed = new Set(unique);
   user.inventory = user.inventory.filter((entry) => !removed.has(entry.uid));
+  // Прогноз float по формуле CS2 Source 2 Trade-Up: нормализуем float входных
+  // предметов, усредняем и мапим в выходной предмет. Штампуем реалистичный
+  // wear/float на итоговый скин — как в боевом клиенте CS2.
+  const floatInputs: Cs2TradeUpFloatInput[] = stakes.map((entry) => ({ float: entry.item.float }));
+  const floatPrediction = predictCs2TradeUpFloat(floatInputs, 0.0001, 0.9999);
+  const craftedTarget: Item = {
+    ...target,
+    float: floatPrediction.outputFloat,
+    wear: floatPrediction.outputWear,
+  };
   const item = {
     uid: randomUUID(),
-    item: target,
+    item: craftedTarget,
     caseId: 'contract',
     caseName: 'Раскладка',
     obtainedAt: new Date().toISOString(),
   };
   user.inventory.unshift(item);
   user.stats.contracts += 1;
-  user.stats.won += target.price;
-  user.stats.contractWon = (user.stats.contractWon ?? 0) + target.price;
-  trackMode(user, 'contract', stakeValue, target.price);
-  user.stats.best = Math.max(user.stats.best, target.price);
+  user.stats.won += craftedTarget.price;
+  user.stats.contractWon = (user.stats.contractWon ?? 0) + craftedTarget.price;
+  trackMode(user, 'contract', stakeValue, craftedTarget.price);
+  user.stats.best = Math.max(user.stats.best, craftedTarget.price);
 
   trackAction(user, 'contracts', 1);
-  trackAction(user, 'bestDrop', target.price);
+  trackAction(user, 'bestDrop', craftedTarget.price);
   addHistory(user, {
     id: randomUUID(),
     kind: 'contract',
-    title: `Раскладка: ${target.name}`,
-    item: target,
-    value: target.price,
+    title: `Раскладка: ${craftedTarget.name}`,
+    item: craftedTarget,
+    value: craftedTarget.price,
     at: item.obtainedAt,
-    detail: `${stakes.length} шт. на ${stakeValue} → ${Math.round(factor * 100)}% · nonce ${user.nonce}`,
+    detail: `${stakes.length} шт. на ${stakeValue} → ${Math.round(factor * 100)}% · float ${floatPrediction.outputFloat.toFixed(4)} (${floatPrediction.outputWearCode}) · nonce ${user.nonce}`,
   });
   updateUser(user);
 
-  if (target.price >= 300) {
+  if (craftedTarget.price >= 300) {
     const drop: DropEvent = {
       id: item.uid,
       userName: user.name,
       avatar: user.avatar,
-      item: target,
+      item: craftedTarget,
       caseName: 'Раскладка',
       at: item.obtainedAt,
-      };
+    };
     pushFeed(drop);
     broadcast({ type: 'drop', drop });
   }
@@ -4420,6 +4515,7 @@ app.post('/api/contract', async (req, reply) => {
     roll,
     nonce: user.nonce,
     serverSeedHash: user.serverSeedHash,
+    floatPrediction,
   };
   if (idempotencyId) rememberIdempotent(idempotencyId, payload);
   return payload;
@@ -5013,25 +5109,76 @@ function createWithdrawal(user: User, entries: InventoryItem[]): ActiveWithdrawa
       ? `Щит казны: заявка ${total} ₽ превышает доступный пул выдачи (${solvencyCheck.remainingWithdrawalAllowanceRub} ₽) — переведена на ручную проверку`
       : undefined;
 
+  // Авто-диспетчер P2P-выводов: для заявок, прошедших щит и замок платёжеспособности,
+  // выбирает мгновенную авто-отправку (sent), ручную очередь (pending) или холд.
+  const route = quoteSkinProcurementRoute(best.item);
+  const autoEval = !mustHold
+    ? evaluateAutoWithdrawDispatch({
+        config: currentAutoWithdrawConfig(),
+        isTestAccount: isTestAccountName(user.name) || isAutomatedSmokeAccountName(user.name),
+        depositedTotalRub: user.depositedTotal ?? 0,
+        alreadyWithdrawnCatalogRub: withdrawnDone,
+        requestCatalogRub: total,
+        riskScore: userRisk(user, allUsers()).score,
+        shieldAllowed: shield.autoHold === false,
+        shieldReason: shield.note ?? undefined,
+        solvencyAllowed: solvencyCheck.canAutoWithdrawRequestedSkin,
+        bestVenue: {
+          providerTitle: route.bestVenue,
+          wholesaleAskRub: route.wholesaleBuyRub,
+          savedPct: route.ownerArbitragePct,
+          instantDelivery: route.deliveryEtaMin <= 10,
+        },
+      })
+    : null;
+
+  let status: WithdrawalStatus = mustHold ? 'hold' : 'pending';
+  let holdReason = mustHold ? (shield.holdReason ?? 'manual_review') : undefined;
+  let note = mustHold ? holdNote : undefined;
+  let sentAt: string | undefined;
+  if (autoEval) {
+    if (autoEval.decision === 'auto_send') {
+      status = 'sent';
+      sentAt = now;
+      note = autoEval.reason;
+    } else if (autoEval.decision === 'shield_hold') {
+      status = 'hold';
+      holdReason = 'manual_review';
+      note = autoEval.reason;
+    } else {
+      note = autoEval.reason;
+    }
+  }
+
   const request: ActiveWithdrawal = {
     id: randomUUID(),
     item: best,
     items: sorted,
-    status: mustHold ? 'hold' : 'pending',
-    holdReason: mustHold ? (shield.holdReason ?? 'manual_review') : undefined,
-    note: mustHold ? holdNote : undefined,
+    status,
+    holdReason,
+    note,
     createdAt: now,
     updatedAt: now,
     tradeUrl: user.tradeUrl,
+    ...(sentAt ? { sentAt } : {}),
   };
-  if (mustHold) {
+  if (status === 'hold') {
     addAudit({
       id: randomUUID(),
       at: now,
       actor: 'system',
       action: 'treasury_shield_hold',
       target: request.id.slice(0, 8),
-      detail: `${user.name} · ${total} ₽ · ${shield.autoHold ? shield.code : solvencyCheck.blockReason}`,
+      detail: `${user.name} · ${total} ₽ · ${autoEval?.reason ?? (shield.autoHold ? shield.code : solvencyCheck.blockReason)}`,
+    });
+  } else if (autoEval?.decision === 'auto_send') {
+    addAudit({
+      id: randomUUID(),
+      at: now,
+      actor: 'system',
+      action: 'auto_withdraw_sent',
+      target: request.id.slice(0, 8),
+      detail: `${user.name} · ${total} ₽ · ${autoEval.provider} · закуп ${autoEval.wholesaleRub} ₽ · прибыль +${autoEval.ownerArbitrageProfitRub} ₽`,
     });
   }
   const uids = new Set(sorted.map((entry) => entry.uid));
@@ -5544,9 +5691,76 @@ function refundBattle(battle: Battle, note: string) {
   broadcast({ type: 'battle', battle: publicBattle(battle) });
 }
 
+/**
+ * Столы Арены — четыре всегда открытых 1×1 челленджер-лобби против ботов дома,
+ * по одному на каждый режим итога (Классика, Крейзи, Терминал, Джекпот).
+ * Живой игрок видит столы сразу на /battles и может сесть без ожидания сбора;
+ * при входе раунд стартует мгновенно (без отсчёта). Боты-хосты помечены
+ * `bot:arena:<rule>` и не пишут оборот в кассу владельца (trackMode для ботов
+ * отключён), поэтому экономика остаётся чистой.
+ */
+interface ArenaChallengerSpec {
+  rule: BattleRuleMode;
+  caseId: string;
+  hostId: string;
+  hostName: string;
+}
+
+const ARENA_CHALLENGER_SPECS: ArenaChallengerSpec[] = [
+  { rule: 'high', caseId: 'crate-4004', hostId: 'bot:arena:high', hostName: 'Страж Арены' },
+  { rule: 'crazy', caseId: 'crate-4010', hostId: 'bot:arena:crazy', hostName: 'Калибр' },
+  { rule: 'terminal', caseId: 'crate-4187', hostId: 'bot:arena:terminal', hostName: 'Фантом' },
+  { rule: 'jackpot', caseId: 'crate-4004', hostId: 'bot:arena:jackpot', hostName: 'Страж Арены' },
+];
+
+function ensureArenaChallengerLobbies(): number {
+  let created = 0;
+  for (const spec of ARENA_CHALLENGER_SPECS) {
+    const exists = allBattles().some(
+      (b) => b.status === 'waiting' && b.players.some((p) => p.userId === spec.hostId),
+    );
+    if (exists) continue;
+    const record = rawCase(spec.caseId);
+    if (!record) continue;
+    const price = effectiveCasePrice(record);
+    const battle: Battle = {
+      id: randomUUID(),
+      caseId: record.id,
+      caseName: `Арена · ${record.name}`,
+      caseImage: CASE_ART_OVERRIDES[record.id] ?? record.image,
+      rounds: [
+        {
+          caseId: record.id,
+          caseName: record.name,
+          caseImage: CASE_ART_OVERRIDES[record.id] ?? record.image,
+          price,
+        },
+      ],
+      price,
+      seats: 2,
+      teamMode: false,
+      rule: spec.rule,
+      status: 'waiting',
+      players: [{ userId: spec.hostId, name: spec.hostName, avatar: '', value: 0 }],
+      createdAt: new Date().toISOString(),
+      totalValue: 0,
+      visibility: 'public',
+      seed: newServerSeed(),
+      seedHash: '',
+    };
+    battle.seedHash = hash256(battle.seed!);
+    createBattle(battle);
+    created += 1;
+  }
+  if (created > 0) broadcast({ type: 'battles-refresh' });
+  return created;
+}
+
 app.get('/api/battles', async (req) => {
   const viewer = userBySession(req.cookies?.bubs_sid);
   const { status } = req.query as { status?: string };
+  // Поддерживаем четыре живых стола Арены — лобби всегда есть, куда бы игрок ни зашёл.
+  ensureArenaChallengerLobbies();
   const all = allBattles().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const open = all
     .filter((battle) => battle.status === 'waiting' && battleVisible(battle, viewer?.id))
@@ -5773,13 +5987,16 @@ function joinBattle(user: User, battle: Battle, reply: FastifyReply) {
   broadcast({ type: 'battle', battle: publicBattle(battle) });
 
   if (battle.players.length >= battle.seats) {
-    if (BATTLE_COUNTDOWN_MS > 0) {
+    // Стол бота-хоста (Арена или стол с ботами) — живой игрок заполнил последнее
+    // место, ждать больше некого: запускаем раунд сразу, без отсчёта.
+    const botHosted = battle.players[0]?.userId.startsWith('bot:');
+    if (botHosted || BATTLE_COUNTDOWN_MS <= 0) {
+      settleBattle(battle);
+    } else {
       battle.startsAt = new Date(Date.now() + BATTLE_COUNTDOWN_MS).toISOString();
       saveBattle(battle);
       scheduleBattleStart(battle);
       broadcast({ type: 'battle', battle: publicBattle(battle) });
-    } else {
-      settleBattle(battle);
     }
   }
 
@@ -7500,6 +7717,19 @@ function currentProfitValve() {
   });
 }
 
+const AUTO_WITHDRAW_KEY = 'auto_withdraw_config';
+
+/** Конфиг авто-диспетчера P2P-выводов: хранится в настройках, по умолчанию включён. */
+function currentAutoWithdrawConfig(): AutoWithdrawConfig {
+  return normalizeAutoWithdrawConfig(getSetting(AUTO_WITHDRAW_KEY));
+}
+
+function saveAutoWithdrawConfig(raw: unknown): AutoWithdrawConfig {
+  const normalized = normalizeAutoWithdrawConfig(raw);
+  saveSetting(AUTO_WITHDRAW_KEY, normalized);
+  return normalized;
+}
+
 app.post('/api/bonus/daily', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
@@ -8582,6 +8812,49 @@ function buildTreasuryAdminPayload(customDepositsRub?: number, customDiscount?: 
   const eco = economy();
   const pool = currentHouseCashPool();
   const housePool = liveHousePoolSnapshot(eco.targetRtp);
+  const realUsers = allUsers().filter(
+    (u) => !isTestAccountName(u.name) && !isAutomatedSmokeAccountName(u.name),
+  );
+  // Сумма депозитов по живым профилям — отдельная от кассы, чтобы сверять
+  // `accountingSynced` в LMSR-телеметрии (касса против P&L).
+  const pnlDepositsRub = realUsers.reduce((sum, u) => sum + Math.max(0, Math.round(u.depositedTotal ?? 0)), 0);
+  const weekWin = moneyWindow(Date.now() - 7 * 86_400_000, Date.now(), { tests: false });
+  const autoRtp = evaluateAutoRtpController({
+    enabled: true,
+    targetRtp: eco.targetRtp,
+    realTurnover: weekWin.stakes,
+    realCashPaidPrizes: weekWin.payout,
+    bonusSpend: weekWin.bonuses,
+  });
+  const modeRange = trackedModesRange(Date.now() - 7 * 86_400_000, Date.now());
+  const lmsrTelemetry: BoundedPoolTelemetryReport = evaluateBoundedPoolTelemetry({
+    targetRtp: eco.targetRtp,
+    effectiveLiveRtp: autoRtp.effectiveRtp ?? eco.targetRtp,
+    realDepositsRub: pool.realDepositsRub,
+    pnlDepositsRub,
+    lockedOwnerReserveRub: housePool.lockedOwnerVaultRub,
+    availablePrizePoolRub: housePool.availablePrizePoolRub,
+    wholesaleArbitrageSavedRub:
+      pool.estimatedWholesaleCostRub > 0
+        ? Math.max(0, pool.completedWithdrawCatalogRub - pool.estimatedWholesaleCostRub)
+        : 0,
+    modes: PLAY_MODES.map((mode) => {
+      const row = modeRange[mode];
+      return { mode, stake: row?.stake ?? 0, payout: row?.payout ?? 0 };
+    }),
+  });
+  const autoWithdraw = {
+    config: currentAutoWithdrawConfig(),
+    pendingCount: realUsers.reduce(
+      (sum, u) => sum + (u.withdrawals ?? []).filter((w) => w.status === 'pending').length,
+      0,
+    ),
+    sentCount: realUsers.reduce(
+      (sum, u) => sum + (u.withdrawals ?? []).filter((w) => w.status === 'sent').length,
+      0,
+    ),
+    holdCount: pool.shieldHeldCount,
+  };
   const depositsBase = customDepositsRub ?? 500_000;
   const discount = customDiscount ?? 0.22;
   const simulation = simulateOwnerCashflow({
@@ -8633,6 +8906,8 @@ function buildTreasuryAdminPayload(customDepositsRub?: number, customDiscount?: 
         bonusSpend: realWin.bonuses,
       });
     })(),
+    lmsrTelemetry,
+    autoWithdraw,
     economy: eco,
     profitValve: currentProfitValve(),
   };
@@ -8640,7 +8915,17 @@ function buildTreasuryAdminPayload(customDepositsRub?: number, customDiscount?: 
 
 app.post('/api/admin/cleanup-smoke', async (req, reply) => {
   if (adminDenied(req, reply)) return;
-  const result = purgeAutomatedSmokeData(isAutomatedSmokeAccountName);
+  const result = purgeAutomatedSmokeData(
+    isAutomatedSmokeAccountName,
+    [DEV_PREVIEW_NAME, 'bubs_preview'],
+    DEV_PREVIEW_STEAM_ID,
+  );
+  // После зачистки клонов приводим профиль предпросмотра владельца к константам
+  // и пересобираем дневную книгу из живых профилей — касса и леджер сходятся.
+  const previewSync = reconcilePreviewOwnerAccount();
+  rebuildMoneyDaysFromUsers(
+    allUsers().filter((u) => !isTestAccountName(u.name) && !isAutomatedSmokeAccountName(u.name)),
+  );
   // Сбрасываем грязные хвосты сверки леджера от удалённых смоук-ботов и фиксируем свежий чистый прогон
   saveSetting(LEDGER_RUNS_KEY, []);
   const freshLedger = await reconcileLedger();
@@ -8650,9 +8935,34 @@ app.post('/api/admin/cleanup-smoke', async (req, reply) => {
     at: new Date().toISOString(),
     actor: 'admin',
     action: 'smoke_purged',
-    detail: `удалено ботов: ${result.removedUsers}, тикетов: ${result.removedTickets}, промо: ${result.removedPromos}, дропов ленты: ${result.removedFeedDrops}`,
+    detail: `удалено ботов: ${result.removedUsers}, тикетов: ${result.removedTickets}, промо: ${result.removedPromos}, дропов ленты: ${result.removedFeedDrops}, баттлов: ${result.removedBattles}${previewSync.found && previewSync.corrected ? ` · предпросмотр сверен: ${previewSync.balanceRub} ₽ / ${previewSync.depositsRub} ₽` : ''}`,
   });
-  return { ok: true, ...result };
+  return { ok: true, ...result, previewSync };
+});
+
+/** Конфиг авто-диспетчера P2P-выводов: чтение и обновление в один клик. */
+app.get('/api/admin/auto-withdraw', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return { config: currentAutoWithdrawConfig() };
+});
+
+app.post('/api/admin/auto-withdraw', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  const config = saveAutoWithdrawConfig(req.body);
+  addAudit({
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    actor: 'admin',
+    action: 'auto_withdraw_config',
+    detail: `авто-выдача ${config.enabled ? 'вкл' : 'выкл'} · лимит ${config.maxAutoPriceRub} ₽ · риск ≤ ${config.maxRiskScore} · дисконт ≥ ${config.minWholesaleDiscountPct}%`,
+  });
+  return { ok: true, config };
+});
+
+/** Live RTP-телеметрия ограниченного пула по 5 режимам (LMSR-потолок дисперсии). */
+app.get('/api/admin/rtp-telemetry', async (req, reply) => {
+  if (adminDenied(req, reply)) return;
+  return buildTreasuryAdminPayload().lmsrTelemetry;
 });
 
 app.get('/api/drop-sprint', async (req) => {
@@ -12610,14 +12920,14 @@ function ownerDigestText(): string {
   const gift7 = giftReportFor(7);
   const giftAlert = giftShareAlert(gift7);
   const alerts: string[] = [];
-  if (!anyPaymentsConfigured()) alerts.push('Активна демо-касса стенда (подключите ЮKassa / Crypto Pay для живого эквайринга)');
+  if (!anyPaymentsConfigured()) alerts.push('Эквайринг не подключён: пополнения идут в демо-режиме (ЮKassa / Crypto Pay)');
   if (pending.length > 0 && oldestWithdrawalHours >= 2) alerts.push(`Вывод ждёт ${Math.round(oldestWithdrawalHours)} ч`);
   if (jobStates.get('ledger')?.lastOk === false) alerts.push('Леджер не сходится — нужна сверка');
   if (giftAlert) alerts.push(giftAlert.title);
   if (today.stakes >= 1000 && today.bonuses > today.stakes * 0.03) alerts.push('Бонусы выше 3% оборота');
   const streak = streakReport();
   const funnel = withdrawalFunnelNow();
-  const funnelAlert = withdrawFunnelAlert(funnel);
+  const funnelAlert = funnel.usersWithInventory >= 5 ? withdrawFunnelAlert(funnel) : null;
   const streakAlert = streakCostAlert(streak.last30Cost, streak.ggr30);
   const ledger = ledgerTrend(ledgerHistory());
   const payout = payoutEtaNow();
@@ -13377,7 +13687,9 @@ app.get('/api/admin/autopilot', async (req, reply) => {
   }
   const funnel = withdrawalFunnelNow();
   const payoutNow = payoutEtaNow();
-  const funnelAlert = withdrawFunnelAlert(funnel);
+  // На малой выборке (меньше 5 игроков с инвентарём) алерт воронки вывода
+  // статистически не значим и только шумит — не зажигаем.
+  const funnelAlert = funnel.usersWithInventory >= 5 ? withdrawFunnelAlert(funnel) : null;
   if (payoutNow.sample >= 10 && payoutNow.breachRate >= 10) {
     alerts.push({
       id: 'withdraw-sla',
@@ -13622,14 +13934,25 @@ app.post('/api/admin/autopilot/run', async (req, reply) => {
   return { ok: true, job: result };
 });
 
-// На старте автоматически вычищаем артефакты автотестов из ленты, тикетов и леджера.
-const bootCleanup = purgeAutomatedSmokeData(isAutomatedSmokeAccountName);
-if (bootCleanup.removedUsers > 0 || bootCleanup.removedFeedDrops > 0) {
+// На старте автоматически вычищаем артефакты автотестов из ленты, тикетов и леджера,
+// приводим профиль предпросмотра к константам и пересобираем дневную книгу кассы.
+const bootCleanup = purgeAutomatedSmokeData(
+  isAutomatedSmokeAccountName,
+  [DEV_PREVIEW_NAME, 'bubs_preview'],
+  DEV_PREVIEW_STEAM_ID,
+);
+const bootPreviewSync = reconcilePreviewOwnerAccount();
+rebuildMoneyDaysFromUsers(
+  allUsers().filter((u) => !isTestAccountName(u.name) && !isAutomatedSmokeAccountName(u.name)),
+);
+if (bootCleanup.removedUsers > 0 || bootCleanup.removedFeedDrops > 0 || bootPreviewSync.corrected) {
   saveSetting(LEDGER_RUNS_KEY, []);
   void reconcileLedger().then((fresh) => recordLedgerRun(fresh, 'auto', Date.now()));
 }
 
 seedRaceLive();
+
+ensureArenaChallengerLobbies();
 
 resumeBattleTimers();
 
