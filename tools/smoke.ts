@@ -2138,6 +2138,36 @@ async function main() {
           dynRes.data.dynamicCeiling!.reason!.length > 0,
         `база ${dynRes.data.dynamicCeiling?.baseMaxAutoPriceRub} → динамический ${dynRes.data.dynamicCeiling?.dynamicMaxAutoPriceRub} ₽ (×${dynRes.data.dynamicCeiling?.multiplier})`,
       );
+
+      // P46-05: Турнир выходного дня «★ Knife Weekend Sprint»
+      const sprintRes = await new Client().get<{
+        title?: string;
+        active?: boolean;
+        prizePool?: number;
+        startsAt?: string;
+        endsAt?: string;
+        contenders?: unknown[];
+        formulaNote?: string;
+      }>('/api/weekend-sprint');
+      check(
+        'P46 · Weekend Sprint: турнир ножей пят–воскр с призовым фондом',
+        sprintRes.status === 200 &&
+          typeof sprintRes.data.title === 'string' &&
+          sprintRes.data.title.includes('Knife Weekend Sprint') &&
+          typeof sprintRes.data.active === 'boolean' &&
+          (sprintRes.data.prizePool ?? 0) >= 0 &&
+          Array.isArray(sprintRes.data.contenders) &&
+          typeof sprintRes.data.formulaNote === 'string',
+        `фонд ${sprintRes.data.prizePool ?? '?'} ₽ · активен ${sprintRes.data.active} · contenders ${sprintRes.data.contenders?.length ?? 0}`,
+      );
+
+      // P46-06: OG-карточка выбитого ножа — 404 на несуществующий uid
+      const ogRes = await new Client().get('/api/og/drop/nonexistent-uid-12345');
+      check(
+        'P46 · OG-карточка ножа: эндпоинт отвечает (404 на чужой uid)',
+        ogRes.status === 404,
+        `код ${ogRes.status}`,
+      );
     }
   }
 

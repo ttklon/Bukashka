@@ -3,6 +3,30 @@
 Формат: итерация → дата → что вошло → проверки. Пользовательские изменения
 описаны по эффекту, технические — по файлам.
 
+## P49 — 2026-11-30 — «Турнир выходного дня ★ Knife Weekend Sprint (P46-05) — очки за Covert+ дропы ×2/×3, призовой фонд ≤1.5% сейфа, и персональная OG-карточка выбитого ножа SVG 1200×630 (P46-06) для вирального шеринга в Telegram/Discord»
+
+### P46-05: Турнир выходного дня «★ Knife Weekend Sprint»
+
+- **Движок `weekend-sprint.ts`.** Окно: пятница 00:00 → понедельник 00:00 UTC (`weekendSprintWindow`). Очки начисляются только за дропы rarity ≥ Covert: `price × multiplier` (Classified ×1, Covert ×2, ножи ★ Extraordinary/Contraband ×3). Дешёвый фарм не учитывается — турнир стимулирует высокочековые открытия. `calculateSprintPoints` фильтрует историю по окну, считает очки, лучший дроп и число ножей.
+- **Призовой фонд `sprintPrizePool`: ≤ 1.5% несгораемого сейфа владельца**, потолок 30 000 ₽, минимум 1 000 ₽. Делёж `splitSprintPrize` по 10 долям (25%/18%/13%/10%/8%/7%/6%/5%/5%/3%), остаток — первому.
+- **Эндпоинт `GET /api/weekend-sprint`.** Возвращает title, active, startsAt/endsAt, prizePool, formulaNote, топ-10 contenders (rank, points, bestDrop, knifeCount, reward), myPoints, myRank.
+- **UI секция в `Race.tsx`.** Баннер «★ Knife Weekend Sprint · Пятница–Воскресенье» с призовым фондом, статусом «● Идёт сейчас»/«○ Старт в пятницу», таблицей лидеров с бейджем ножей ★ ×N, очками и наградами.
+
+### P46-06: Персональная OG-карточка выбитого ножа
+
+- **Движок `knife-og-card.ts`.** `isOgCardEligible` — ножи ★ / перчатки или Covert ≥ 1000 ₽. `buildKnifeOgCardData` собирает данные (skinName, image, price, rarity, wear, float, caseName, playerName, rarityColor). `renderKnifeOgCard` генерирует SVG 1200×630: тёмный градиент, полоса акцента редкости, бейдж «★ НОЖ ВЫБИТ»/«COVERT DROP», изображение скина с glow, цена, износ, кейс-источник, игрок и дата. XML-экранирование специальных символов.
+- **Эндпоинт `GET /api/og/drop/:uid`.** Ищет дроп по uid в истории всех пользователей, проверяет `isOgCardEligible`, отдаёт SVG с `content-type: image/svg+xml` и `cache-control: public, max-age=86400`. 404 для не-eligible или несуществующего uid.
+- **Применение:** при выбивании ножа ссылка на OG-карточку используется как `og:image` для Telegram/Discord/Twitter — органический виральный трафик.
+
+### Автотесты
+
+- **16 unit-тестов `tests/p46-weekend-sprint-og-card.test.ts`:** 10 для weekend-sprint (окно Fri/Sat/Sun/Wed, очки по редкости, фильтр окна, призовой фонд, делёж), 6 для knife-og-card (eligibility, SVG структура, XML-экранирование).
+- **2 новых смоук-проверки `tools/smoke.ts`:** Weekend Sprint (структура, призовой фонд, contenders), OG-карточка (404 на чужой uid).
+
+### Проверки P49
+
+- `npx tsc --noEmit` — **0 ошибок**; `npx tsc --noEmit --noUnusedLocals` — **0**; `npm run ui:audit` — **0 нарушений**; `npm test` — **397/397** (+16); `npm run build` — чистая сборка 5.68с; `npm run smoke` — **168/168** E2E (+2).
+
 ## P48 — 2026-11-30 — «Авто-конвертация спящих мелких дропов старше 72ч с бонусом +3% (`sleeping-drops-engine.ts`), динамический потолок `maxAutoPriceRub` авто-диспетчера от ликвидности пула (`dynamicAutoPriceCeiling` ×0.5–×1.5), 14 unit-тестов и 2 новых смоук-проверки»
 
 ### P46-04: Авто-конвертация спящих мелких дропов

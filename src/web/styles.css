@@ -11084,6 +11084,118 @@ a.topRow:hover {
   gap: 0.6rem;
 }
 
+/* ─────────────────── weekend sprint ─────────────────── */
+.weekendSprintSection {
+  margin-block-start: 1rem;
+}
+.weekendSprintHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-block-end: 0.8rem;
+}
+.weekendSprintHead h2 {
+  font-size: 1.1rem;
+  font-weight: 700;
+  margin: 0.2rem 0;
+}
+.weekendSprintNote {
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin: 0;
+}
+.weekendSprintPrize {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.1rem;
+}
+.weekendSprintPrize span {
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+.weekendSprintPrize strong {
+  font-size: 1.4rem;
+  font-weight: 800;
+  color: #ffd166;
+}
+.weekendSprintStatus {
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+.weekendSprintStatus.isLive {
+  color: #86df5a;
+}
+.weekendSprintStatus.isWait {
+  color: var(--muted);
+}
+.weekendSprintList {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.weekendSprintList li {
+  display: grid;
+  grid-template-columns: 28px 1fr auto auto auto auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+}
+.weekendSprintList li.isMe {
+  border-color: #65c7ff;
+  background: rgba(101, 199, 255, 0.06);
+}
+.wsRank {
+  font-weight: 700;
+  text-align: center;
+  color: var(--muted);
+}
+.wsName {
+  font-weight: 600;
+}
+.wsKnifeBadge {
+  color: #ffd166;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.wsBest {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.wsPoints {
+  font-weight: 600;
+  color: var(--text);
+}
+.wsReward {
+  color: #86df5a;
+  font-weight: 700;
+  font-size: 0.75rem;
+}
+.weekendSprintEmpty {
+  font-size: 0.82rem;
+  color: var(--muted);
+  padding: 1rem;
+  text-align: center;
+}
+.weekendSprintMe {
+  margin-block-start: 0.6rem;
+  font-size: 0.82rem;
+  color: var(--text);
+  text-align: center;
+}
+.weekendSprintMe b {
+  color: #65c7ff;
+}
+
 .racePastCard {
   padding: 0.8rem;
 }

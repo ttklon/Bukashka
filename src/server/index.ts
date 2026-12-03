@@ -139,6 +139,14 @@ import {
   type AutoWithdrawConfig,
 } from '../shared/auto-withdraw-engine.ts';
 import { findSleepingDrops, sleepingDropsSafe } from '../shared/sleeping-drops-engine.ts';
+import {
+  weekendSprintWindow,
+  calculateSprintPoints,
+  sprintPrizePool,
+  splitSprintPrize,
+  DEFAULT_WEEKEND_SPRINT,
+} from '../shared/weekend-sprint.ts';
+import { isOgCardEligible, buildKnifeOgCardData, renderKnifeOgCard } from '../shared/knife-og-card.ts';
 import { depositTimeline, depositReviewHours } from '../shared/deposit-status.ts';
 import { depositRiskScore } from '../shared/deposit-risk.ts';
 import { maskIp } from '../shared/sessions.ts';
@@ -9107,6 +9115,88 @@ app.get('/api/drop-sprint', async (req) => {
     leaders: contenders,
     me: me ? { name: me.name, points: myPoints } : null,
   };
+});
+
+/** P46-05: Турнир выходного дня «★ Knife Weekend Sprint» */
+app.get('/api/weekend-sprint', async (req) => {
+  const me = currentUser(req);
+  const now = new Date();
+  const window = weekendSprintWindow(now);
+  const housePool = liveHousePoolSnapshot(economy().targetRtp);
+  const pool = sprintPrizePool(housePool.lockedOwnerVaultRub, DEFAULT_WEEKEND_SPRINT);
+  const rewards = splitSprintPrize(pool, DEFAULT_WEEKEND_SPRINT.prizeShares);
+
+  const contenders = allUsers()
+    .filter((u) => !isTestAccountName(u.name) && !isAutomatedSmokeAccountName(u.name))
+    .map((u) => {
+      const calc = calculateSprintPoints(u.history ?? [], window.startsAt, window.endsAt, now);
+      return {
+        userId: u.id,
+        name: u.name,
+        avatar: u.avatar,
+        points: calc.points,
+        bestDropName: calc.bestDropName,
+        bestDropPrice: calc.bestDropPrice,
+        bestDropRarity: calc.bestDropRarity,
+        knifeCount: calc.knifeCount,
+      };
+    })
+    .filter((row) => row.points > 0)
+    .sort((a, b) => b.points - a.points)
+    .slice(0, 10)
+    .map((row, idx) => ({
+      rank: idx + 1,
+      ...row,
+      reward: idx < rewards.length ? rewards[idx]! : 0,
+    }));
+
+  const myPoints = me
+    ? calculateSprintPoints(me.history ?? [], window.startsAt, window.endsAt, now).points
+    : 0;
+  const myRank = me ? contenders.findIndex((c) => c.userId === me.id) : -1;
+
+  return {
+    title: '★ Knife Weekend Sprint',
+    active: window.active,
+    startsAt: window.startsAt.toISOString(),
+    endsAt: window.endsAt.toISOString(),
+    secondsLeft: Math.max(1, Math.round((window.endsAt.getTime() - now.getTime()) / 1000)),
+    prizePool: pool,
+    formulaNote: 'Очки = цена дропа × множитель редкости (Covert ×2, ножи ★ ×3) · только открытия пят–воскр',
+    contenders,
+    myPoints,
+    myRank: myRank >= 0 ? myRank + 1 : null,
+  };
+});
+
+/** P46-06: Персональная OG-карточка выбитого ножа/перчаток (SVG 1200×630) */
+app.get('/api/og/drop/:uid', async (req, reply) => {
+  const uid = (req.params as { uid?: string })?.uid;
+  if (!uid) return reply.status(404).send({ error: 'Не найдено', code: 'not_found' });
+  // Ищем предмет в истории всех пользователей — uid уникален,
+  // фильтр тестовых аккаунтов не нужен: карточка показывается по факту дропа.
+  for (const user of allUsers()) {
+    for (const entry of user.history ?? []) {
+      if (entry.kind !== 'open' || !entry.item) continue;
+      if (entry.id !== uid) continue;
+      const item = entry.item;
+      if (!isOgCardEligible(item)) {
+        return reply.status(404).send({ error: 'Дроп не подходит для карточки', code: 'not_eligible' });
+      }
+      const data = buildKnifeOgCardData(
+        item,
+        entry.title ?? 'Кейс',
+        user.name,
+        RARITY_COLOR[item.rarity] ?? '#eb4b4b',
+        entry.at,
+      );
+      const svg = renderKnifeOgCard(data);
+      reply.header('content-type', 'image/svg+xml; charset=utf-8');
+      reply.header('cache-control', 'public, max-age=86400');
+      return reply.send(svg);
+    }
+  }
+  return reply.status(404).send({ error: 'Дроп не найден', code: 'not_found' });
 });
 
 app.get('/api/admin/treasury', async (req, reply) => {

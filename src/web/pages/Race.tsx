@@ -37,6 +37,30 @@ interface RacePayload {
   generatedAt: string;
 }
 
+interface WeekendSprintContender {
+  rank: number;
+  name: string;
+  avatar: string;
+  points: number;
+  bestDropName: string;
+  bestDropPrice: number;
+  knifeCount: number;
+  reward: number;
+}
+
+interface WeekendSprintPayload {
+  title: string;
+  active: boolean;
+  startsAt: string;
+  endsAt: string;
+  secondsLeft: number;
+  prizePool: number;
+  formulaNote: string;
+  contenders: WeekendSprintContender[];
+  myPoints: number;
+  myRank: number | null;
+}
+
 const dateRu = (iso: string) =>
   new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: 'long' });
 
@@ -51,12 +75,17 @@ function countdown(endAt: string) {
 export function Race() {
   const { user, setAuthOpen } = useApp();
   const [data, setData] = useState<RacePayload | null>(null);
+  const [sprint, setSprint] = useState<WeekendSprintPayload | null>(null);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
     void api
       .get<RacePayload>('/api/race')
       .then(setData)
+      .catch(() => undefined);
+    void api
+      .get<WeekendSprintPayload>('/api/weekend-sprint')
+      .then(setSprint)
       .catch(() => undefined);
   }, []);
 
@@ -222,6 +251,52 @@ export function Race() {
               </article>
             ))}
           </div>
+        </section>
+      )}
+
+      {sprint && (
+        <section className="panel weekendSprintSection">
+          <div className="weekendSprintHead">
+            <div>
+              <span className="eyebrow">
+                <Trophy size={13} aria-hidden="true" /> ★ Knife Weekend Sprint · Пятница–Воскресенье
+              </span>
+              <h2>Охота за ножами выходного дня</h2>
+              <p className="weekendSprintNote">{sprint.formulaNote}</p>
+            </div>
+            <div className="weekendSprintPrize">
+              <span>Призовой фонд</span>
+              <strong><Coins value={sprint.prizePool} size={14} /></strong>
+              <span className={`weekendSprintStatus ${sprint.active ? 'isLive' : 'isWait'}`}>
+                {sprint.active ? '● Идёт сейчас' : '○ Старт в пятницу'}
+              </span>
+            </div>
+          </div>
+
+          {sprint.contenders.length > 0 ? (
+            <ol className="weekendSprintList">
+              {sprint.contenders.map((c) => (
+                <li key={c.rank} className={c.name === user?.name ? 'isMe' : ''}>
+                  <span className="wsRank">{c.rank}</span>
+                  <span className="wsName">{c.name}</span>
+                  {c.knifeCount > 0 && <span className="wsKnifeBadge">★ ×{c.knifeCount}</span>}
+                  <span className="wsBest">{c.bestDropName || '—'}</span>
+                  <span className="wsPoints">{c.points.toLocaleString('ru-RU')} очк</span>
+                  <span className="wsReward">{c.reward > 0 ? `+${money(c.reward)} ₽` : ''}</span>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="weekendSprintEmpty">
+              Пока нет выбитых ножей и Covert-дропов. Открывайте VIP-синдикаты в пятницу–воскресенье!
+            </p>
+          )}
+
+          {sprint.myPoints > 0 && (
+            <div className="weekendSprintMe">
+              Ваше место: <b>{sprint.myRank ?? '—'}</b> · {sprint.myPoints.toLocaleString('ru-RU')} очков
+            </div>
+          )}
         </section>
       )}
     </div>
